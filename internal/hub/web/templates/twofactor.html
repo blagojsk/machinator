@@ -1,0 +1,13 @@
+{{define "title"}}Second factor{{end}}
+{{define "content"}}
+<section class="signin">
+<h1>machinator</h1>
+<p>Enter the six-digit code from your authenticator, or a recovery code.</p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form method="post" action="/login/two-factor">
+<label>Code<input type="text" name="code" autocomplete="one-time-code" autofocus required></label>
+<button type="submit">Verify</button>
+</form>
+<p><a href="/login">Start again</a></p>
+</section>
+{{end}}

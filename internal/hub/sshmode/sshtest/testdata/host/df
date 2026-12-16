@@ -1,0 +1,6 @@
+Filesystem     1024-blocks      Used Available Capacity Mounted on
+udev               999424         0    999424       0% /dev
+/dev/sda1        41943040  20971520  18874368      53% /
+/dev/sda2       104857600  52428800  52428800      50% /data
+/dev/sdb1       209715200  10485760 199229440       5% /mnt/backup
+pool/data       524288000 104857600 419430400      20% /pool/data

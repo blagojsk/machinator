@@ -1,0 +1,385 @@
+{{define "title"}}{{.Host.Name}}{{end}}
+{{define "content"}}
+<header class="host-header">
+<h1>{{.Host.Name}} <span class="badge {{if .Host.Online}}ok{{else}}bad{{end}}">{{if .Host.Online}}online{{else}}offline{{end}}</span></h1>
+<dl class="host-info">
+<div><dt>OS</dt><dd>{{.Host.Info.OS}}</dd></div>
+<div><dt>Kernel</dt><dd>{{.Host.Info.Kernel}}</dd></div>
+<div><dt>Arch</dt><dd>{{.Host.Info.Arch}}</dd></div>
+<div><dt>CPUs</dt><dd>{{.Host.Info.CPUs}}</dd></div>
+<div><dt>Memory</dt><dd>{{bytes .Host.Info.MemTotal}}</dd></div>
+<div><dt>Agent</dt><dd>{{.Host.Info.AgentVersion}}</dd></div>
+<div><dt>Boot time</dt><dd>{{relTime .Host.Info.BootTime}} ({{duration .Uptime}} up)</dd></div>
+{{with .Host.OSUpdates}}
+<div><dt>Updates</dt><dd>{{if and .Pending .Security}}{{.Pending}} pending, <span class="badge {{if gt (deref .Security) 0}}warn{{else}}ok{{end}}">{{.Security}} security</span>{{if .SecuritySince}} since {{utcDate .SecuritySince}}{{end}}{{else}}unknown{{if .CheckedAt}} (last checked {{utcDate .CheckedAt}}){{end}}{{end}}</dd></div>
+<div><dt>Reboot</dt><dd>{{if .RebootRequiredSince}}<span class="badge warn">required</span> since {{utcDate .RebootRequiredSince}}{{if .RebootPackages}} for {{range $i, $p := .RebootPackages}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{else}}not required{{end}}</dd></div>
+{{end}}
+<div><dt>Last seen</dt><dd>{{relTime .Host.LastSeen}}</dd></div>
+<div><dt>Wildcard domain</dt><dd>{{if .Host.WildcardDomain}}{{.Host.WildcardDomain}}{{else}}-{{end}}</dd></div>
+</dl>
+{{if .HostShell}}
+<form class="host-terminal" method="post" action="/hosts/{{.HostParam}}/terminal">
+<button type="submit">Terminal</button>
+</form>
+{{end}}
+</header>
+
+<section class="charts">
+<div class="chart-range">
+<button type="button" data-range="1h" class="range-btn active">1h</button>
+<button type="button" data-range="24h" class="range-btn">24h</button>
+</div>
+<div class="chart-grid">
+<div class="chart-card"><h3>CPU %</h3><div id="chart-cpu" class="chart"></div></div>
+<div class="chart-card"><h3>Memory %</h3><div id="chart-mem" class="chart"></div></div>
+<div class="chart-card"><h3>Disk %</h3><div id="chart-disk" class="chart"></div></div>
+</div>
+</section>
+
+<!-- no "load" here: htmx re-fires it on every outerHTML self-swap, an endless loop; the page render already carries fresh content. -->
+<div id="live" hx-get="/hosts/{{.HostParam}}" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
+<h2>Applications</h2>
+<table>
+<thead><tr><th>Name</th><th>Project</th><th>Environment</th><th>Kind</th><th>Health</th><th>Address</th></tr></thead>
+<tbody>
+{{range .Applications}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Project}}</td>
+<td>{{.Environment}}</td>
+<td>{{.Kind}}</td>
+<td><span class="badge health-{{.Health}}">{{.Health}}</span></td>
+<td>{{if .InstantAddress}}<a href="{{.InstantAddress}}" target="_blank" rel="noopener">{{.InstantAddress}}</a>{{else}}-{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">no applications configured</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Proxy</h2>
+<dl class="host-info">
+<div><dt>Enabled</dt><dd><span class="badge {{if .Proxy.Enabled}}ok{{else}}muted{{end}}">{{if .Proxy.Enabled}}yes{{else}}no{{end}}</span></dd></div>
+<div><dt>ACME email</dt><dd>{{if .Proxy.Email}}{{.Proxy.Email}}{{else}}-{{end}}</dd></div>
+</dl>
+<table>
+<thead><tr><th>Domain</th><th>Target</th><th>Served</th></tr></thead>
+<tbody>
+{{range .Proxy.Routes}}
+<tr>
+<td>{{.Domain}}</td>
+<td>{{.Target}}</td>
+<td><span class="badge {{if eq .Scheme "https"}}ok{{else}}muted{{end}}">{{.Scheme}}</span></td>
+</tr>
+{{else}}
+<tr><td colspan="3" class="empty">no routes configured</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Tunnel</h2>
+<dl class="host-info">
+<div><dt>Attached</dt><dd><span class="badge {{if .Tunnel.Attached}}ok{{else}}muted{{end}}">{{if .Tunnel.Attached}}yes{{else}}no{{end}}</span></dd></div>
+{{if .Tunnel.Attached}}
+<div><dt>Reached by</dt><dd>{{.Tunnel.Reached}}</dd></div>
+<div><dt>Serving</dt><dd>{{if .Tunnel.Hostnames}}{{.Tunnel.Hostnames}}{{else}}-{{end}}</dd></div>
+{{end}}
+</dl>
+
+<h2>Units</h2>
+<table>
+<thead><tr><th>Name</th><th>State</th><th>Description</th><th>Logs</th></tr></thead>
+<tbody>
+{{$host := .HostParam}}
+{{$operate := .CanOperate}}
+{{range .Units}}
+<tr>
+<td>{{.Name}}</td>
+<td><span class="badge {{if eq .ActiveState "failed"}}bad{{else if eq .ActiveState "active"}}ok{{else}}muted{{end}}">{{.ActiveState}}/{{.SubState}}</span></td>
+<td>{{.Description}}</td>
+<td><a href="/hosts/{{$host}}/units/{{.Name}}/tail">Tail</a></td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no units reported</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Discovered applications</h2>
+<table>
+<thead><tr><th>Name</th><th>Environment</th><th>Source</th><th>State</th><th>Health</th><th>Containers</th></tr></thead>
+<tbody>
+{{range .Discovered}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{if .Environment}}{{.Environment}}{{else}}—{{end}}</td>
+<td>{{.Source}}</td>
+<td>{{if .State}}<span class="badge {{if eq .State "running"}}ok{{else if eq .State "partial"}}warn{{else}}muted{{end}}">{{.State}}</span>{{else}}—{{end}}</td>
+<td><span class="badge health-{{.Health}}">{{.Health}}</span></td>
+<td>{{range $i, $c := .Containers}}{{if $i}}, {{end}}{{$c.Name}}{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">nothing discovered from container labels</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Stacks</h2>
+{{if .Cleanup}}<p class="hint">{{len .Cleanup}} cleanup schedule{{if ne (len .Cleanup) 1}}s{{end}} on this host ({{range $i, $c := .Cleanup}}{{if $i}}; {{end}}{{$c.Kinds}}{{end}}): a prune of containers removes a stopped stack's containers. See <a href="#cleanup-schedules">Cleanup schedules</a>.</p>{{end}}
+<table>
+<thead><tr><th>Project</th><th>Owner</th><th>State</th><th>Health</th><th>Services</th></tr></thead>
+<tbody>
+{{range .Stacks}}
+<tr>
+<td>{{.Project}}</td>
+<td>{{.Owner}}</td>
+<td><span class="badge {{if eq .State "running"}}ok{{else if eq .State "partial"}}warn{{else}}muted{{end}}">{{.State}}</span></td>
+<td><span class="badge health-{{.Health}}">{{.Health}}</span></td>
+<td>{{range $i, $s := .Services}}{{if $i}}, {{end}}{{$s}}{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no compose stacks</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Containers</h2>
+<table>
+<thead><tr><th>Name</th><th>Image</th><th>State</th><th>Health</th><th>Status</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Logs</th>{{if .CanOperate}}<th>Shell</th>{{end}}</tr></thead>
+<tbody>
+{{range .Containers}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Image}}</td>
+<td><span class="badge {{if eq .State "running"}}ok{{else if eq .State "exited"}}bad{{else}}muted{{end}}">{{.State}}</span></td>
+<td>{{if .Health}}<span class="badge health-{{.Health}}">{{.Health}}</span>{{else}}—{{end}}</td>
+<td>{{.Status}}</td>
+<td>{{if .Latest}}{{percent .Latest.CPUPercent}}{{else}}—{{end}}</td>
+<td>{{if .Latest}}{{bytes .Latest.MemUsed}} / {{bytes .Latest.MemLimit}}{{else}}—{{end}}</td>
+<td>{{if .Latest}}{{.Latest.Restarts}}{{else}}—{{end}}</td>
+{{$access := index $.Access .Name}}
+<td>{{if $access.Read}}<a href="/hosts/{{$host}}/containers/{{.Name}}/tail">Tail</a>{{end}}</td>
+{{if $operate}}
+<td>{{if $access.Shell}}<form method="post" action="/hosts/{{$host}}/containers/{{.Name}}/terminal"><button type="submit">Terminal</button></form>{{end}}</td>
+{{end}}
+</tr>
+{{else}}
+<tr><td colspan="10" class="empty">no containers reported</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Mounts</h2>
+<table>
+<thead><tr><th>Path</th><th>Type</th><th>Used</th><th>Total</th><th>Usage</th></tr></thead>
+<tbody>
+{{range .Mounts}}
+<tr>
+<td>{{.Path}}</td>
+<td>{{.FSType}}</td>
+<td>{{bytes .Used}}</td>
+<td>{{bytes .Total}}</td>
+<td><span class="badge {{if .High}}warn{{else}}muted{{end}}">{{percent .Percent}}</span></td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no mounts reported</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Processes</h2>
+<table>
+<thead><tr><th>PID</th><th>User</th><th>Command</th><th>CPU</th><th>RSS</th><th>Started</th></tr></thead>
+<tbody>
+{{range .Processes}}
+<tr>
+<td>{{.PID}}</td>
+<td>{{.User}}</td>
+<td>{{.Command}}</td>
+<td>{{percent .CPUPercent}}</td>
+<td>{{bytes .RSS}}</td>
+<td>{{relTime .StartedAt}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">no processes reported</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Listening ports</h2>
+<table>
+<thead><tr><th>Proto</th><th>Address</th><th>Port</th><th>PID</th><th>Command</th></tr></thead>
+<tbody>
+{{range .Listeners}}
+<tr>
+<td>{{.Proto}}</td>
+<td>{{.Address}}</td>
+<td>{{.Port}}</td>
+<td>{{if .PID}}{{.PID}}{{else}}—{{end}}</td>
+<td>{{.Command}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no listening ports reported</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2 id="cleanup-schedules">Cleanup schedules</h2>
+<table>
+<thead><tr><th>Kinds</th><th>Every</th><th>When disk over</th><th>Enabled</th><th>Last run</th></tr></thead>
+<tbody>
+{{range .Cleanup}}
+<tr>
+<td>{{.Kinds}}</td>
+<td>{{.Every}}</td>
+<td>{{if .WhenDiskOver}}{{.WhenDiskOver}}{{else}}—{{end}}</td>
+<td><span class="badge {{if .Enabled}}ok{{else}}muted{{end}}">{{if .Enabled}}yes{{else}}no{{end}}</span></td>
+<td>{{relTime .LastRun}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no cleanup schedules</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+
+<section id="engines">
+<h2>Engines</h2>
+{{$host := .HostParam}}
+{{$operate := .CanOperate}}
+{{range $i, $e := .Engines}}
+<div class="chart-card engine-card" data-engine="{{$e.Name}}">
+<h3>{{$e.Name}} <span class="badge muted">{{$e.Kind}}</span>{{if $e.Latest}} <span class="badge {{if $e.Answering}}ok{{else}}warn{{end}}">{{if $e.Answering}}answering{{else}}not answering{{end}}</span>{{end}}{{if $e.Managed}} <span class="badge muted">managed database</span>{{end}}</h3>
+<p class="hint">{{if $e.Summary}}{{$e.Summary}}{{else if $e.Latest}}no answer at the last reading{{else}}no sample yet{{end}}</p>
+<div id="engine-chart-{{$i}}" class="chart engine-chart" data-engine="{{$e.Name}}"></div>
+<p class="hint engine-gap" hidden></p>
+{{if $operate}}
+<form method="post" action="/hosts/{{$host}}/engines/{{$e.Name}}/remove"><button type="submit">Remove</button></form>
+{{end}}
+</div>
+{{else}}
+<p class="empty">no engine targets</p>
+{{end}}
+{{if .NoticedPostgreSQL}}<p class="hint">This host looks like it runs PostgreSQL. Add a target with a read-only connection URL to collect from it; nothing is collected until you do.</p>{{end}}
+{{if .CanOperate}}
+<form class="engine-form" method="post" action="/hosts/{{.HostParam}}/engines">
+<label>Kind <select name="kind"><option value="postgresql">postgresql</option><option value="nginx">nginx</option></select></label>
+<label>Name <input name="name" required></label>
+<label>Managed database <input name="database" placeholder="id or name, postgresql only"></label>
+<label>URL <input name="url" type="password" autocomplete="off" placeholder="postgres://user:password@host/db, or the nginx stub_status URL"></label>
+<button type="submit">Set engine</button>
+</form>
+<p class="hint">A PostgreSQL URL needs only the pg_monitor role and is never shown again. An nginx target with no URL probes http://127.0.0.1/nginx_status.</p>
+{{end}}
+</section>
+
+<script src="{{static "uPlot.iife.min.js"}}"></script>
+<script>
+(function () {
+  var metricsBase = {{.MetricsBase}};
+  var hostName = {{.Host.Name}};
+  var ranges = { "1h": 60, "24h": 600 };
+
+  function makeChart(id, label, color) {
+    var el = document.getElementById(id);
+    var opts = {
+      width: el.clientWidth || 600,
+      height: 200,
+      series: [
+        {},
+        { label: label, stroke: color, width: 2 }
+      ],
+      axes: [{}, { values: function (u, vals) { return vals.map(function (v) { return v + "%"; }); } }],
+      scales: { y: { range: [0, 100] } }
+    };
+    return new uPlot(opts, [[], []], el);
+  }
+
+  var cpu = makeChart("chart-cpu", "CPU %", "#2563eb");
+  var mem = makeChart("chart-mem", "Memory %", "#16a34a");
+  var disk = makeChart("chart-disk", "Disk %", "#b45309");
+
+  function load(range) {
+    var step = ranges[range] || 60;
+    fetch(metricsBase + "?since=" + range + "&step=" + step)
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        cpu.setData([d.t, d.cpu]);
+        mem.setData([d.t, d.mem]);
+        disk.setData([d.t, d.disk]);
+      });
+  }
+
+  // One chart per engine target. A point where the engine did not answer is a gap in the line, and the line under
+  // the chart says how many there were, so a stretch of silence is not mistaken for a stretch of zeros.
+  var engineColours = ["#2563eb", "#16a34a", "#b45309", "#7c3aed"];
+  var engineCharts = [];
+  document.querySelectorAll(".engine-chart").forEach(function (el) {
+    engineCharts.push({ el: el, plot: null, labels: "", name: el.getAttribute("data-engine") });
+  });
+
+  // The legend names each line by the field the server sent, so a chart is built when its data first arrives and
+  // again if the lines change.
+  function engineData(c, d) {
+    var labels = d.series.map(function (s) { return s.label; });
+    if (!c.plot || c.labels !== labels.join("|")) {
+      if (c.plot) { c.plot.destroy(); }
+      var series = [{}];
+      labels.forEach(function (label, i) {
+        series.push({ label: label, stroke: engineColours[i % engineColours.length], width: 2, spanGaps: false });
+      });
+      c.plot = new uPlot({ width: c.el.clientWidth || 600, height: 160, series: series },
+        [d.t].concat(d.series.map(function () { return []; })), c.el);
+      c.labels = labels.join("|");
+    }
+    c.plot.setData([d.t].concat(d.series.map(function (s) { return s.values; })));
+  }
+
+  function loadEngines(range) {
+    var step = ranges[range] || 60;
+    engineCharts.forEach(function (c) {
+      fetch("/ui/hosts/" + encodeURIComponent(hostName) + "/engines/" + encodeURIComponent(c.name) +
+            "/metrics.json?since=" + range + "&step=" + step)
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          engineData(c, d);
+          var absent = d.present.filter(function (p) { return !p; }).length;
+          var note = c.el.parentNode.querySelector(".engine-gap");
+          note.hidden = absent === 0;
+          note.textContent = absent === 0 ? "" : "not answering for " + absent + " of " + d.present.length + " points";
+        });
+    });
+  }
+
+  var buttons = document.querySelectorAll(".range-btn");
+  var current = "1h";
+  buttons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      buttons.forEach(function (b) { b.classList.remove("active"); });
+      btn.classList.add("active");
+      current = btn.getAttribute("data-range");
+      load(current);
+      loadEngines(current);
+    });
+  });
+
+  load(current);
+  loadEngines(current);
+
+  // Replaces the old fixed interval: a sample notice for this host is what
+  // means there is new data to fetch, and machinator:update already arrives
+  // throttled to at most once every two seconds (layout.html), so this only
+  // has to filter to samples naming this host.
+  var lastSampleLoad = 0;
+  document.body.addEventListener("machinator:update", function (e) {
+    var detail = e.detail || {};
+    if (detail.host !== hostName) return;
+    var now = Date.now();
+    if (now - lastSampleLoad < 2000) return;
+    lastSampleLoad = now;
+    load(current);
+    loadEngines(current);
+  });
+})();
+</script>
+{{end}}

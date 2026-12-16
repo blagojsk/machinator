@@ -1,0 +1,16 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "tunnel_id": "f70ff985-a4ef-4643-bbbc-4a0ed4fc8415",
+    "version": 3,
+    "config": {
+      "ingress": [
+        { "hostname": "app.example.com", "service": "http://machinator-proxy:80" },
+        { "service": "http_status:404" }
+      ]
+    },
+    "source": "cloudflare"
+  }
+}

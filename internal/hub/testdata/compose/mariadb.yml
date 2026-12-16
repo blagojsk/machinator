@@ -1,0 +1,14 @@
+# Written by machinator: the managed mariadb database orders.
+services:
+  db:
+    image: "mariadb:11.8"
+    container_name: "machinator-db-0a1b2c3d"
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: "orders"
+      MARIADB_ROOT_PASSWORD: "${MACHINATOR_DATABASE_PASSWORD}"
+    volumes:
+      - "data:/var/lib/mysql"
+volumes:
+  data:
+    name: "machinator-db-0a1b2c3d-data"

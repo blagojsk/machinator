@@ -1,0 +1,8 @@
+Id=nginx.service
+NRestarts=0
+
+Id=api.service
+NRestarts=7
+
+Id=gone.service
+NRestarts=0

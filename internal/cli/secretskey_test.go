@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+)
+
+// keyFile writes content to a key file of the given mode in a temporary directory and returns its path.
+func keyFile(t *testing.T, content string, mode os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "secrets.key")
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatalf("write key file: %v", err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatalf("chmod key file: %v", err)
+	}
+	return path
+}
+
+func TestSecretsKeyFile(t *testing.T) {
+	t.Setenv("MACHINATOR_SECRETS_KEY", "")
+	t.Setenv("MACHINATOR_SECRETS_KEY_FILE", "")
+	short := base64.StdEncoding.EncodeToString(make([]byte, 16))
+
+	t.Run("a good file with a trailing newline sets and lists a variable", func(t *testing.T) {
+		dsn := storetest.DSN(t)
+		path := keyFile(t, randomKey(t)+"\n", 0o600)
+		if code, _, stderr := runCLI(t, "var", "set", "API_URL=https://x", "--secrets-key-file", path,
+			"--database-url", dsn); code != exitOK {
+			t.Fatalf("var set: exit %d, stderr: %s", code, stderr)
+		}
+		code, stdout, stderr := runCLI(t, "var", "list", "--secrets-key-file", path, "--database-url", dsn)
+		if code != exitOK || !strings.Contains(stdout, "https://x") {
+			t.Errorf("var list: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		if strings.Contains(stderr, "readable by others") {
+			t.Errorf("a 0600 file was warned about: %s", stderr)
+		}
+	})
+
+	t.Run("a file that is not a key names the path and none of its content", func(t *testing.T) {
+		tests := []struct {
+			name    string
+			content string
+			missing bool
+			reason  string
+		}{
+			{"missing", "", true, "no such file"},
+			{"not base64", "this-is-not-base64-content!!", false, "not base64"},
+			{"sixteen bytes", short, false, "16 bytes, want 32"},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "absent.key")
+				if !tt.missing {
+					path = keyFile(t, tt.content, 0o600)
+				}
+				code, stdout, stderr := runCLI(t, "var", "list", "--secrets-key-file", path,
+					"--database-url", storetest.DSN(t))
+				if code != exitError {
+					t.Fatalf("exit %d, want %d", code, exitError)
+				}
+				if !strings.Contains(stderr, "secrets key file "+path+": ") || !strings.Contains(stderr, tt.reason) {
+					t.Errorf("stderr does not name the path and %q: %s", tt.reason, stderr)
+				}
+				if tt.content != "" && (strings.Contains(stderr+stdout, tt.content)) {
+					t.Error("the message holds the file's content")
+				}
+			})
+		}
+	})
+
+	t.Run("a file others can read works and is warned about", func(t *testing.T) {
+		dsn := storetest.DSN(t)
+		path := keyFile(t, randomKey(t), 0o644)
+		code, _, stderr := runCLI(t, "var", "set", "A=b", "--secrets-key-file", path, "--database-url", dsn)
+		if code != exitOK {
+			t.Fatalf("var set: exit %d, stderr: %s", code, stderr)
+		}
+		if want := "secrets key file " + path + " is readable by others"; !strings.Contains(stderr, want) {
+			t.Errorf("stderr lacks %q: %s", want, stderr)
+		}
+	})
+
+	t.Run("in direct mode the variable's key wins over the file's", func(t *testing.T) {
+		dsn := storetest.DSN(t)
+		envKey, fileKey := randomKey(t), keyFile(t, randomKey(t), 0o600)
+		if code, _, stderr := runCLI(t, "var", "set", "A=b", "--secrets-key", envKey, "--secrets-key-file", fileKey,
+			"--database-url", dsn); code != exitOK {
+			t.Fatalf("var set: exit %d, stderr: %s", code, stderr)
+		}
+		if code, _, stderr := runCLI(t, "var", "list", "--secrets-key", envKey, "--database-url", dsn); code != exitOK {
+			t.Errorf("the variable's key does not open it: exit %d, %s", code, stderr)
+		}
+		if code, _, _ := runCLI(t, "var", "list", "--secrets-key-file", fileKey, "--database-url", dsn); code != exitError {
+			t.Errorf("the file's key opened a value sealed under the variable's: exit %d", code)
+		}
+	})
+}

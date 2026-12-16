@@ -1,0 +1,19 @@
+{
+  "server": {
+    "id": 42123456,
+    "name": "web-1",
+    "status": "initializing",
+    "public_net": {
+      "ipv4": {
+        "ip": "203.0.113.42"
+      }
+    }
+  },
+  "action": {
+    "id": 1,
+    "command": "create_server",
+    "status": "running",
+    "progress": 0
+  },
+  "root_password": null
+}

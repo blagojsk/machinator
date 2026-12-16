@@ -1,0 +1,14 @@
+# Written by machinator: the managed mysql database orders.
+services:
+  db:
+    image: "mysql:8"
+    container_name: "machinator-db-0a1b2c3d"
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: "orders"
+      MYSQL_ROOT_PASSWORD: "${MACHINATOR_DATABASE_PASSWORD}"
+    volumes:
+      - "data:/var/lib/mysql"
+volumes:
+  data:
+    name: "machinator-db-0a1b2c3d-data"

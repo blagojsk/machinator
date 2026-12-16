@@ -1,0 +1,17 @@
+# Written by machinator: the managed postgresql database orders.
+services:
+  db:
+    image: "postgres:18-alpine"
+    container_name: "machinator-db-0a1b2c3d"
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "orders"
+      POSTGRES_DB: "orders"
+      POSTGRES_PASSWORD: "${MACHINATOR_DATABASE_PASSWORD}"
+    volumes:
+      - "data:/var/lib/postgresql"
+    ports:
+      - "15000:5432"
+volumes:
+  data:
+    name: "machinator-db-0a1b2c3d-data"

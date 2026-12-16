@@ -1,0 +1,21 @@
+{{define "title"}}Join {{.Offer.Organization}}{{end}}
+{{define "content"}}
+<section class="signin">
+<h1>Join {{.Offer.Organization}}</h1>
+<p>{{.Offer.Email}} is invited as {{.Offer.Role}}.</p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if eq .Mode "new"}}
+<form method="post" action="/invite/{{.Token}}">
+<label>Name<input type="text" name="name" autocomplete="name" required></label>
+<label>Password<input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
+<button type="submit">Set password and join</button>
+</form>
+{{else if eq .Mode "accept"}}
+<form method="post" action="/invite/{{.Token}}"><button type="submit">Join {{.Offer.Organization}}</button></form>
+{{else if eq .Mode "wrong"}}
+<p>You are signed in as {{.Signed}}. This invitation is for {{.Offer.Email}}: sign out and sign in as that address.</p>
+{{else}}
+<p>That address already has an account. <a href="/login?next=/invite/{{.Token}}">Sign in</a> to accept.</p>
+{{end}}
+</section>
+{{end}}

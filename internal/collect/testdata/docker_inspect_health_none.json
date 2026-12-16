@@ -1,0 +1,6 @@
+{
+  "Id": "abc123def456",
+  "Name": "/web",
+  "RestartCount": 0,
+  "State": {"Status": "running", "Running": true, "Health": {"Status": "none"}}
+}

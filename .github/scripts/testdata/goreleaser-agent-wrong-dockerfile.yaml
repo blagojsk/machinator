@@ -1,0 +1,170 @@
+version: 2
+
+project_name: machinator
+
+builds:
+  # linux/amd64 and linux/arm64: the hub and the agent's server targets, and
+  # the pair the Docker image below is built from.
+  - id: linux
+    binary: machinator
+    main: .
+    env:
+      - CGO_ENABLED=0
+    goos: [linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/blagojsk/machinator/internal/cli.version={{.Version}}
+    # The Dockerfile COPYs dist/machinator-linux-<arch> by name, which is the
+    # same layout `make linux` produces locally -- so this hook is the one
+    # thing standing in for a bare `cp`: it puts the binary goreleaser just
+    # built where the dockers section below (via extra_files) and a plain
+    # `docker build` after a manual `make linux` both expect to find it.
+    hooks:
+      post:
+        - cmd: cp {{ .Path }} dist/machinator-linux-{{ .Arch }}
+
+  # darwin/arm64: a development target only -- there is no hub or agent
+  # environment that runs it -- so it carries no Docker-context hook.
+  - id: darwin
+    binary: machinator
+    main: .
+    env:
+      - CGO_ENABLED=0
+    goos: [darwin]
+    goarch: [arm64]
+    ldflags:
+      - -s -w -X github.com/blagojsk/machinator/internal/cli.version={{.Version}}
+
+archives:
+  - id: machinator
+    ids: [linux, darwin]
+    name_template: "machinator_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+
+checksum:
+  name_template: "machinator_{{ .Version }}_checksums.txt"
+
+changelog:
+  sort: asc
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: Performance
+      regexp: '^.*?perf(\([[:word:]]+\))??!?:.+$'
+      order: 2
+    - title: Refactors
+      regexp: '^.*?refactor(\([[:word:]]+\))??!?:.+$'
+      order: 3
+    - title: Other
+      order: 999
+
+release:
+  github:
+    owner: blagojsk
+    name: machinator
+
+# One image per architecture, for the combined image and the agent image,
+# joined into the multi-arch manifests below.
+# --platform needs buildx, which release.yml sets up before this runs.
+# The binary each image carries comes from extra_files, not from `ids` --
+# `ids`/`goos`/`goarch` exist only so goreleaser can confirm a matching build
+# ran and does not skip the image; see the linux build's post hook above for
+# where dist/machinator-linux-<arch> actually comes from.
+dockers:
+  - id: machinator-amd64
+    ids: [linux]
+    goos: linux
+    goarch: amd64
+    dockerfile: Dockerfile
+    use: buildx
+    extra_files:
+      - dist/machinator-linux-amd64
+    image_templates:
+      - "ghcr.io/blagojsk/machinator:{{ .Version }}-amd64"
+    build_flag_templates:
+      - "--platform=linux/amd64"
+      - "--build-arg=TARGETARCH=amd64"
+      - "--label=org.opencontainers.image.created={{.Date}}"
+      - "--label=org.opencontainers.image.title={{.ProjectName}}"
+      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
+      - "--label=org.opencontainers.image.version={{.Version}}"
+      - "--label=org.opencontainers.image.source={{.GitURL}}"
+
+  - id: machinator-arm64
+    ids: [linux]
+    goos: linux
+    goarch: arm64
+    dockerfile: Dockerfile
+    use: buildx
+    extra_files:
+      - dist/machinator-linux-arm64
+    image_templates:
+      - "ghcr.io/blagojsk/machinator:{{ .Version }}-arm64"
+    build_flag_templates:
+      - "--platform=linux/arm64"
+      - "--build-arg=TARGETARCH=arm64"
+      - "--label=org.opencontainers.image.created={{.Date}}"
+      - "--label=org.opencontainers.image.title={{.ProjectName}}"
+      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
+      - "--label=org.opencontainers.image.version={{.Version}}"
+      - "--label=org.opencontainers.image.source={{.GitURL}}"
+
+  - id: machinator-agent-amd64
+    ids: [linux]
+    goos: linux
+    goarch: amd64
+    dockerfile: Dockerfile
+    use: buildx
+    extra_files:
+      - dist/machinator-linux-amd64
+    image_templates:
+      - "ghcr.io/blagojsk/machinator-agent:{{ .Version }}-amd64"
+    build_flag_templates:
+      - "--platform=linux/amd64"
+      - "--build-arg=TARGETARCH=amd64"
+      - "--label=org.opencontainers.image.created={{.Date}}"
+      - "--label=org.opencontainers.image.title=machinator-agent"
+      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
+      - "--label=org.opencontainers.image.version={{.Version}}"
+      - "--label=org.opencontainers.image.source={{.GitURL}}"
+
+  - id: machinator-agent-arm64
+    ids: [linux]
+    goos: linux
+    goarch: arm64
+    dockerfile: Dockerfile
+    use: buildx
+    extra_files:
+      - dist/machinator-linux-arm64
+    image_templates:
+      - "ghcr.io/blagojsk/machinator-agent:{{ .Version }}-arm64"
+    build_flag_templates:
+      - "--platform=linux/arm64"
+      - "--build-arg=TARGETARCH=arm64"
+      - "--label=org.opencontainers.image.created={{.Date}}"
+      - "--label=org.opencontainers.image.title=machinator-agent"
+      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
+      - "--label=org.opencontainers.image.version={{.Version}}"
+      - "--label=org.opencontainers.image.source={{.GitURL}}"
+
+docker_manifests:
+  - name_template: "ghcr.io/blagojsk/machinator:{{ .Version }}"
+    image_templates:
+      - "ghcr.io/blagojsk/machinator:{{ .Version }}-amd64"
+      - "ghcr.io/blagojsk/machinator:{{ .Version }}-arm64"
+  - name_template: "ghcr.io/blagojsk/machinator:latest"
+    image_templates:
+      - "ghcr.io/blagojsk/machinator:{{ .Version }}-amd64"
+      - "ghcr.io/blagojsk/machinator:{{ .Version }}-arm64"
+  - name_template: "ghcr.io/blagojsk/machinator-agent:{{ .Version }}"
+    image_templates:
+      - "ghcr.io/blagojsk/machinator-agent:{{ .Version }}-amd64"
+      - "ghcr.io/blagojsk/machinator-agent:{{ .Version }}-arm64"
+  - name_template: "ghcr.io/blagojsk/machinator-agent:latest"
+    image_templates:
+      - "ghcr.io/blagojsk/machinator-agent:{{ .Version }}-amd64"
+      - "ghcr.io/blagojsk/machinator-agent:{{ .Version }}-arm64"

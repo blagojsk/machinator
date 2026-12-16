@@ -1,0 +1,12 @@
+{
+  "server": {
+    "id": 42123456,
+    "name": "web-1",
+    "status": "running",
+    "public_net": {
+      "ipv4": {
+        "ip": "203.0.113.42"
+      }
+    }
+  }
+}

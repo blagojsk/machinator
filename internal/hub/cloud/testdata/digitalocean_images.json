@@ -1,0 +1,6 @@
+{
+  "images": [
+    { "id": 111111, "name": "24.04 (LTS) x64", "distribution": "Ubuntu", "slug": "ubuntu-24-04-x64", "public": true, "type": "distribution" },
+    { "id": 222222, "name": "12 x64", "distribution": "Debian", "slug": "debian-12-x64", "public": true, "type": "distribution" }
+  ]
+}

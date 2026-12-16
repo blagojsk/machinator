@@ -1,0 +1,11 @@
+[Unit]
+Description=machinator hub restore drill
+Wants=network-online.target
+After=network-online.target docker.service postgresql.service
+OnFailure=machinator-alert@%N.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/machinator/hub-backup.env
+ExecStart=/usr/local/bin/machinator hub restore-drill
+TimeoutStartSec=1h

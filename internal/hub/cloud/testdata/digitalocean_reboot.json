@@ -1,0 +1,8 @@
+{
+  "action": {
+    "id": 36804745,
+    "status": "in-progress",
+    "type": "reboot",
+    "resource_type": "droplet"
+  }
+}

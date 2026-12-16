@@ -1,0 +1,15 @@
+#!/bin/sh
+echo "2024-05-01T10:00:00+0000 web-1 nginx[1]: starting"
+echo "2024-05-01T10:00:01+0000 web-1 nginx[1]: ready"
+# -f is a follow: keep printing until whoever is reading gives up and the
+# session that carries this is closed, which is what a real journalctl does.
+for arg in "$@"; do
+	if [ "$arg" = "-f" ]; then
+		n=0
+		while true; do
+			n=$((n + 1))
+			echo "2024-05-01T10:00:02+0000 web-1 nginx[1]: still here $n"
+			sleep 0.2
+		done
+	fi
+done

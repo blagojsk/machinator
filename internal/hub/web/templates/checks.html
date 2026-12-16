@@ -1,0 +1,58 @@
+{{define "title"}}Checks{{end}}
+{{define "content"}}
+<!-- no "load" here: htmx re-fires it on every outerHTML self-swap, an endless loop; the page render already carries fresh content. -->
+<div id="live" hx-get="/checks" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
+<table>
+<thead><tr><th>Name</th><th>URL</th><th>Status</th><th>Latency</th><th>Last probed</th></tr></thead>
+<tbody>
+{{range .Checks}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.URL}}</td>
+<td>{{if .Latest}}{{if .Latest.OK}}<span class="badge ok">up</span>{{else}}<span class="badge bad">down</span>{{end}}{{else}}<span class="badge muted">unknown</span>{{end}}</td>
+<td>{{if .Latest}}{{.Latest.LatencyMS}} ms{{else}}-{{end}}</td>
+<td>{{if .Latest}}{{relTime .Latest.At}}{{else}}never{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no checks configured</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+
+<h2>Status pages</h2>
+<p><a href="/status-pages">Manage status pages</a></p>
+<table>
+<thead><tr><th>Title</th><th>Slug</th><th>Enabled</th></tr></thead>
+<tbody>
+{{range .StatusPages}}
+<tr>
+<td><a href="/status/{{.Slug}}">{{.Title}}</a></td>
+<td>{{.Slug}}</td>
+<td>{{if .Enabled}}<span class="badge ok">yes</span>{{else}}<span class="badge muted">no</span>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="3" class="empty">no status pages configured</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Rules</h2>
+<table>
+<thead><tr><th>Name</th><th>Host</th><th>Condition</th><th>For</th><th>Severity</th><th>Enabled</th></tr></thead>
+<tbody>
+{{range .AlertRules}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Host}}</td>
+<td>{{.Metric}} {{.Op}} {{.Threshold}}</td>
+<td>{{.ForSeconds}}s</td>
+<td><span class="badge {{if eq .Severity "critical"}}bad{{else if eq .Severity "warning"}}warn{{else}}muted{{end}}">{{.Severity}}</span></td>
+<td>{{if .Enabled}}<span class="badge ok">yes</span>{{else}}<span class="badge muted">no</span>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">no alert rules configured -- add one with the API, MCP or "mach rule add"</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}

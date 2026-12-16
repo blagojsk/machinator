@@ -1,0 +1,88 @@
+{{define "title"}}Runbooks{{end}}
+{{define "content"}}
+<h1>Runbooks</h1>
+<!-- no "load" here: htmx re-fires it on every outerHTML self-swap, an endless loop; the page render already carries fresh content. -->
+<div id="live" hx-get="/runbooks" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
+
+<table>
+<thead><tr><th>Name</th><th>Description</th><th>Steps</th><th></th></tr></thead>
+<tbody>
+{{range .Runbooks}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{orDash .Description}}</td>
+<td>
+<ul>
+{{range .Steps}}<li>{{.Text}}{{if .NeedsApproval}} <span class="badge warn">needs approval</span>{{end}}</li>{{end}}
+</ul>
+</td>
+<td>
+{{if $.CanOperate}}<form method="post" action="/runbooks/{{.ID}}/run"><button type="submit">Run</button></form>{{end}}
+</td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no runbooks configured -- add one with the API, MCP or "mach runbook add"</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Waiting for approval</h2>
+<p class="hint">Approving a run is a person's act -- an API token cannot do it,
+which is why this page and the command line are the two doors.</p>
+{{range .Pending}}
+<div class="status-check">
+<div class="status-check-header">
+<h2>{{.Runbook}}</h2>
+<span class="hint">requested by {{.RequestedBy}}, {{relTime .RequestedAt}}</span>
+</div>
+<ul>
+{{range .Steps}}<li>{{.Text}}{{if .NeedsApproval}} <span class="badge warn">needs approval</span>{{end}}</li>{{end}}
+</ul>
+{{if $.CanOperate}}
+<div class="runbook-run-actions">
+<form method="post" action="/runbook-runs/{{.RunID}}/approve"><button type="submit">Approve</button></form>
+<form method="post" action="/runbook-runs/{{.RunID}}/reject"><button type="submit">Reject</button></form>
+</div>
+{{end}}
+</div>
+{{else}}
+<p class="empty">no runs waiting for approval</p>
+{{end}}
+
+<h2>Recent runs</h2>
+<table>
+<thead><tr><th>Runbook</th><th>Status</th><th>Requested by</th><th>Approved by</th><th>When</th></tr></thead>
+<tbody>
+{{range .Recent}}
+<tr>
+<td>{{.Runbook}}</td>
+<td>
+{{if eq .Status "succeeded"}}<span class="badge ok">succeeded</span>
+{{else if eq .Status "failed"}}<span class="badge bad">failed</span>
+{{else if eq .Status "rejected"}}<span class="badge muted">rejected</span>
+{{else if eq .Status "pending_approval"}}<span class="badge warn">pending_approval</span>
+{{else}}{{.Status}}{{end}}
+</td>
+<td>{{.RequestedBy}}</td>
+<td>{{orDash .ApprovedBy}}</td>
+<td>{{relTime .CreatedAt}}</td>
+</tr>
+<tr>
+<td colspan="5">
+{{range .Results}}
+<div>{{if .OK}}<span class="badge ok">ok</span>{{else}}<span class="badge bad">failed</span>{{end}} {{.Text}}
+<pre class="log">{{.Output}}</pre>
+</div>
+{{else}}
+<span class="empty">no steps ran</span>
+{{end}}
+</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no runs yet</td></tr>
+{{end}}
+</tbody>
+</table>
+
+</div>
+{{end}}

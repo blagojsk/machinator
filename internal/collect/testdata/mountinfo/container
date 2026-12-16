@@ -1,0 +1,3 @@
+36 35 98:0 / / rw - overlay overlay rw
+401 36 8:1 /docker/containers/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/hostname /etc/hostname
+402 36 8:1 /docker/containers/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/hosts /etc/hosts rw

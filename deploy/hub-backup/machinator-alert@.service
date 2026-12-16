@@ -1,0 +1,8 @@
+# Named in OnFailure= by the backup and drill units: `journalctl -t machinator-alert -p crit` lists what failed.
+[Unit]
+Description=machinator alert: %i failed
+
+[Service]
+Type=oneshot
+SyslogIdentifier=machinator-alert
+ExecStart=/usr/bin/echo "<2>%i failed; journalctl -u %i says why"

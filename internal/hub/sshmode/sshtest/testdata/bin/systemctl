@@ -1,0 +1,10 @@
+#!/bin/sh
+# systemd as the fixture host has it. A restart is recorded rather than
+# performed and prints nothing, which is what the real one does when it works.
+case "$1" in
+--version) echo "systemd 255 (255.4-1ubuntu8)" ;;
+list-units) cat "$MACHINATOR_UNITS" ;;
+restart) echo "$2" >>"$MACHINATOR_RESTARTS" ;;
+start|stop|enable|disable) echo "$1 $2" >>"$MACHINATOR_VERBS" ;;
+*) echo "unknown verb $1" >&2; exit 1 ;;
+esac

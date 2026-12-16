@@ -1,0 +1,47 @@
+# Create the service user first, and let it write to where the binary
+# lives -- `hub update` and the marker handling below both swap files in
+# /usr/local/bin, which ReadWritePaths only makes writable for this unit's
+# own mount namespace; the directory's ownership still has to allow it:
+#   useradd --system --shell /usr/sbin/nologin machinator
+#   chgrp machinator /usr/local/bin && chmod g+w /usr/local/bin
+#
+# Put MACHINATOR_DATABASE_URL and MACHINATOR_HUB_WEBHOOK in /etc/machinator/hub.env,
+# mode 0600 (see hub.env.example). The hub keeps no files: its state is the
+# PostgreSQL database, and the people who sign in to the dashboard are rows in it
+# (machinator user add).
+#
+# The secrets key goes in a file, not in hub.env. On a host where systemd should hand it to the hub as a credential,
+# a drop-in, secrets-key.conf, holds LoadCredential= and MACHINATOR_SECRETS_KEY_FILE=%d/secrets-key. This unit
+# names neither, so a hub with no key still starts.
+#
+# The hub listens on 127.0.0.1:8080 by default and expects a TLS-terminating
+# reverse proxy (Caddy or nginx) in front of it.
+
+[Unit]
+Description=machinator hub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=machinator
+Group=machinator
+EnvironmentFile=/etc/machinator/hub.env
+ExecStart=/usr/local/bin/machinator hub
+Restart=always
+RestartSec=5
+
+# Creates /etc/machinator for the environment file.
+ConfigurationDirectory=machinator
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# /usr/local/bin is where `hub update` writes a new binary beside this one
+# and where a marker left by an update in progress is read, bumped or
+# removed on every start -- see the ownership note above.
+ReadWritePaths=/usr/local/bin
+
+[Install]
+WantedBy=multi-user.target

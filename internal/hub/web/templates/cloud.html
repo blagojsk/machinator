@@ -1,0 +1,70 @@
+{{define "title"}}Cloud{{end}}
+{{define "content"}}
+<h1>Cloud</h1>
+<table>
+<thead><tr><th>Name</th><th>Provider</th><th>Credential</th><th>Project</th><th>Status</th><th>IPv4</th><th>Region</th><th>Size</th><th>Created</th><th></th></tr></thead>
+<tbody>
+{{range .Servers}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Provider}}</td>
+<td>{{.CredentialName}}</td>
+<td>{{.Placement}}</td>
+<td>
+{{if eq .Status "running"}}<span class="badge ok">running</span>
+{{else if eq .Status "failed"}}<span class="badge bad">failed</span>
+{{else if eq .Status "deleted"}}<span class="badge muted">deleted</span>
+{{else}}<span class="badge muted">{{.Status}}</span>{{end}}
+</td>
+<td>{{if .IPv4}}{{.IPv4}}{{else}}-{{end}}</td>
+<td>{{.Region}}</td>
+<td>{{.Size}}</td>
+<td>{{relTime .CreatedAt}}</td>
+<td>
+{{if and $.CanEdit (eq .Status "running")}}
+<form class="statuspage-delete" method="post" action="/cloud/{{.ID}}/reboot" onsubmit="return confirm('Reboot this server? It goes offline until it is back.');">
+<button type="submit">Reboot</button>
+</form>
+{{end}}
+{{if and $.CanEdit (ne .Status "deleted")}}
+<form class="statuspage-delete" method="post" action="/cloud/{{.ID}}/delete" onsubmit="return confirm('Delete this server? This destroys it at the provider.');">
+<button type="submit">Delete</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{else}}
+<tr><td colspan="10" class="empty">no cloud servers provisioned</td></tr>
+{{end}}
+</tbody>
+</table>
+
+{{if .CanEdit}}
+<h2>Provision a server</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Credentials}}
+<form class="statuspage-form" method="post" action="/cloud">
+<label>Credential
+<select name="credential" required>
+<option value="">-- choose a credential --</option>
+{{range .Credentials}}<option value="{{.ID}}"{{if eq .ID $.Credential}} selected{{end}}>{{.Name}} ({{.Provider}})</option>{{end}}
+</select>
+</label>
+<label>Project
+<select name="placement">
+<option value="">-- none --</option>
+{{range .Placements}}<option value="{{.Value}}"{{if eq .Value $.Placement}} selected{{end}}>{{.Label}}</option>{{end}}
+</select>
+</label>
+<label>Name <input type="text" name="name" value="{{.Name}}" required></label>
+<label>Region <input type="text" name="region" value="{{.Region}}" required></label>
+<label>Size <input type="text" name="size" value="{{.Size}}" required></label>
+<label>Image <input type="text" name="image" value="{{.Image}}" required></label>
+<button type="submit">Provision</button>
+</form>
+<p class="hint">Region, size and image are the provider's own ids -- see <code>mach cloud options --credential</code>.</p>
+{{else}}
+<p class="empty">no cloud credentials configured -- add one with <code>mach cloud credential add</code></p>
+{{end}}
+{{end}}
+{{end}}

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Fails a hub backup or drill unit in this directory that lacks Type=oneshot, TimeoutStartSec=, the EnvironmentFile=
+# or its ExecStart= (all in [Service]), the OnFailure= alert (in [Unit]), a timer or service without its pair, or a
+# timer whose OnCalendar=, Persistent=true or RandomizedDelaySec=5m is missing from [Timer].
+#   deploy/hub-backup/test-units [dir]
+set -uo pipefail
+dir=${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}
+fails=0
+bad() { echo "FAIL $*" >&2; fails=$((fails + 1)); }
+# has FILE SECTION REGEX: a whole line matching REGEX inside [SECTION]; systemd ignores a key in the wrong one.
+has() {
+  awk -v want="[$2]" -v re="$3" '/^\[/ { cur = $0 } cur == want && $0 ~ re { found = 1 } END { exit !found }' "$1" \
+    2> /dev/null
+}
+
+units=0
+[ -f "$dir/machinator-alert@.service" ] || bad "machinator-alert@.service, the unit OnFailure= names, is missing"
+for service in "$dir"/machinator-hub-*.service; do
+  name=$(basename "$service" .service)
+  units=$((units + 1))
+  case "$name" in
+    machinator-hub-backup) exec_start='/usr/local/bin/machinator hub backup' ;;
+    machinator-hub-restore-drill) exec_start='/usr/local/bin/machinator hub restore-drill' ;;
+    *)
+      bad "$name.service is not a unit this directory knows"
+      continue
+      ;;
+  esac
+  has "$service" Service '^Type=oneshot$' || bad "$name.service is not Type=oneshot"
+  has "$service" Service '^TimeoutStartSec=[1-9]' || bad "$name.service has no TimeoutStartSec="
+  if has "$service" Unit '^OnFailure=.*%n'; then
+    bad "$name.service names the alert by %n; the instance is %N"
+  else
+    has "$service" Unit '^OnFailure=machinator-alert@%N[.]service$' || bad "$name.service has no OnFailure= alert"
+  fi
+  has "$service" Service '^EnvironmentFile=/etc/machinator/hub-backup[.]env$' \
+    || bad "$name.service has no EnvironmentFile=/etc/machinator/hub-backup.env"
+  has "$service" Service "^ExecStart=$exec_start\$" || bad "$name.service does not run $exec_start"
+  [ -f "$dir/$name.timer" ] || bad "$name.service has no timer"
+done
+for timer in "$dir"/*.timer; do
+  name=$(basename "$timer" .timer)
+  [ -f "$dir/$name.service" ] || bad "$name.timer has no service"
+  case "$name" in
+    machinator-hub-backup) calendar='[*]-[*]-[*] 03:30:00' ;;
+    machinator-hub-restore-drill) calendar='[*]-[*]-01 05:00:00' ;;
+    *) calendar='' ;;
+  esac
+  has "$timer" Timer "^OnCalendar=$calendar\$" || bad "$name.timer has no OnCalendar= of its own under [Timer]"
+  has "$timer" Timer '^Persistent=true$' || bad "$name.timer has no Persistent=true under [Timer]"
+  has "$timer" Timer '^RandomizedDelaySec=5m$' || bad "$name.timer has no RandomizedDelaySec=5m under [Timer]"
+done
+[ "$units" -eq 2 ] || bad "expected the hub backup and the drill, found $units unit(s)"
+
+[ "$fails" -eq 0 ] || exit 1
+echo "test-units: $units hub backup unit(s) carry a timeout, the alert and their timers"

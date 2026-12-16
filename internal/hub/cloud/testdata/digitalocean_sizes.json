@@ -1,0 +1,6 @@
+{
+  "sizes": [
+    { "slug": "s-1vcpu-1gb", "memory": 1024, "vcpus": 1, "disk": 25, "description": "Basic" },
+    { "slug": "s-2vcpu-2gb", "memory": 2048, "vcpus": 2, "disk": 60, "description": "Basic" }
+  ]
+}

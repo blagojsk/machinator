@@ -1,0 +1,54 @@
+{{define "title"}}Deployment {{.Deployment.Number}}{{end}}
+{{define "content"}}
+<h1>{{.Application}} &mdash; deployment {{.Deployment.Number}}</h1>
+<p>
+<span class="badge {{if eq .Deployment.Status "succeeded"}}ok{{else if eq .Deployment.Status "failed"}}bad{{else}}muted{{end}}">{{.Deployment.Status}}</span>
+<span class="badge muted">{{.Deployment.Kind}}</span>
+on <a href="/hosts/{{.Host}}">{{.Host}}</a>, asked for by {{.Deployment.Actor}}
+</p>
+<table>
+<tbody>
+<tr><th>Commit</th><td>{{if .Deployment.Commit}}<code>{{.Deployment.Commit}}</code>{{else}}&mdash;{{end}}</td></tr>
+{{if .Deployment.RollbackOf}}<tr><th>Rollback of</th><td><a href="/deployments/{{.Deployment.RollbackOf}}">{{.Deployment.RollbackOf}}</a></td></tr>{{end}}
+<tr><th>Started</th><td>{{if .Deployment.StartedAt.IsZero}}not yet{{else}}{{date .Deployment.StartedAt}}{{end}}</td></tr>
+<tr><th>Finished</th><td>{{if .Deployment.FinishedAt.IsZero}}not yet{{else}}{{date .Deployment.FinishedAt}}{{end}}</td></tr>
+</tbody>
+</table>
+
+<h2>Images</h2>
+<table>
+<thead><tr><th>Service</th><th>Image</th></tr></thead>
+<tbody>
+{{range .Images}}
+<tr><td>{{.Service}}</td><td><code>{{.Image}}</code></td></tr>
+{{else}}
+<tr><td colspan="2" class="empty">no image set recorded</td></tr>
+{{end}}
+</tbody>
+</table>
+
+<h2>Build log</h2>
+{{if .Deployment.StreamID}}
+<p><span class="badge ok" id="build-state">building</span> the log is arriving as the host writes it</p>
+<pre class="log" id="build-log">{{.Deployment.Log}}</pre>
+<script>
+(function () {
+  var streamID = {{.Deployment.StreamID}};
+  var log = document.getElementById("build-log");
+  var state = document.getElementById("build-state");
+
+  document.body.addEventListener("machinator:stream", function (e) {
+    var frame = e.detail || {};
+    if (frame.id !== streamID) return;
+    if (frame.end) {
+      state.textContent = "finished";
+      state.className = "badge muted";
+      return;
+    }
+    log.textContent += frame.data || "";
+    log.scrollTop = log.scrollHeight;
+  });
+})();
+</script>
+{{else if .Deployment.Log}}<pre class="log">{{.Deployment.Log}}</pre>{{else}}<p class="empty">nothing yet</p>{{end}}
+{{end}}

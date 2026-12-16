@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for coreutils df while the gather script runs against the fixture
+# host: the machine running the test is not the machine the report is about.
+cat "$MACHINATOR_DF"

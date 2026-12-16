@@ -1,0 +1,89 @@
+{{define "title"}}terminal on {{.Host.Name}}{{end}}
+{{define "content"}}
+<header class="tail-header">
+<h1>{{if .Terminal.Container}}{{.Terminal.Container}} <span class="badge muted">container</span>{{else}}{{.Host.Name}} <span class="badge muted">shell</span>{{end}}</h1>
+<p>a shell on <a href="/hosts/{{.HostParam}}">{{.Host.Name}}</a>{{if .Terminal.Container}}, inside <code>{{.Terminal.Container}}</code>{{end}} — it ends when you leave this page</p>
+</header>
+
+<div class="tail-controls">
+<span id="terminal-state" class="badge ok">open</span>
+<button type="button" id="terminal-interrupt"
+  hx-post="/ui/terminals/{{.Terminal.ID}}/input" hx-vals='{"key": "interrupt"}' hx-swap="none">Ctrl-C</button>
+<button type="button" id="terminal-close"
+  hx-post="/ui/terminals/{{.Terminal.ID}}/close" hx-swap="none">Close</button>
+</div>
+
+<pre class="log" id="terminal-output"></pre>
+
+<form class="terminal-input" id="terminal-form"
+  hx-post="/ui/terminals/{{.Terminal.ID}}/input" hx-swap="none" autocomplete="off">
+<input type="text" name="line" id="terminal-line" placeholder="type a command and press enter" autocomplete="off" autofocus>
+<button type="submit">Send</button>
+</form>
+
+<script>
+(function () {
+  var streamID = {{.StreamID}};
+  var output = document.getElementById("terminal-output");
+  var state = document.getElementById("terminal-state");
+  var form = document.getElementById("terminal-form");
+  var line = document.getElementById("terminal-line");
+  var interrupt = document.getElementById("terminal-interrupt");
+  var closeButton = document.getElementById("terminal-close");
+
+  // Everything the session has printed. The hub has already taken the escape
+  // sequences out, so this is text and nothing else.
+  var MAX_CHARS = 200000;
+  var text = "";
+
+  function draw() {
+    output.textContent = text;
+    output.scrollTop = output.scrollHeight;
+  }
+
+  function append(chunk) {
+    text += chunk;
+    if (text.length > MAX_CHARS) {
+      text = text.slice(text.length - MAX_CHARS);
+    }
+    draw();
+  }
+
+  function ended(reason) {
+    append("\n— the terminal ended: " + reason + "\n");
+    state.textContent = "ended";
+    state.className = "badge muted";
+    line.disabled = true;
+    interrupt.disabled = true;
+    closeButton.disabled = true;
+  }
+
+  document.body.addEventListener("machinator:stream", function (e) {
+    var frame = e.detail || {};
+    if (frame.id !== streamID) return;
+    if (frame.end) { ended(frame.reason || "it is over"); return; }
+    append(frame.data || "");
+  });
+
+  // What was typed is echoed by the shell's own pty, so the form only has to
+  // clear itself and stay where the next line is typed.
+  form.addEventListener("htmx:afterRequest", function (e) {
+    if (e.detail && e.detail.successful) { form.reset(); line.focus(); }
+  });
+
+  // A session the hub no longer holds answers 404 or 503; either way there is
+  // nothing more to type into.
+  document.body.addEventListener("htmx:responseError", function (e) {
+    if (!e.detail || !e.detail.xhr) return;
+    ended("the hub refused it: " + e.detail.xhr.status);
+  });
+
+  // Closing is letting go of the connection the output arrives on: the hub
+  // ends the session with it, and the shell on the host stops.
+  closeButton.addEventListener("click", function () {
+    if (window.machinatorCloseStream) { window.machinatorCloseStream(); }
+    ended("you closed it");
+  });
+})();
+</script>
+{{end}}

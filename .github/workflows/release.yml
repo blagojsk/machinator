@@ -1,0 +1,124 @@
+name: Release
+
+# A merge into master cuts the release: `standards/scripts/next-version.sh --at "$GITHUB_SHA" --push` works the
+# version out from the conventional commits since the last tag and tags the merge with the workflow's own token (a
+# tag pushed that way starts no workflow, so this run builds it). A merge of only ci, docs, chore, test, style or
+# build commits makes no release. A vX.Y.Z tag pushed by hand on master starts the same build, for a merge whose run
+# could not tag. It runs no tests, as `make check` ran every gate before the merge. A failed run is re-run; a fix is
+# a new version.
+on:
+  push:
+    branches: [master]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+# One group for every run, so two merges never compute one version. Never cancelled: a cancelled run can leave a
+# release with only some of its assets.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    name: Which version?
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # push the tag
+    outputs:
+      action: ${{ steps.tag.outputs.action }}
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # next-version.sh pushes the tag with this token.
+          persist-credentials: true
+
+      - name: Tag the merge, or check the pushed tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          decision=$(.github/scripts/release-tag.sh)
+          case "$decision" in
+            skip)
+              echo "No release for this push."
+              echo "action=skip" >> "$GITHUB_OUTPUT"
+              ;;
+            "build v"*)
+              echo "action=build" >> "$GITHUB_OUTPUT"
+              echo "tag=${decision#build }" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::Unexpected decision '$decision'."
+              exit 1
+              ;;
+          esac
+
+  release:
+    name: Cut a release
+    needs: tag
+    if: needs.tag.outputs.action == 'build'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # create the GitHub Release
+      packages: write   # push the image to ghcr.io
+      id-token: write   # goreleaser's keyless signing/provenance step
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tag, not github.ref: on a merge the run's ref is master, whose tip may be newer than the tag.
+          ref: refs/tags/${{ needs.tag.outputs.tag }}
+          # The whole history: goreleaser's changelog reads every commit since the previous tag.
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # .goreleaser.yaml builds each arch's image with `--platform`, which the
+      # plain docker driver refuses outside the runner's own architecture --
+      # only a docker-container buildx builder can assemble a foreign one, and
+      # QEMU is what lets it actually RUN one: Dockerfile.agent installs systemd
+      # with apt-get, so its foreign-architecture image is built under emulation.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # goreleaser's docker driver shells out to the docker CLI, which needs to
+      # already be authenticated -- it does not read GITHUB_TOKEN itself.
+      - name: Log in to ghcr.io
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # .goreleaser.yaml is the rest of this job: linux/amd64, linux/arm64 and
+      # darwin/arm64 binaries, checksums, a changelog grouped by commit type, the
+      # GitHub Release on the pushed tag, and the multi-arch images at
+      # ghcr.io/blagojsk/machinator and ghcr.io/blagojsk/machinator-agent.
+      - name: Run goreleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.6
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

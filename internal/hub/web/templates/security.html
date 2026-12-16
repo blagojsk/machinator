@@ -1,0 +1,73 @@
+{{define "title"}}Security{{end}}
+{{define "content"}}
+<section class="security">
+<h1>Security</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+<h2>Second factor</h2>
+{{if .Codes}}
+{{template "recovery-codes" .Codes}}
+{{end}}
+{{if .Enrolment}}
+{{template "secret" .Enrolment}}
+{{else if .Enabled}}
+<p>A second factor is enabled. Recovery codes left: {{.Unused}}.</p>
+{{if .Required}}<p>This hub requires a second factor, so it cannot be turned off.</p>{{end}}
+<form method="post" action="/settings/security/recovery-codes">
+<h3>New recovery codes</h3>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<label>Code from the app<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+<button type="submit">Make new recovery codes</button>
+</form>
+<form method="post" action="/settings/security/two-factor/replace">
+<h3>Move to a new authenticator</h3>
+<p>This signs you out everywhere. You set up the new one when you sign in again.</p>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<label>Code or recovery code<input type="text" name="code" autocomplete="one-time-code" required></label>
+<button type="submit">Replace</button>
+</form>
+{{if not .Required}}
+<form method="post" action="/settings/security/two-factor/disable">
+<h3>Turn off</h3>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<label>Code or recovery code<input type="text" name="code" autocomplete="one-time-code" required></label>
+<button type="submit">Disable</button>
+</form>
+{{end}}
+{{else}}
+{{if .Unconfirmed}}
+<p>An enrolment is waiting for its first code.</p>
+<form method="post" action="/settings/security/two-factor/confirm">
+<label>Code from the app<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required></label>
+<button type="submit">Confirm</button>
+</form>
+{{end}}
+{{if .Available}}
+<p>A second factor is not enabled. Sign in will ask for a password alone.</p>
+<form method="post" action="/settings/security/two-factor/enrol">
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<button type="submit">Set up a second factor</button>
+</form>
+{{else}}
+<p>This hub has no MACHINATOR_SECRETS_KEY; a second factor cannot be enrolled.</p>
+{{end}}
+{{end}}
+
+{{if .Members}}
+<h2>Members</h2>
+<table>
+<thead><tr><th>Email</th><th>Role</th><th>Second factor</th><th></th></tr></thead>
+<tbody>
+{{range .Members}}
+<tr>
+<td>{{.Email}}</td>
+<td>{{.Role}}</td>
+<td>{{if .Enabled}}enabled{{else}}none{{end}}</td>
+<td>{{if .CanReset}}<form method="post" action="/settings/security/members/{{.ID}}/reset-two-factor" onsubmit="return confirm('Reset the second factor of {{.Email}} and sign them out everywhere?');"><button type="submit">Reset</button></form>{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+</section>
+{{end}}

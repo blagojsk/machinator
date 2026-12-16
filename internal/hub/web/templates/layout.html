@@ -1,0 +1,135 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}} · machinator</title>
+<link rel="stylesheet" href="{{static "uPlot.min.css"}}">
+<link rel="stylesheet" href="{{static "app.css"}}">
+<script src="{{static "htmx.min.js"}}"></script>
+</head>
+<body>
+{{if .Viewer.User.ID}}
+<nav class="nav">
+<a class="brand" href="/">machinator</a>
+<a href="/" class="{{if eq .Nav "fleet"}}active{{end}}">Fleet</a>
+<a href="/projects" class="{{if eq .Nav "projects"}}active{{end}}">Projects</a>
+<a href="/events" class="{{if eq .Nav "events"}}active{{end}}">Events</a>
+<a href="/checks" class="{{if eq .Nav "checks"}}active{{end}}">Checks</a>
+<a href="/runbooks" class="{{if eq .Nav "runbooks"}}active{{end}}">Runbooks{{if gt .PendingRuns 0}} <span class="badge warn">{{.PendingRuns}}</span>{{end}}</a>
+<a href="/status-pages" class="{{if eq .Nav "status-pages"}}active{{end}}">Status pages</a>
+<a href="/cloud" class="{{if eq .Nav "cloud"}}active{{end}}">Cloud</a>
+{{if .Viewer.User.IsAdmin}}<a href="/admin" class="{{if eq .Nav "admin"}}active{{end}}">Admin</a>{{end}}
+{{if and hosted .Viewer.CanBill}}<a href="/settings/billing" class="{{if eq .Nav "billing"}}active{{end}}">Billing</a>{{end}}
+<span class="nav-right">
+{{if gt (len .Viewer.Organizations) 1}}
+<form class="org" method="post" action="/organization">
+<select name="org" aria-label="organization">
+{{$current := .Viewer.Current.ID}}
+{{range .Viewer.Organizations}}<option value="{{.ID}}"{{if eq .ID $current}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+<button type="submit">switch</button>
+</form>
+{{else if .Viewer.Current.ID}}
+<span class="org-name">{{.Viewer.Current.Name}}</span>
+{{else}}
+<span class="org-name">no organization</span>
+{{end}}
+<a class="{{if eq .Nav "security"}}active{{end}}" href="/settings/security">security</a>
+{{if or (eq .Viewer.Role "owner") (eq .Viewer.Role "admin")}}<a class="{{if eq .Nav "members"}}active{{end}}" href="/settings/members">members</a>{{end}}
+{{if oauthOn}}<a class="{{if eq .Nav "tokens"}}active{{end}}" href="/settings/tokens">tokens</a>{{end}}
+<a class="who {{if eq .Nav "sessions"}}active{{end}}" href="/settings/sessions">{{.Viewer.User.Email}}</a>
+<form class="logout" method="post" action="/logout"><button type="submit">sign out</button></form>
+</span>
+</nav>
+<script>
+(function () {
+  var THROTTLE_MS = 2000;
+  var FALLBACK_POLL_MS = 10000;
+  var RETRY_MS = 30000;
+
+  var lastTrigger = 0;
+  var pendingDetail = null;
+  var pendingTimer = null;
+
+  function fireUpdate(detail) {
+    detail = detail || {};
+    var wait = THROTTLE_MS - (Date.now() - lastTrigger);
+    if (wait <= 0) {
+      lastTrigger = Date.now();
+      htmx.trigger(document.body, "machinator:update", detail);
+      return;
+    }
+    pendingDetail = detail;
+    if (!pendingTimer) {
+      pendingTimer = setTimeout(function () {
+        pendingTimer = null;
+        lastTrigger = Date.now();
+        htmx.trigger(document.body, "machinator:update", pendingDetail);
+      }, wait);
+    }
+  }
+
+  var source = null;
+  var fallbackPoll = null;
+  var retryTimer = null;
+  var stopped = false;
+
+  function startFallback() {
+    if (stopped) { return; }
+    if (!fallbackPoll) {
+      fallbackPoll = setInterval(function () { fireUpdate({}); }, FALLBACK_POLL_MS);
+    }
+    if (!retryTimer) {
+      retryTimer = setInterval(connect, RETRY_MS);
+    }
+  }
+
+  function stopFallback() {
+    if (fallbackPoll) { clearInterval(fallbackPoll); fallbackPoll = null; }
+    if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+  }
+
+  function connect() {
+    if (stopped) { return; }
+    if (source) { source.close(); }
+    source = new EventSource({{.StreamURL}});
+    source.onopen = function () { stopFallback(); };
+    source.addEventListener("event", function (e) { fireUpdate(JSON.parse(e.data)); });
+    source.addEventListener("sample", function (e) { fireUpdate(JSON.parse(e.data)); });
+    // Stream frames are not throttled and not coalesced: a throttle drops
+    // updates, and a dropped line is a line the reader never sees at all.
+    source.addEventListener("stream", function (e) {
+      document.body.dispatchEvent(new CustomEvent("machinator:stream", { detail: JSON.parse(e.data) }));
+    });
+    source.onerror = function () {
+      if (source) { source.close(); }
+      source = null;
+      startFallback();
+    };
+  }
+
+  // This connection is what holds a live stream open, so a page showing one
+  // needs a way to let go of it for good: closing without this would only
+  // start the reconnect below.
+  window.machinatorCloseStream = function () {
+    stopped = true;
+    stopFallback();
+    if (source) { source.close(); source = null; }
+  };
+
+  connect();
+})();
+</script>
+{{end}}
+<main>
+{{if .Viewer.Current.Disabled}}
+<p class="banner">This organization is disabled: its subscription lapsed. Its data is kept.
+<a href="/settings/billing">Billing</a></p>
+{{end}}
+{{template "content" .}}
+</main>
+<footer>machinator {{.Version}}</footer>
+</body>
+</html>
+{{end}}

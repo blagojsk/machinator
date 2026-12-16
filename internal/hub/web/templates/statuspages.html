@@ -1,0 +1,33 @@
+{{define "title"}}Status pages{{end}}
+{{define "content"}}
+<h1>Status pages</h1>
+<table>
+<thead><tr><th>Title</th><th>Slug</th><th>Checks</th><th>Enabled</th><th>Public page</th></tr></thead>
+<tbody>
+{{range .Pages}}
+<tr>
+<td><a href="/status-pages/{{.ID}}">{{.Title}}</a></td>
+<td>{{.Slug}}</td>
+<td>{{len .Checks}}</td>
+<td>{{if .Enabled}}<span class="badge ok">yes</span>{{else}}<span class="badge muted">no</span>{{end}}</td>
+<td><a href="/status/{{.Slug}}">/status/{{.Slug}}</a></td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no status pages configured</td></tr>
+{{end}}
+</tbody>
+</table>
+
+{{if .CanEdit}}
+<h2>New page</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form class="statuspage-form" method="post" action="/status-pages">
+<label>Slug
+<input type="text" name="slug" value="{{.Slug}}" pattern="[a-z0-9]+(-[a-z0-9]+)*" title="lowercase letters, digits and hyphens" required>
+</label>
+<label>Title <input type="text" name="title" value="{{.Title}}" required></label>
+<label>Description <textarea name="description" rows="2">{{.Description}}</textarea></label>
+<button type="submit">Create</button>
+</form>
+{{end}}
+{{end}}

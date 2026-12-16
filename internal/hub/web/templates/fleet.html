@@ -1,0 +1,32 @@
+{{define "title"}}Fleet{{end}}
+{{define "content"}}
+<!-- no "load" here: htmx re-fires it on every outerHTML self-swap, an endless loop; the page render already carries fresh content. -->
+<div id="live" hx-get="/" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
+<section class="tiles">
+<div class="tile"><span class="tile-value">{{.Status.HostsOnline}} / {{.Status.Hosts}}</span><span class="tile-label">hosts online</span></div>
+<div class="tile"><span class="tile-value">{{.Status.UnitsFailed}}</span><span class="tile-label">failed units</span></div>
+<div class="tile"><span class="tile-value">{{.Status.ContainersExited}}</span><span class="tile-label">stopped containers</span></div>
+<div class="tile"><span class="tile-value">{{.Status.ChecksDown}}</span><span class="tile-label">checks down</span></div>
+<div class="tile"><span class="tile-value">{{.Status.OpenAlerts}}</span><span class="tile-label">open alerts</span></div>
+</section>
+<table>
+<thead><tr><th>Host</th><th>Status</th><th>OS</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Load</th><th>Last seen</th></tr></thead>
+<tbody>
+{{range .Hosts}}
+<tr>
+<td><a href="/hosts/{{.Name}}">{{.Name}}</a></td>
+<td><span class="badge {{if .Online}}ok{{else}}bad{{end}}">{{if .Online}}online{{else}}offline{{end}}</span></td>
+<td>{{.OS}}</td>
+<td>{{percent .CPU}}</td>
+<td>{{bytes .MemUsed}} / {{bytes .MemTotal}} ({{percent .MemPct}})</td>
+<td>{{percent .DiskPct}}</td>
+<td>{{printf "%.2f" .Load1}}</td>
+<td>{{relTime .LastSeen}}</td>
+</tr>
+{{else}}
+<tr><td colspan="8" class="empty">no hosts yet</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}

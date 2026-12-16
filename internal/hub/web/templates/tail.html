@@ -1,0 +1,81 @@
+{{define "title"}}{{.Target}} on {{.Host.Name}}{{end}}
+{{define "content"}}
+<header class="tail-header">
+<h1>{{.Target}} <span class="badge muted">{{.Kind}}</span></h1>
+<p>following on <a href="/hosts/{{.Host.Name}}">{{.Host.Name}}</a>{{if .Match}}, matching <code>{{.Match}}</code>{{end}}</p>
+</header>
+
+<div class="tail-controls">
+<label>search <input type="search" id="tail-search" placeholder="filter the lines below" autocomplete="off"></label>
+<button type="button" id="tail-stop">Stop</button>
+<span id="tail-state" class="badge ok">live</span>
+</div>
+
+<pre class="log" id="tail-log"></pre>
+
+<script>
+(function () {
+  var streamID = {{.StreamID}};
+  var log = document.getElementById("tail-log");
+  var search = document.getElementById("tail-search");
+  var state = document.getElementById("tail-state");
+  var stopButton = document.getElementById("tail-stop");
+
+  // Every line the stream has carried, kept so the search box can re-draw
+  // from what already arrived instead of only narrowing what comes next.
+  var lines = [];
+  var MAX_LINES = 5000;
+  var partial = "";
+
+  function draw() {
+    var needle = search.value.toLowerCase();
+    var shown = needle === "" ? lines : lines.filter(function (l) {
+      return l.toLowerCase().indexOf(needle) !== -1;
+    });
+    log.textContent = shown.join("\n");
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // A chunk is whatever the host had written when the hub read it, so a line
+  // can arrive in two pieces: what follows the last newline is held until
+  // the rest of it turns up.
+  function append(text) {
+    partial += text;
+    var parts = partial.split("\n");
+    partial = parts.pop();
+    for (var i = 0; i < parts.length; i++) {
+      lines.push(parts[i]);
+    }
+    if (lines.length > MAX_LINES) {
+      lines = lines.slice(lines.length - MAX_LINES);
+    }
+    draw();
+  }
+
+  function ended(reason) {
+    if (partial !== "") { lines.push(partial); partial = ""; }
+    lines.push("— the stream ended: " + reason);
+    state.textContent = "ended";
+    state.className = "badge muted";
+    stopButton.disabled = true;
+    draw();
+  }
+
+  document.body.addEventListener("machinator:stream", function (e) {
+    var frame = e.detail || {};
+    if (frame.id !== streamID) return;
+    if (frame.end) { ended(frame.reason || "it is over"); return; }
+    append(frame.data || "");
+  });
+
+  search.addEventListener("input", draw);
+
+  // Stopping is closing the connection: it is the last watcher, so the hub
+  // ends the stream and the host stops following.
+  stopButton.addEventListener("click", function () {
+    if (window.machinatorCloseStream) { window.machinatorCloseStream(); }
+    ended("you stopped it");
+  });
+})();
+</script>
+{{end}}

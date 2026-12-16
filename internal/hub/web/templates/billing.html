@@ -1,0 +1,57 @@
+{{define "title"}}Billing{{end}}
+{{define "content"}}
+<section class="billing">
+<h1>Billing</h1>
+{{if eq .Checkout "success"}}<p class="notice">Thank you. The plan changes as soon as the provider confirms the payment.</p>{{end}}
+{{if eq .Checkout "cancelled"}}<p class="notice">Checkout cancelled. Nothing has been charged.</p>{{end}}
+{{if eq .Checkout "cancelling"}}<p class="notice">Billing stops at the end of the period you have paid for.</p>{{end}}
+{{if .Organization.Disabled}}<p class="error">This organization is disabled: its subscription lapsed on {{date .Organization.DisabledAt}}. Its data is kept, and paying again brings it back.</p>{{end}}
+
+<dl class="host-info">
+<div><dt>Plan</dt><dd>{{.Plan.Name}}</dd></div>
+<div><dt>Price</dt><dd>{{.Price}}</dd></div>
+<div><dt>Hosts</dt><dd>{{.HostsUsed}}{{if .Plan.Unlimited}} of unlimited{{else}} of {{.Plan.HostLimit}}{{end}}</dd></div>
+{{if .HasSubscription}}
+<div><dt>Subscription</dt><dd>{{.Subscription.Status}}</dd></div>
+<div><dt>Period ends</dt><dd>{{if .Subscription.CurrentPeriodEnd.IsZero}}not yet booked{{else}}{{date .Subscription.CurrentPeriodEnd}}{{end}}</dd></div>
+<div><dt>Renews</dt><dd>{{if .Subscription.CancelAtPeriodEnd}}no, cancelled at period end{{else}}yes{{end}}</dd></div>
+{{else}}
+<div><dt>Subscription</dt><dd>none</dd></div>
+{{end}}
+</dl>
+
+{{if not .Configured}}
+{{if .HasProvider}}<p class="notice">Billing needs a webhook secret before checkout can be offered.</p>
+{{else}}<p class="notice">Billing is not configured on this hub, so no plan can be bought here.</p>{{end}}
+{{end}}
+
+<table>
+<thead><tr><th>Plan</th><th>Hosts</th><th>Price</th><th></th></tr></thead>
+<tbody>
+{{range .Plans}}
+<tr>
+<td>{{.Name}}{{if .Current}} <span class="badge ok">current</span>{{end}}</td>
+<td>{{if .Unlimited}}unlimited{{else}}{{.HostLimit}}{{end}}</td>
+<td>{{.Price}}</td>
+<td>
+{{if and .Upgrade $.Configured}}
+<form method="post" action="/settings/billing/checkout">
+<input type="hidden" name="plan" value="{{.ID}}">
+<button type="submit">Choose {{.Name}}</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+
+{{if and .HasSubscription (not .Subscription.CancelAtPeriodEnd) .Configured}}
+{{if .Subscription.ProviderRef}}
+<form method="post" action="/settings/billing/cancel">
+<button type="submit">Cancel at period end</button>
+</form>
+{{end}}
+{{end}}
+</section>
+{{end}}

@@ -1,0 +1,25 @@
+{{define "title"}}Sessions{{end}}
+{{define "content"}}
+<section class="sessions">
+<h1>Your sessions</h1>
+<p>Every place you are currently signed in to machinator.</p>
+<table>
+<thead><tr><th>Address</th><th>Browser</th><th>Opened</th><th>Expires</th></tr></thead>
+<tbody>
+{{range .Sessions}}
+<tr>
+<td>{{if .IP}}{{.IP}}{{else}}unknown{{end}}</td>
+<td>{{if .UserAgent}}{{.UserAgent}}{{else}}unknown{{end}}</td>
+<td>{{relTime .CreatedAt}}</td>
+<td>{{date .ExpiresAt}}</td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no sessions</td></tr>
+{{end}}
+</tbody>
+</table>
+<form method="post" action="/settings/sessions/sign-out-everywhere">
+<button type="submit">Sign out everywhere</button>
+</form>
+</section>
+{{end}}

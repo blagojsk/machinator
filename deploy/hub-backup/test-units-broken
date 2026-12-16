@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Proves test-units can fail: each copy of this directory is broken in one way, and test-units must reject every one.
+#   deploy/hub-backup/test-units-broken
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+fresh() { rm -rf "$tmp/d" && mkdir "$tmp/d" && cp -p "$here"/* "$tmp/d/"; }
+
+# break_copy FILE KEY SECTION: a fresh copy with FILE's KEY= line moved to the top of [SECTION].
+break_copy() {
+  local file=$1 key=$2 section=$3
+  fresh
+  awk -v key="$key" '$0 ~ "^" key "=" { next } { print }' "$tmp/d/$file" > "$tmp/d/new"
+  awk -v sec="[$section]" -v line="$(grep "^$key=" "$here/$file")" \
+    '{ print } $0 == sec { print line }' "$tmp/d/new" > "$tmp/d/$file"
+  rm "$tmp/d/new"
+}
+
+status=0
+expect_fail() {
+  if "$here/test-units" "$tmp/d" > /dev/null 2>&1; then
+    echo "FAIL test-units accepted a copy with $1" >&2
+    status=1
+  else
+    echo "ok: test-units rejects a copy with $1"
+  fi
+}
+
+break_copy machinator-hub-backup.service TimeoutStartSec Unit
+expect_fail "TimeoutStartSec= under [Unit]"
+break_copy machinator-hub-restore-drill.service OnFailure Service
+expect_fail "OnFailure= under [Service]"
+fresh
+rm "$tmp/d/machinator-hub-restore-drill.timer"
+expect_fail "a timer deleted"
+fresh
+sed -i.bak 's|^ExecStart=.*|ExecStart=/usr/local/bin/machinator hub update|' "$tmp/d/machinator-hub-backup.service"
+rm -f "$tmp/d/"*.bak
+expect_fail "another ExecStart="
+fresh
+rm "$tmp/d/machinator-alert@.service"
+expect_fail "the alert unit deleted"
+for key in OnCalendar Persistent RandomizedDelaySec; do
+  break_copy machinator-hub-backup.timer "$key" Unit
+  expect_fail "$key= under [Unit]"
+done
+fresh
+sed -i.bak 's|^Persistent=true|Persistent=false|' "$tmp/d/machinator-hub-restore-drill.timer"
+rm -f "$tmp/d/"*.bak
+expect_fail "Persistent=false"
+fresh
+sed -i.bak '/^OnFailure=/a\
+OnFailure=machinator-alert@%n.service' "$tmp/d/machinator-hub-backup.service"
+rm -f "$tmp/d/"*.bak
+expect_fail "a second OnFailure= naming %n beside the %N one"
+exit "$status"

@@ -1,0 +1,19 @@
+{{define "title"}}Admin{{end}}
+{{define "content"}}
+<p><a href="/admin/stacks">Stacks to re-apply</a></p>
+<table>
+<thead><tr><th>Organization</th><th>Id</th><th>Hosts</th><th>Created</th></tr></thead>
+<tbody>
+{{range .Organizations}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.ID}}</td>
+<td>{{.Hosts}}</td>
+<td>{{relTime .CreatedAt}}</td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no organizations</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}

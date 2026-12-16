@@ -1,0 +1,14 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "id": "372e67954025e0ba6aaa6d586b9e0b59",
+    "zone_id": "023e105f4ecef8ad9ca31a8372d0c353",
+    "name": "app.example.com",
+    "type": "CNAME",
+    "content": "f70ff985-a4ef-4643-bbbc-4a0ed4fc8415.cfargotunnel.com",
+    "proxied": true,
+    "ttl": 1
+  }
+}

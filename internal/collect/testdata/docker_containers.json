@@ -1,0 +1,22 @@
+[
+  {
+    "Id": "abc123def456",
+    "Names": ["/web"],
+    "Image": "nginx:1.27",
+    "State": "running",
+    "Status": "Up 3 hours",
+    "Created": 1690000000,
+    "Labels": {
+      "com.docker.compose.project": "demo",
+      "com.docker.compose.service": "web"
+    }
+  },
+  {
+    "Id": "789xyz000111",
+    "Names": ["/worker"],
+    "Image": "myapp:latest",
+    "State": "exited",
+    "Status": "Exited (1) 5 minutes ago",
+    "Created": 1690001000
+  }
+]

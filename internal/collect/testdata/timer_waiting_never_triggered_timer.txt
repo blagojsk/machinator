@@ -1,0 +1,7 @@
+Id=shop-backup.timer
+Description=Nightly backup of shop
+LoadState=loaded
+ActiveState=active
+LastTriggerUSec=
+ActiveEnterTimestamp=@1733896400
+Unit=shop-backup.service

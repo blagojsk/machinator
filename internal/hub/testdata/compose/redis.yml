@@ -1,0 +1,17 @@
+# Written by machinator: the managed redis database orders.
+services:
+  db:
+    image: "redis:7-alpine"
+    container_name: "machinator-db-0a1b2c3d"
+    restart: unless-stopped
+    environment:
+      MACHINATOR_REDIS_PASSWORD: "${MACHINATOR_DATABASE_PASSWORD}"
+    command: ["sh", "-c", "umask 022; printf \"requirepass \\\"%s\\\"\\n\" \"$$MACHINATOR_REDIS_PASS«
+WORD\" > /tmp/redis.conf && exec docker-entrypoint.sh redis-server /tmp/redis.conf --dir /data --dbf«
+ilename dump.rdb"]
+    stop_grace_period: 5m
+    volumes:
+      - "data:/data"
+volumes:
+  data:
+    name: "machinator-db-0a1b2c3d-data"

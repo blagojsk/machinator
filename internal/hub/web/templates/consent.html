@@ -1,0 +1,29 @@
+{{define "title"}}Authorize{{end}}
+{{define "content"}}
+<section class="consent">
+<h1>{{.Heading}}</h1>
+<p class="calls-itself">It calls itself "{{.ClientName}}".</p>
+<p>It would act in <strong>{{.Consent.Organization.Name}}</strong> as you, with these scopes:</p>
+<ul>
+{{range .Consent.Scopes}}<li><code>{{.}}</code>{{if eq (printf "%s" .) "read"}} see the fleet{{else}} make changes, each recorded under your name{{end}}</li>{{end}}
+</ul>
+{{if .Consent.ActDropped}}<p class="notice">The <code>act</code> scope was asked for and is not yours to give: your role here is {{.Consent.Role}}.</p>{{end}}
+<p>It reaches the projects you reach and no others.</p>
+{{if .Switch}}
+<form method="get" action="{{.Action}}">
+{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<label>Organization<select name="org">
+{{$chosen := .Consent.Organization.ID}}
+{{range .Consent.Memberships}}<option value="{{.Organization.ID}}"{{if eq .Organization.ID $chosen}} selected{{end}}>{{.Organization.Name}}</option>{{end}}
+</select></label>
+<button type="submit">Show</button>
+</form>
+{{end}}
+<form method="post" action="{{.Action}}">
+{{range .Fields}}<input type="hidden" name="{{index . 0}}" value="{{index . 1}}">{{end}}
+<input type="hidden" name="org" value="{{.Consent.Organization.ID}}">
+<button type="submit" name="decision" value="approve">Approve</button>
+<button type="submit" name="decision" value="deny">Deny</button>
+</form>
+</section>
+{{end}}

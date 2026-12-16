@@ -1,0 +1,51 @@
+{{define "title"}}Members{{end}}
+{{define "content"}}
+<section class="members">
+<h1>Members</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Link}}<p class="delivery">{{.Delivery}}</p>
+<p>Invitation for {{.Invited}}, shown once: <code>{{.Link}}</code></p>{{end}}
+<table>
+<thead><tr><th>Member</th><th>Role</th><th>Projects</th></tr></thead>
+<tbody>
+{{range .Members}}
+<tr>
+<td>{{.User.Email}}</td>
+<td>{{.Role}}</td>
+<td>
+{{if or (eq .Role "owner") (eq .Role "admin")}}every project
+{{else}}
+{{$user := .User.ID}}
+{{range .Grants}}{{.Project}} ({{.Role}})
+<form method="post" action="/settings/members/{{$user}}/projects/{{.ProjectID}}/revoke"><button type="submit">Revoke</button></form>
+{{else}}none{{end}}
+<form method="post" action="/settings/members/{{$user}}/projects">
+<select name="project">{{range $.Projects}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+<select name="role">{{range $.Roles}}<option value="{{.}}">{{.}}</option>{{end}}</select>
+<button type="submit">Grant</button>
+</form>
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+<h2>Invitations</h2>
+<table>
+<thead><tr><th>Email</th><th>Role</th><th>Expires</th><th></th></tr></thead>
+<tbody>
+{{range .Invitations}}
+<tr><td>{{.Email}}</td><td>{{.Role}}</td><td>{{date .ExpiresAt}}</td>
+<td><form method="post" action="/settings/members/invitations/{{.ID}}/revoke"><button type="submit">Revoke</button></form></td></tr>
+{{else}}
+<tr><td colspan="4" class="empty">no outstanding invitations</td></tr>
+{{end}}
+</tbody>
+</table>
+<form method="post" action="/settings/members/invitations">
+<label>Email<input type="email" name="email" required></label>
+<label>Role<select name="role"><option>viewer</option><option>operator</option><option>admin</option><option>owner</option></select></label>
+<button type="submit">Invite</button>
+</form>
+</section>
+{{end}}

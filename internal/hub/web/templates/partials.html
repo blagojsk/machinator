@@ -1,0 +1,21 @@
+{{define "secret"}}
+<div class="secret">
+<p>Add this to your authenticator app. It is shown once and is not kept anywhere you can read it again.</p>
+{{if .QR}}<div class="qr" role="img" aria-label="QR code for the authenticator">{{.QR}}</div>{{end}}
+<p>Secret: <code class="secret-text">{{.Secret}}</code></p>
+<p>Or open the link: <a href="{{.URI}}">{{.URI}}</a></p>
+<form method="post" action="{{.Action}}">
+<label>Code from the app<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required></label>
+<button type="submit">Confirm</button>
+</form>
+</div>
+{{end}}
+
+{{define "recovery-codes"}}
+<div class="recovery">
+<p>Keep these recovery codes somewhere safe. Each works once if you lose your authenticator, and they are not shown again.</p>
+<ul class="codes">
+{{range .}}<li><code>{{.}}</code></li>{{end}}
+</ul>
+</div>
+{{end}}

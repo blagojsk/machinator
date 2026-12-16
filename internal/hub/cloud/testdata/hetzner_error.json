@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "server_type is invalid",
+    "details": {
+      "fields": [
+        { "name": "server_type", "messages": ["is invalid"] }
+      ]
+    }
+  }
+}

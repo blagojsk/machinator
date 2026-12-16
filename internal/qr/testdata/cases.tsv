@@ -1,0 +1,23 @@
+# name	minimum version (0: the reference chooses)	input
+# a line "+<tab>text" appends text to the input above it, so no line passes 120 characters
+v1-hello	1	hello
+v1-digits	1	0123456789
+v1-bytes	1	Hi, machinator!
+v4-url	4	https://hub.example.com/settings/security
+v4-text	4	The quick brown fox jumps over the lazy dog
+v4-mixed	4	key=value; other=Value 42 / a+b
+v7-url	7	https://hub.example.com/login/two-factor/enrol?next=%2Fprojects%2Fweb%2Fdeploys
+v7-text	7	Pack my box with five dozen liquor jugs. How vexingly quick daft zebras jump!
+v7-mixed	7	0123456789 abcdefghij ABCDEFGHIJ !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~
+v10-text	10	Sphinx of black quartz, judge my vow. Waltz, bad nymph, for quick jigs vex. Jackdaws lov
++	e my big sphinx of quartz.
+v10-uri	10	otpauth://totp/hub.example.com:owner@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&
++	issuer=hub.example.com
+v10-long	10	abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnop
++	qrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789
+auto-otpauth	0	otpauth://totp/hub.example.com:owner@example.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3
++	PXP&issuer=hub.example.com
+auto-short	0	machinator
+auto-utf8	0	Café Zürich €5 / naïve
+v1-mask5	1	probe 0 for mask five
+v4-mask5	4	probe 0 for mask five

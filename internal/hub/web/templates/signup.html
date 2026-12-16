@@ -1,0 +1,16 @@
+{{define "title"}}Sign up{{end}}
+{{define "content"}}
+<section class="signin">
+<h1>machinator</h1>
+<p>Create an organization and its first owner.</p>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form method="post" action="/signup">
+<label>Organization<input type="text" name="organization" value="{{.OrganizationName}}" autofocus required></label>
+<label>Your name<input type="text" name="name" value="{{.Name}}" autocomplete="name"></label>
+<label>Email<input type="email" name="email" value="{{.Email}}" autocomplete="username" required></label>
+<label>Password<input type="password" name="password" autocomplete="new-password" minlength="12" required></label>
+<button type="submit">Sign up</button>
+</form>
+<p>Already have an account? <a href="/login">Sign in</a>.</p>
+</section>
+{{end}}

@@ -1,0 +1,34 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<div id="live" hx-get="/status/{{.Slug}}" hx-trigger="every 60s" hx-select="#live" hx-swap="outerHTML">
+<header class="status-header">
+<h1>{{.Title}}</h1>
+{{if .Description}}<p class="status-description">{{.Description}}</p>{{end}}
+<p class="status-overall {{if .Operational}}ok{{else}}bad{{end}}">
+{{if .Operational}}All systems operational{{else}}{{.Failing}} of {{.Total}} checks failing{{end}}
+</p>
+</header>
+
+{{range .Checks}}
+<section class="status-check">
+<div class="status-check-header">
+<h2>{{.Name}}</h2>
+{{if not .Known}}<span class="badge muted">unknown</span>
+{{- else if .Up}}<span class="badge ok">up</span>
+{{- else}}<span class="badge bad">down</span>
+{{- end}}
+</div>
+<div class="daybar">
+{{range .Days}}<span class="day {{.Status}}" title="{{.Date.Format "Jan 2, 2006"}}: {{.Status}}"></span>{{end}}
+</div>
+<dl class="status-check-stats">
+<div><dt>Uptime (30d)</dt><dd>{{percent .Uptime30}}</dd></div>
+<div><dt>Uptime (90d)</dt><dd>{{percent .Uptime90}}</dd></div>
+<div><dt>Latency</dt><dd>{{if .Known}}{{.LatencyMS}} ms{{else}}-{{end}}</dd></div>
+</dl>
+</section>
+{{else}}
+<p class="empty">no checks configured</p>
+{{end}}
+</div>
+{{end}}

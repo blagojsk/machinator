@@ -1,0 +1,15 @@
+sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0
+proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
+devtmpfs /dev devtmpfs rw,nosuid,size=4096k,nr_inodes=1048576,mode=755 0 0
+tmpfs /run tmpfs rw,nosuid,nodev,size=1635456k,mode=755 0 0
+cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0
+overlay /var/lib/docker/overlay2/abc123/merged overlay rw,relatime,lowerdir=/l:/u 0 0
+squashfs /snap/core20/1234 squashfs ro,nodev,relatime 0 0
+nsfs /run/netns/foo nsfs rw 0 0
+systemd-1 /proc/sys/fs/binfmt_misc autofs rw,relatime,fd=29,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=1234 0 0
+fuse.gvfsd-fuse /run/user/1000/gvfs fuse.gvfsd-fuse rw,nosuid,nodev,relatime,user_id=1000,group_id=1000 0 0
+fuse.zfs /pool/data fuse.zfs rw,relatime 0 0
+/dev/sda1 / ext4 rw,relatime,errors=remount-ro 0 0
+/dev/sda2 /data xfs rw,relatime 0 0
+/dev/sda2 /data-bind xfs rw,relatime 0 0
+/dev/sdb1 /mnt/backup btrfs rw,relatime,space_cache 0 0

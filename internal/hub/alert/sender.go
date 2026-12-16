@@ -1,0 +1,271 @@
+package alert
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/smtp"
+	"net/url"
+	"strings"
+)
+
+// Sender delivers one Payload to a channel of a fixed kind. There is exactly
+// one implementation per model.ChannelKind, and Notifier picks the right one
+// by looking the channel's Kind up in a map — never by a type switch on the
+// Sender itself, so a new kind is a new case in that map and a new type here,
+// nothing else.
+type Sender interface {
+	// Send delivers p to a channel configured with cfg — that channel's own
+	// Config, secrets included, never a Redacted copy.
+	Send(ctx context.Context, cfg map[string]string, p Payload) error
+}
+
+// postJSON is every JSON-webhook Sender's whole HTTP concern: marshal,
+// POST, and turn a non-2xx response into an error carrying enough of the
+// body to see why.
+func postJSON(ctx context.Context, client *http.Client, url string, body any) error {
+	b, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("alert: encode payload: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
+	if err != nil {
+		return fmt.Errorf("alert: build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("alert: send request: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// 200 bytes is enough to see the reason in a log without letting a
+		// misbehaving endpoint fill it with an HTML error page.
+		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+		return fmt.Errorf("alert: %s returned %d: %s", url, resp.StatusCode, snippet)
+	}
+	return nil
+}
+
+// webhookSender posts the whole Payload as JSON to cfg["url"] — the shape
+// every webhook channel has sent since before channels existed, kept as its
+// own kind so a plain JSON destination (ntfy, a custom receiver) needs no
+// translation.
+type webhookSender struct {
+	client *http.Client
+}
+
+func (s *webhookSender) Send(ctx context.Context, cfg map[string]string, p Payload) error {
+	return postJSON(ctx, s.client, cfg["url"], p)
+}
+
+// slackSender posts {"text": ...} to cfg["webhook_url"], the shape a Slack
+// incoming webhook renders without a translator. Blocks are the richer,
+// optional half of that API; v1 sends the same line every other kind gets.
+type slackSender struct {
+	client *http.Client
+}
+
+func (s *slackSender) Send(ctx context.Context, cfg map[string]string, p Payload) error {
+	return postJSON(ctx, s.client, cfg["webhook_url"], map[string]string{"text": p.Text})
+}
+
+// discordSender posts {"content": ...} to cfg["webhook_url"], Discord's own
+// incoming-webhook shape.
+type discordSender struct {
+	client *http.Client
+}
+
+func (s *discordSender) Send(ctx context.Context, cfg map[string]string, p Payload) error {
+	return postJSON(ctx, s.client, cfg["webhook_url"], map[string]string{"content": p.Text})
+}
+
+// telegramAPIBase is the real Telegram Bot API host. telegramSender keeps it
+// as a field rather than a constant baked into Send so a test can point it
+// at an httptest server instead.
+const telegramAPIBase = "https://api.telegram.org"
+
+// telegramSender calls the bot API's sendMessage with chat_id and text.
+// parse_mode is left unset on purpose — "off" in the hub spec's own words —
+// so a message containing Markdown or HTML metacharacters (a unit name, a URL)
+// is never misread as formatting.
+type telegramSender struct {
+	client  *http.Client
+	baseURL string
+}
+
+func (s *telegramSender) Send(ctx context.Context, cfg map[string]string, p Payload) error {
+	url := s.baseURL + "/bot" + cfg["bot_token"] + "/sendMessage"
+	return postJSON(ctx, s.client, url, map[string]string{"chat_id": cfg["chat_id"], "text": p.Text})
+}
+
+// smtpConfig is MACHINATOR_SMTP_URL, parsed once at startup: the server every
+// email channel sends through, and the From address every one of them sends
+// as. Only the recipient — cfg["to"] — is per-channel.
+type smtpConfig struct {
+	addr     string // host:port
+	user     string
+	pass     string
+	from     string
+	implicit bool // smtps://: TLS from the first byte, never STARTTLS
+}
+
+// parseSMTPURL reads smtp://user:pass@host:port?from=addr or its smtps://
+// twin. The port is required rather than defaulted from the scheme: a typo'd
+// host with no port is a misconfiguration worth refusing at startup, not a
+// guess about which of 587 or 465 was meant.
+func parseSMTPURL(raw string) (smtpConfig, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return smtpConfig{}, fmt.Errorf("alert: parse MACHINATOR_SMTP_URL: %w", err)
+	}
+	var cfg smtpConfig
+	switch u.Scheme {
+	case "smtp":
+	case "smtps":
+		cfg.implicit = true
+	default:
+		return smtpConfig{}, fmt.Errorf("alert: MACHINATOR_SMTP_URL scheme must be smtp or smtps, got %q", u.Scheme)
+	}
+	if _, _, err := net.SplitHostPort(u.Host); err != nil {
+		return smtpConfig{}, fmt.Errorf("alert: MACHINATOR_SMTP_URL needs a host and a port: %w", err)
+	}
+	cfg.addr = u.Host
+	if u.User != nil {
+		cfg.user = u.User.Username()
+		cfg.pass, _ = u.User.Password()
+	}
+	cfg.from = u.Query().Get("from")
+	if cfg.from == "" {
+		return smtpConfig{}, errors.New("alert: MACHINATOR_SMTP_URL needs a from query parameter")
+	}
+	return cfg, nil
+}
+
+// Mailer sends one plain-text email through the hub's own SMTP settings. With a user, an smtp:// URL requires
+// STARTTLS and then AUTH, and the delivery fails before MAIL FROM when the server offers either less: the
+// password is never sent in clear and a message meant to be authenticated never goes unauthenticated. Without a
+// user, STARTTLS is used when the server offers it and never required: a relay reachable only on a private
+// network the operator already trusts is a legitimate MACHINATOR_SMTP_URL. smtps:// is TLS from the first byte.
+type Mailer struct {
+	smtp smtpConfig
+	// tls is the base of every TLS handshake; only a test sets it, to trust its own certificate.
+	tls *tls.Config
+}
+
+// NewMailer builds the Mailer for MACHINATOR_SMTP_URL, refusing a URL parseSMTPURL refuses.
+func NewMailer(smtpURL string) (*Mailer, error) {
+	cfg, err := parseSMTPURL(smtpURL)
+	if err != nil {
+		return nil, err
+	}
+	return &Mailer{smtp: cfg}, nil
+}
+
+func (m *Mailer) tlsConfig(host string) *tls.Config {
+	cfg := &tls.Config{}
+	if m.tls != nil {
+		cfg = m.tls.Clone()
+	}
+	cfg.ServerName = host
+	return cfg
+}
+
+// Send delivers body to the address to under subject, from the URL's from address. A to or a subject holding a
+// CR or an LF is refused before any connection: a header value with a line break would add a header.
+func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
+	if strings.ContainsAny(to, "\r\n") || strings.ContainsAny(subject, "\r\n") {
+		return errors.New("alert: email header holds a line break")
+	}
+	host, _, err := net.SplitHostPort(m.smtp.addr)
+	if err != nil {
+		return fmt.Errorf("alert: smtp address %q: %w", m.smtp.addr, err)
+	}
+
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", m.smtp.addr)
+	if err != nil {
+		return fmt.Errorf("alert: dial %s: %w", m.smtp.addr, err)
+	}
+	if m.smtp.implicit {
+		conn = tls.Client(conn, m.tlsConfig(host))
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return fmt.Errorf("alert: smtp handshake with %s: %w", m.smtp.addr, err)
+	}
+	defer c.Close()
+
+	if !m.smtp.implicit {
+		offered, _ := c.Extension("STARTTLS")
+		if !offered && m.smtp.user != "" {
+			return fmt.Errorf("alert: smtp server at %s offers no STARTTLS", m.smtp.addr)
+		}
+		if offered {
+			if err := c.StartTLS(m.tlsConfig(host)); err != nil {
+				return fmt.Errorf("alert: starttls with %s: %w", m.smtp.addr, err)
+			}
+		}
+	}
+	if m.smtp.user != "" {
+		offered, _ := c.Extension("AUTH")
+		if !offered && !m.smtp.implicit {
+			return fmt.Errorf("alert: smtp server at %s offers no AUTH", m.smtp.addr)
+		}
+		if offered {
+			if err := c.Auth(smtp.PlainAuth("", m.smtp.user, m.smtp.pass, host)); err != nil {
+				return fmt.Errorf("alert: smtp auth: %w", err)
+			}
+		}
+	}
+	if err := c.Mail(m.smtp.from); err != nil {
+		return fmt.Errorf("alert: MAIL FROM: %w", err)
+	}
+	if err := c.Rcpt(to); err != nil {
+		return fmt.Errorf("alert: RCPT TO %s: %w", to, err)
+	}
+	wc, err := c.Data()
+	if err != nil {
+		return fmt.Errorf("alert: DATA: %w", err)
+	}
+	if _, err := wc.Write(emailBody(m.smtp.from, to, subject, body)); err != nil {
+		_ = wc.Close()
+		return fmt.Errorf("alert: write message: %w", err)
+	}
+	if err := wc.Close(); err != nil {
+		return fmt.Errorf("alert: close message: %w", err)
+	}
+	return c.Quit()
+}
+
+// emailSender sends p as a plain-text email to cfg["to"] through its Mailer.
+type emailSender struct {
+	mailer *Mailer
+}
+
+func (s *emailSender) Send(ctx context.Context, cfg map[string]string, p Payload) error {
+	to := cfg["to"]
+	if to == "" {
+		return errors.New(`alert: email channel config has no "to" address`)
+	}
+	return s.mailer.Send(ctx, to, p.Title, p.Text)
+}
+
+// emailBody is the smallest RFC 5322 message a mail server will accept: the
+// three headers a client needs to show something sensible, a blank line,
+// and the text.
+func emailBody(from, to, subject, text string) []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, "From: %s\r\n", from)
+	fmt.Fprintf(&b, "To: %s\r\n", to)
+	fmt.Fprintf(&b, "Subject: %s\r\n", subject)
+	fmt.Fprintf(&b, "\r\n%s\r\n", text)
+	return b.Bytes()
+}

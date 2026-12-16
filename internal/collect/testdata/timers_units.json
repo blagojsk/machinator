@@ -1,0 +1,6 @@
+[
+  {"unit":"nginx.service","load":"loaded","active":"active","sub":"running","description":"nginx web server"},
+  {"unit":"fwupd.service","load":"loaded","active":"inactive","sub":"dead","description":"Firmware update daemon"},
+  {"unit":"app-api.service","load":"loaded","active":"active","sub":"running","description":"app api"},
+  {"unit":"shop-backup.service","load":"loaded","active":"failed","sub":"failed","description":"Nightly backup of shop"}
+]

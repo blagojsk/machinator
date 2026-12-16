@@ -1,0 +1,36 @@
+# Put MACHINATOR_HUB_URL and MACHINATOR_AGENT_TOKEN in /etc/machinator/agent.env, mode 0600.
+# The token comes from `machinator host add <name>` run on the hub.
+
+[Unit]
+Description=machinator agent
+After=network-online.target
+Wants=network-online.target
+After=docker.service
+
+[Service]
+Type=simple
+# Runs as root to read systemd and the Docker socket.
+EnvironmentFile=/etc/machinator/agent.env
+ExecStart=/usr/local/bin/machinator agent
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+# /run/dbus/system_bus_socket is how `systemctl` reaches systemd itself.
+# Verified on an Ubuntu host under this exact hardening: unit
+# collection, container collection and a restart all worked with ProtectSystem
+# strict and only these two paths writable.
+# A bin dir at the end of this line is where a self_update command writes its
+# replacement binary beside the running one, then renames it in; a
+# monitor-only install leaves it off.
+ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket /usr/local/bin
+# /var/lib/machinator, created and made writable by systemd, is where a
+# deploy keeps each application's checkout and its .env: ProtectSystem=strict
+# would otherwise make the whole of /var read-only to this unit.
+StateDirectory=machinator
+
+[Install]
+WantedBy=multi-user.target

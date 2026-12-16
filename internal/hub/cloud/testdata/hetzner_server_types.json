@@ -1,0 +1,6 @@
+{
+  "server_types": [
+    { "id": 22, "name": "cx22", "description": "CX22", "cores": 2, "memory": 4.0, "disk": 40 },
+    { "id": 45, "name": "cpx11", "description": "CPX11", "cores": 2, "memory": 2.0, "disk": 40 }
+  ]
+}

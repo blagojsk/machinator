@@ -1,0 +1,13 @@
+{{define "title"}}Sign in{{end}}
+{{define "content"}}
+<section class="signin">
+<h1>machinator</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<form method="post" action="/login">
+<label>Email<input type="email" name="email" value="{{.Email}}" autocomplete="username" autofocus required></label>
+<label>Password<input type="password" name="password" autocomplete="current-password" required></label>
+<button type="submit">Sign in</button>
+</form>
+{{if hosted}}<p>No account? <a href="/signup">Sign up</a>.</p>{{end}}
+</section>
+{{end}}

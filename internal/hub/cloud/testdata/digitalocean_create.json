@@ -1,0 +1,15 @@
+{
+  "droplet": {
+    "id": 123456789,
+    "name": "web-1",
+    "status": "new",
+    "networks": {
+      "v4": []
+    }
+  },
+  "links": {
+    "actions": [
+      { "id": 1, "rel": "create", "href": "https://api.digitalocean.com/v2/actions/1" }
+    ]
+  }
+}

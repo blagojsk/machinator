@@ -1,0 +1,7 @@
+{
+  "Id": "abc123def456",
+  "Name": "/migrate",
+  "RestartCount": 0,
+  "State": {"Status": "exited", "Running": false, "ExitCode": 0},
+  "HostConfig": {"RestartPolicy": {"Name": "always", "MaximumRetryCount": 0}}
+}

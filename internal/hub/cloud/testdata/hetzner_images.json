@@ -1,0 +1,6 @@
+{
+  "images": [
+    { "id": 114690389, "type": "system", "name": "ubuntu-24.04", "description": "Ubuntu 24.04" },
+    { "id": 161547269, "type": "system", "name": "debian-12", "description": "Debian 12" }
+  ]
+}

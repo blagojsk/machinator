@@ -1,0 +1,11 @@
+/machinator
+/mach
+/dist/
+*.db
+*.db-wal
+*.db-shm
+.DS_Store
+.idea/
+.vscode/
+/logs/
+/.tools/

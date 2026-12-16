@@ -1,0 +1,26 @@
+{{define "title"}}Tokens{{end}}
+{{define "content"}}
+<section class="tokens">
+<h1>Tokens</h1>
+<table>
+<thead><tr><th>Name</th><th>Scopes</th><th>Client</th><th>Consented by</th><th>Created</th><th>Last used</th><th>Expires</th><th>Revoked</th><th></th></tr></thead>
+<tbody>
+{{range .Tokens}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{range .Scopes}}{{.}} {{end}}</td>
+<td>{{if .ClientName}}{{.ClientName}}{{end}}</td>
+<td>{{if .ConsentedBy}}{{.ConsentedBy}}{{end}}</td>
+<td>{{date .CreatedAt}}</td>
+<td>{{if .LastUsed.IsZero}}never{{else}}{{relTime .LastUsed}}{{end}}</td>
+<td>{{if .ExpiresAt.IsZero}}never{{else}}{{date .ExpiresAt}}{{end}}</td>
+<td>{{if .RevokedAt.IsZero}}{{else}}{{date .RevokedAt}}{{end}}</td>
+<td>{{if .RevokedAt.IsZero}}<form method="post" action="/settings/tokens/{{.ID}}/revoke"><button type="submit">Revoke</button></form>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="9" class="empty">no tokens</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+{{end}}

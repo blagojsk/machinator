@@ -1,0 +1,77 @@
+{{define "title"}}{{.Title}}{{end}}
+{{define "content"}}
+<h1>{{.Title}}</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+
+{{if .CanEdit}}
+<form class="statuspage-form" method="post" action="/status-pages/{{.ID}}">
+<label>Slug
+<input type="text" name="slug" value="{{.Slug}}" pattern="[a-z0-9]+(-[a-z0-9]+)*" title="lowercase letters, digits and hyphens" required>
+</label>
+<label>Title <input type="text" name="title" value="{{.Title}}" required></label>
+<label>Description <textarea name="description" rows="2">{{.Description}}</textarea></label>
+<button type="submit" class="save">Save</button>
+
+<h2>Checks</h2>
+<ul id="check-list" class="check-list">
+{{range .Selected}}
+<li class="check-row" draggable="true">
+<span class="check-handle" aria-hidden="true">&varr;</span>
+<span class="check-name">{{.Name}}</span>
+<input type="hidden" name="checks" value="{{.ID}}">
+<button type="submit" name="move_up" value="{{.ID}}" title="Move up" aria-label="Move {{.Name}} up">&uarr;</button>
+<button type="submit" name="move_down" value="{{.ID}}" title="Move down" aria-label="Move {{.Name}} down">&darr;</button>
+<button type="submit" name="remove" value="{{.ID}}" class="remove" aria-label="Remove {{.Name}}">Remove</button>
+</li>
+{{else}}
+<li class="empty">no checks on this page</li>
+{{end}}
+</ul>
+
+{{if .Addable}}
+<div class="check-add">
+<select name="add" aria-label="check to add">
+<option value="">-- add a check --</option>
+{{range .Addable}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select>
+<button type="submit" name="add_submit" value="1">Add</button>
+</div>
+{{end}}
+</form>
+
+<form method="post" action="/status-pages/{{.ID}}/delete" class="statuspage-delete" onsubmit="return confirm('Delete this status page? This cannot be undone.');">
+<button type="submit">Delete page</button>
+</form>
+
+<script>
+(function () {
+  var list = document.getElementById("check-list");
+  if (!list) return;
+  var dragging = null;
+  Array.prototype.forEach.call(list.querySelectorAll("li[draggable]"), function (li) {
+    li.addEventListener("dragstart", function () { dragging = li; li.classList.add("dragging"); });
+    li.addEventListener("dragend", function () { dragging = null; li.classList.remove("dragging"); });
+    li.addEventListener("dragover", function (e) {
+      e.preventDefault();
+      if (!dragging || dragging === li) return;
+      var rect = li.getBoundingClientRect();
+      var before = (e.clientY - rect.top) < rect.height / 2;
+      list.insertBefore(dragging, before ? li : li.nextSibling);
+    });
+  });
+})();
+</script>
+
+{{else}}
+<dl class="status-check-stats">
+<div><dt>Slug</dt><dd>{{.Slug}}</dd></div>
+<div><dt>Description</dt><dd>{{if .Description}}{{.Description}}{{else}}-{{end}}</dd></div>
+</dl>
+<h2>Checks</h2>
+<ol class="check-list">
+{{range .Selected}}<li>{{.Name}}</li>{{else}}<li class="empty">no checks on this page</li>{{end}}
+</ol>
+{{end}}
+
+<p><a href="/status/{{.Slug}}">View the public page</a></p>
+{{end}}

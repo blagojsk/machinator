@@ -1,0 +1,53 @@
+{{define "title"}}Events{{end}}
+{{define "content"}}
+<form class="filters" method="get" action="/events">
+<label>Host <input type="text" name="host" value="{{.Filters.Host}}" placeholder="any"></label>
+<label>Kind <input type="text" name="kind" value="{{.Filters.Kind}}" placeholder="any"></label>
+<label>Since <input type="text" name="since" value="{{.Filters.Since}}" placeholder="24h"></label>
+<button type="submit">Filter</button>
+</form>
+
+{{if .Snoozes}}
+<h2>Snoozed</h2>
+<table>
+<thead><tr><th>Level</th><th>Host</th><th>Subject</th><th>Mode</th><th>Until</th><th>Floor</th><th>By</th><th>Reason</th><th>Holding</th></tr></thead>
+<tbody>
+{{range .Snoozes}}
+<tr>
+<td>{{.Level}}</td>
+<td>{{.Host}}</td>
+<td>{{.Subject}}</td>
+<td>{{.Mode}}</td>
+<td>{{.Until.Format "2006-01-02 15:04 MST"}}</td>
+<td>{{if .MinSeverity}}{{.MinSeverity}}{{else}}-{{end}}</td>
+<td>{{.CreatedBy}}</td>
+<td>{{.Reason}}</td>
+<td>{{range .Held}}{{.}}<br>{{else}}-{{end}}</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+
+<!-- no "load" here: htmx re-fires it on every outerHTML self-swap, an endless loop; the page render already carries fresh content. -->
+<div id="live" hx-get="/events{{.QueryString}}" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
+<table>
+<thead><tr><th>Time</th><th>Severity</th><th>Host</th><th>Kind</th><th>Subject</th><th>Message</th><th>Actor</th></tr></thead>
+<tbody>
+{{range .Events}}
+<tr>
+<td>{{relTime .At}}</td>
+<td><span class="badge {{if eq .Severity "critical"}}bad{{else if eq .Severity "warning"}}warn{{else}}muted{{end}}">{{.Severity}}</span></td>
+<td>{{.Host}}</td>
+<td>{{.Kind}}</td>
+<td>{{.Subject}}</td>
+<td>{{.Message}}</td>
+<td>{{.Actor}}</td>
+</tr>
+{{else}}
+<tr><td colspan="7" class="empty">no events</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}

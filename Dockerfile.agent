@@ -1,0 +1,36 @@
+# The agent image, for hosts where installing a binary directly is not the
+# workflow (container-first hosts, hosts another tool already manages).
+# --root, --proc-root and --etc-root point the collectors at a host
+# filesystem mounted read-only at /host; systemctl and journalctl reach the
+# *host's* systemd and journal over sockets mounted into the container. This
+# image never starts its own systemd — only the two binaries are wanted — so
+# debian:bookworm-slim buys them; the hub's own image stays distroless.
+#
+# Verified against a real systemd host (an OrbStack Ubuntu machine): with
+# --pid=host and /run/systemd mounted, systemctl finds the private socket at
+# /run/systemd/private and works unmodified — list-units, restart and
+# journalctl all came back correct. Mounting only /run/dbus/system_bus_socket,
+# the more obvious-looking choice, is not enough: sd_booted() also checks for
+# /run/systemd/system, which lives outside that one socket's directory, and
+# without it systemctl refuses everything with "System has not been booted
+# with systemd as init system". The full recipe is in the README.
+#
+# The release publishes this image as ghcr.io/blagojsk/machinator-agent.
+# Build one from a checkout after `make linux` has populated dist/:
+#   docker build -f Dockerfile.agent --build-arg TARGETARCH=arm64 -t machinator-agent .
+FROM debian:bookworm-slim
+
+ARG TARGETARCH
+
+# policy-rc.d refuses any attempt the systemd package's postinst makes to
+# start or reload a service while the image builds: there is no init running
+# under `RUN` for it to reach, and without this apt-get fails on install.
+RUN printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d && \
+    chmod +x /usr/sbin/policy-rc.d && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends systemd ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY dist/machinator-linux-${TARGETARCH} /usr/local/bin/machinator
+
+ENTRYPOINT ["machinator", "agent"]

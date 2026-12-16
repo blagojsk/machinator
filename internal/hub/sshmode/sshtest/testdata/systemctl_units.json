@@ -1,0 +1,4 @@
+[
+  {"unit":"nginx.service","load":"loaded","active":"active","sub":"running","description":"nginx web server"},
+  {"unit":"machinator-agent.service","load":"loaded","active":"failed","sub":"failed","description":"machinator agent"}
+]

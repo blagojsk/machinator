@@ -1,0 +1,15 @@
+[
+  {"Id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "Names": ["/vpn"], "State": "running",
+   "Labels": {"com.docker.compose.project": "net"}, "HostConfig": {"NetworkMode": "bridge"}},
+  {"Id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Names": ["/agent"], "State": "running",
+   "Labels": {"com.docker.compose.project": "ops"}, "HostConfig": {"NetworkMode": "container:vpn"}},
+  {"Id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Names": ["/worker"], "State": "running",
+   "Labels": {"com.docker.compose.project": "jobs"},
+   "HostConfig": {"NetworkMode": "container:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},
+  {"Id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "Names": ["/sidecar"], "State": "exited",
+   "Labels": {"com.docker.compose.project": "side"}, "HostConfig": {"NetworkMode": "container:0123456789ab"}},
+  {"Id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "Names": ["/other"], "State": "running",
+   "Labels": {"com.docker.compose.project": "other"}, "HostConfig": {"NetworkMode": "container:elsewhere"}},
+  {"Id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "Names": ["/web"], "State": "running",
+   "Labels": {"com.docker.compose.project": "shop"}, "HostConfig": {"NetworkMode": "default"}}
+]

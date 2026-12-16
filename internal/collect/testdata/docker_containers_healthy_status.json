@@ -1,0 +1,11 @@
+[
+  {
+    "Id": "abc123def456",
+    "Names": ["/web"],
+    "Image": "nginx:1.27",
+    "State": "running",
+    "Status": "Up 3 hours (healthy)",
+    "Created": 1767366000,
+    "Labels": {}
+  }
+]

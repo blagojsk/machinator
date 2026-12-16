@@ -1,0 +1,278 @@
+{{define "title"}}Projects{{end}}
+{{define "content"}}
+<div id="live" hx-get="/projects" hx-trigger="every 10s" hx-select="#live" hx-swap="outerHTML">
+{{range .Projects}}{{$pid := .ID}}
+<section class="project">
+<h2>{{.Name}}{{range .Tags}} <span class="badge muted">{{.}}</span>{{end}}</h2>
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+{{range .Environments}}
+<h3>{{.Name}}{{range .Tags}} <span class="badge muted">{{.}}</span>{{end}}</h3>
+{{range .Applications}}
+{{$app := .}}
+<h4>{{.Name}} <span class="badge muted">{{.Kind}}</span> <span class="badge health-{{.Health}}">{{.Health}}</span>{{range .Tags}} <span class="badge muted">{{.}}</span>{{end}}</h4>
+<p>Source: {{.Source}}</p>
+{{if .GitSource}}<p>Cloned with: {{.GitSource}}</p>{{end}}
+{{if .Build}}<p>Build: {{.Build}}</p>{{end}}
+{{if .Registry}}<p>Registry: {{.Registry}}</p>{{end}}
+{{if .BuildHost}}<p>Built on: <a href="/hosts/{{.BuildHost}}">{{.BuildHost}}</a></p>{{end}}
+{{if .BaseDir}}<p>Base directory: <code>{{.BaseDir}}</code></p>{{end}}
+{{if .WatchPaths}}<p>Watching: {{range $i, $p := .WatchPaths}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}</p>{{end}}
+<p>Hosts: {{if .Hosts}}{{range $i, $host := .Hosts}}{{if $i}}, {{end}}<a href="/hosts/{{$host}}">{{$host}}</a>{{end}}{{else}}none{{end}}</p>
+{{if ($.Viewer.CanOperateIn $pid)}}
+<form method="post" action="/applications/{{.ID}}/deploy"><button type="submit">Deploy</button></form>
+<form method="post" action="/applications/{{.ID}}/rollback"><button type="submit">Roll back</button></form>
+{{end}}
+<h5>Domains</h5>
+<table>
+<thead><tr><th>Domain</th><th>Host</th><th>Target</th><th>Served</th><th></th></tr></thead>
+<tbody>
+{{range .Domains}}
+<tr>
+<td>{{.Domain}}</td>
+<td>{{.Host}}</td>
+<td>{{.Target}}</td>
+<td><span class="badge {{if eq .Scheme "https"}}ok{{else}}muted{{end}}">{{.Scheme}}</span></td>
+<td>{{if ($.Viewer.CanOperateIn $pid)}}<form method="post" action="/applications/{{$app.ID}}/domains/{{.Domain}}/delete"><button type="submit">Remove</button></form>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="5" class="empty">no domains configured</td></tr>
+{{end}}
+</tbody>
+</table>
+{{if ($.Viewer.CanOperateIn $pid)}}
+<form method="post" action="/applications/{{.ID}}/domains" class="statuspage-form">
+<label>Domain <input type="text" name="domain" required></label>
+<label>Host
+<select name="host" required>
+{{range .HostOptions}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+</select>
+</label>
+<label>Service <input type="text" name="service"></label>
+<label>Port <input type="number" name="port" min="1" max="65535" required></label>
+<label><input type="checkbox" name="tls" checked> TLS</label>
+<button type="submit">Add domain</button>
+</form>
+{{end}}
+<table>
+<thead><tr><th>Deployment</th><th>Host</th><th>Kind</th><th>Status</th><th>Commit</th><th>When</th></tr></thead>
+<tbody>
+{{range .Deployments}}
+<tr>
+<td><a href="/deployments/{{.ID}}">{{.Number}}</a></td>
+<td>{{.Host}}</td>
+<td>{{.Kind}}</td>
+<td><span class="badge {{if eq .Status "succeeded"}}ok{{else if eq .Status "failed"}}bad{{else}}muted{{end}}">{{.Status}}</span></td>
+<td>{{if .Commit}}<code>{{.Commit}}</code>{{else}}&mdash;{{end}}</td>
+<td>{{relTime .When}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">never deployed</td></tr>
+{{end}}
+</tbody>
+</table>
+{{with .Previews}}{{if .Show}}
+<h5>Previews</h5>
+<table>
+<thead><tr><th>Name</th><th>For</th><th>Status</th><th>Commit</th><th>Address</th><th>Error</th><th>Age</th><th></th></tr></thead>
+<tbody>
+{{range .Rows}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.For}}</td>
+<td><span class="badge {{if eq .Status "active"}}ok{{else}}muted{{end}}">{{.Status}}</span></td>
+<td>{{if .Commit}}<code>{{.Commit}}</code>{{else}}&mdash;{{end}}</td>
+<td>{{if .URL}}<a href="{{.URL}}">{{.URL}}</a>{{else}}&mdash;{{end}}</td>
+<td>{{orDash .LastError}}</td>
+<td>{{relTime .Since}}</td>
+<td>{{if .CanRemove}}<form method="post" action="/previews/{{.ID}}/remove"><button type="submit">Remove</button></form>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="8" class="empty">no previews</td></tr>
+{{end}}
+</tbody>
+</table>
+{{if .CanCreate}}
+<form method="post" action="/applications/{{$app.ID}}/previews" class="statuspage-form">
+<label>Pull request <input type="number" name="pull_request" min="1"></label>
+<label>Branch <input type="text" name="branch"></label>
+<label>Label <input type="text" name="label" placeholder="feature"></label>
+<button type="submit">Create preview</button>
+</form>
+{{end}}
+{{if .CanConfigure}}
+<form method="post" action="/applications/{{$app.ID}}/previews/settings" class="statuspage-form">
+<label><input type="checkbox" name="enabled"{{if .Enabled}} checked{{end}}> Previews on</label>
+<label>Host
+<select name="host">
+<option value=""></option>
+{{$chosen := .Settings.HostID}}{{range .Hosts}}<option value="{{.ID}}"{{if eq .ID $chosen}} selected{{end}}>{{.Name}}</option>{{end}}
+</select>
+</label>
+<label>Most at once <input type="number" name="max_count" value="{{.Settings.MaxCount}}"></label>
+<label>Days kept <input type="number" name="max_age_days" value="{{.Settings.MaxAgeDays}}"></label>
+<label>CPUs <input type="text" name="cpus" value="{{.Settings.CPUs}}"></label>
+<label>Memory (bytes) <input type="text" name="memory" value="{{.Settings.Memory}}"></label>
+<button type="submit">Save preview settings</button>
+</form>
+{{if .Settings.PollError}}<p>The last poll of GitHub failed: {{.Settings.PollError}}</p>{{end}}
+<p class="muted">A preview is a copy taken when it is created: later changes to this application's settings do not reach it. Extra compose keys are copied as written, and a compose service these settings do not name is not capped.</p>
+{{end}}
+{{end}}{{end}}
+<table>
+<thead><tr><th>Service</th><th>Restart</th><th>CPUs</th><th>Memory</th><th>Ports</th><th>Volumes</th><th>Labels</th><th>Healthcheck</th></tr></thead>
+<tbody>
+{{range .Settings}}
+<tr>
+<td>{{.Service}}</td>
+<td>{{orDash (printf "%s" .Restart)}}</td>
+<td>{{orDash .CPUs}}</td>
+<td>{{orDash .Memory}}</td>
+<td>{{orDash .Ports}}</td>
+<td>{{orDash .Volumes}}</td>
+<td>{{orDash .Labels}}</td>
+<td>{{orDash .Healthcheck}}</td>
+</tr>
+{{else}}
+<tr><td colspan="8" class="empty">no runtime settings</td></tr>
+{{end}}
+</tbody>
+</table>
+{{if ($.Viewer.CanOperateIn $pid)}}
+<form method="post" action="/applications/{{.ID}}/settings">
+<label>Service <input type="text" name="service" required></label>
+<label>Restart
+<select name="restart">
+<option value="">leave as the compose file has it</option>
+{{range $.RestartPolicies}}<option value="{{.}}">{{.}}</option>{{end}}
+</select>
+</label>
+<label>CPUs <input type="text" name="cpus" placeholder="0.5"></label>
+<label>Memory (bytes) <input type="text" name="memory" placeholder="536870912"></label>
+<label>Healthcheck <input type="text" name="healthcheck" placeholder="curl -f http://localhost/"></label>
+<label>Ports <textarea name="ports" rows="2" placeholder="8080:80"></textarea></label>
+<label>Volumes <textarea name="volumes" rows="2" placeholder="data:/var/lib/data"></textarea></label>
+<label>Labels <textarea name="labels" rows="2" placeholder="key=value"></textarea></label>
+<button type="submit">Save settings</button>
+<button type="submit" name="remove" value="1">Remove that service</button>
+</form>
+{{end}}
+<table>
+<thead><tr><th>Task</th><th>Service</th><th>Schedule</th><th>Command</th><th>Last</th><th></th></tr></thead>
+<tbody>
+{{range .Tasks}}
+<tr>
+<td>{{.Name}}{{if not .Enabled}} <span class="badge muted">disabled</span>{{end}}</td>
+<td>{{orDash .Service}}</td>
+<td>{{.Schedule}}</td>
+<td><code>{{.Command}}</code></td>
+<td>{{orDash (printf "%s" .Status)}}{{if .Output}}<pre class="output">{{.Output}}</pre>{{end}}</td>
+<td>{{if ($.Viewer.CanOperateIn $pid)}}<form method="post" action="/applications/{{$app.ID}}/tasks/{{.ID}}/run"><button type="submit">Run</button></form>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="6" class="empty">no scheduled tasks</td></tr>
+{{end}}
+</tbody>
+</table>
+<table>
+<thead><tr><th>Name</th><th>Scope</th><th>Value</th><th></th></tr></thead>
+<tbody>
+{{range .Variables}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Scope}}</td>
+<td>{{.Value}}</td>
+<td>{{if .Build}}<span class="badge muted">build</span>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no variables configured</td></tr>
+{{end}}
+</tbody>
+</table>
+{{else}}
+<p class="empty">no applications configured</p>
+{{end}}
+{{if .Databases}}
+<h4>Databases</h4>
+<table>
+<thead><tr><th>Name</th><th>Engine</th><th>Status</th><th>Host</th><th>Port</th><th>Last backup</th><th></th></tr></thead>
+<tbody>
+{{range .Databases}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Engine}} {{.Version}}</td>
+<td><span class="badge {{if eq .Status "running"}}ok{{else if eq .Status "failed"}}bad{{else}}muted{{end}}">{{.Status}}</span></td>
+<td><a href="/hosts/{{.Host}}">{{.Host}}</a></td>
+<td>{{if .PublicPort}}{{.PublicPort}}{{else}}&mdash;{{end}}</td>
+<td>
+{{if .Backup}}
+{{relTime .Backup.At}}, {{bytes .Backup.Size}}
+<span class="badge {{if eq .Backup.Status "failed"}}bad{{else if .Backup.Verified}}ok{{else}}muted{{end}}">{{.Backup.Status}}</span>
+{{else}}
+no backups yet
+{{end}}
+</td>
+<td>
+{{if ($.Viewer.CanOperateIn $pid)}}
+<form method="post" action="/databases/{{.ID}}/backup"><button type="submit">Back up</button></form>
+{{if .Backup}}{{if or (eq .Backup.Status "succeeded") (eq .Backup.Status "verified")}}
+<form method="post" action="/backups/{{.Backup.ID}}/verify"><button type="submit">Verify</button></form>
+<form method="post" action="/backups/{{.Backup.ID}}/restore"><button type="submit">Restore</button></form>
+{{end}}{{end}}
+{{end}}
+</td>
+</tr>
+{{end}}
+</tbody>
+</table>
+{{end}}
+{{else}}
+<p class="empty">no environments configured</p>
+{{end}}
+</section>
+{{else}}
+<p class="empty">no projects configured</p>
+{{end}}
+
+<section class="project">
+<h2>Git sources</h2>
+<p>Credentials the hub clones private repositories with. A deploy key's public line goes into the
+repository's own deploy keys; the private half is never shown here or anywhere else.</p>
+<table>
+<thead><tr><th>Name</th><th>Kind</th><th>ID</th><th>Public key</th></tr></thead>
+<tbody>
+{{range .Sources}}
+<tr>
+<td>{{.Name}}</td>
+<td><span class="badge muted">{{.Kind}}</span></td>
+<td><code>{{.ID}}</code></td>
+<td>{{if .PublicKey}}<code>{{.PublicKey}}</code>{{else}}&mdash;{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no git sources configured</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+
+<section class="project">
+<h2>Registries</h2>
+<p>Credentials for the image registries a private image is pulled from and a build host pushes to. The password
+is sealed when it is set and is shown here or anywhere else never; replace the registry to change one.</p>
+<table>
+<thead><tr><th>Name</th><th>Server</th><th>Username</th><th>ID</th></tr></thead>
+<tbody>
+{{range .Registries}}
+<tr>
+<td>{{.Name}}</td>
+<td>{{.Server}}</td>
+<td>{{.Username}}</td>
+<td><code>{{.ID}}</code></td>
+</tr>
+{{else}}
+<tr><td colspan="4" class="empty">no registries configured</td></tr>
+{{end}}
+</tbody>
+</table>
+</section>
+</div>
+{{end}}

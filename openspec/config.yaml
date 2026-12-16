@@ -1,0 +1,49 @@
+schema: spec-driven
+
+context: |
+  machinator is application monitoring and deployment for a VPS fleet: one Go binary that is the hub, the agent on
+  every host, and the MCP endpoint AI agents talk to, built so an AI operator can do anything a person can through
+  it and nothing a person cannot. Go 1.27 with the standard library mux, html/template, HTMX and uPlot for the
+  dashboard, pgx on PostgreSQL 18 with forced row-level security per organization, the MCP Go SDK, and
+  golang.org/x/crypto for SSH mode; no other dependency. The rules that bind every change are in CLAUDE.md at the
+  repository root and win over anything here. The record of what exists is openspec/specs (one capability per
+  directory, flat layout); planned work is openspec/changes. One name per concept: host (a machine), unit (a systemd
+  service), container (Docker), check (an HTTP probe), event, token, organization; never server, node, probe,
+  monitor, tenant, or service for anything but systemd's. Lines are at most 120 columns except table rows.
+
+rules:
+  proposal:
+    - Name capabilities exactly as `openspec list --specs` prints them; a new one is kebab-case in the flat layout.
+    - The Why says what already exists that the change builds on and, if it waits on someone, on whom.
+    - A change that adds a command kind, a tool, a route, a table or a migration says so under What Changes.
+  specs:
+    - Requirement text uses SHALL or MUST and the vocabulary of CLAUDE.md; rationale stays as prose under it.
+    - Every route, flag, environment variable, tool name and input, event kind, table column, limit and error text
+      appears verbatim; a spec that summarises a table instead of carrying it is incomplete.
+    - The API and a tool's input and output are contracts; a key is added, never renamed or removed; an empty list
+      is `[]`, never `null`.
+    - Every tenant table, endpoint and tool is scoped by organization; a resource in another organization answers
+      404. Say so where a requirement touches tenant data.
+    - Never name a competitor; describe the capability.
+  design:
+    - Name the CLAUDE.md rule or spec requirement each decision leans on, and the alternative it rejects.
+    - A migration is the next unused number and is never edited once shipped; SQL lives in internal/hub/store only.
+    - A new dependency is a decision that is written down and asked for; go.mod is never changed unasked.
+  tasks:
+    - >-
+      Every task ends with how it is verified: the test that drives it the way a client would (Run for the CLI,
+      httptest for the API, the SDK's in-memory transport for MCP, internal/e2e for the whole system).
+    - The last tasks are the ritual (`gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`,
+      `make install-check`, `openspec validate --all --strict --no-interactive`) and the tool-count recount when
+      a tool was added.
+
+operations:
+  apply:
+    guidance:
+      - Work on a branch named <type>/<slug>; never commit, push or merge unless asked.
+      - Keep the tool count in agreement everywhere it is asserted when a tool is added.
+      - Report what was seen, not that it compiled; name any check that could not run.
+  archive:
+    guidance:
+      - Archive in the same commit that ships the change, so the specs never lag the code.
+      - After archiving, read the merged spec once: a MODIFIED requirement that lost detail is fixed by hand.

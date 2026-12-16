@@ -1,0 +1,10 @@
+{
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+    "id": "f70ff985-a4ef-4643-bbbc-4a0ed4fc8415",
+    "name": "machinator-nat-1-a1b2c3d4",
+    "deleted_at": "2026-08-01T10:04:19.412345Z"
+  }
+}

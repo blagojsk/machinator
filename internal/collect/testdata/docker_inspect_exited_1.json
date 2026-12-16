@@ -1,0 +1,6 @@
+{
+  "Id": "abc123def456",
+  "Name": "/migrate",
+  "RestartCount": 0,
+  "State": {"Status": "exited", "Running": false, "ExitCode": 1}
+}

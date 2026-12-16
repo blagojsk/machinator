@@ -1,0 +1,62 @@
+# Self-hosted hub: the released image beside its own PostgreSQL, one volume,
+# the hub's port bound to MACHINATOR_HUB_BIND (loopback by default) — a
+# TLS-terminating reverse proxy still goes in front for anything reachable
+# off the host. install.sh writes this file and its .env verbatim;
+# installing by hand instead, copy compose.env.example to .env next to this
+# file (or pass --env-file) before `docker compose up -d`.
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-machinator}
+      POSTGRES_USER: ${POSTGRES_USER:-machinator}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    # PostgreSQL 18's image lays data out under a major-version subdirectory of
+    # /var/lib/postgresql; a volume at .../data, the pre-18 convention, makes it
+    # refuse to start.
+    volumes:
+      - machinator-db-data:/var/lib/postgresql
+    # No published port: only the hub, over the compose network, reaches it.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-machinator} -d ${POSTGRES_DB:-machinator}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  hub:
+    image: ghcr.io/blagojsk/machinator:${MACHINATOR_VERSION:-latest}
+    # build: .   # local image instead of the released one; pair with MACHINATOR_VERSION=local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MACHINATOR_DATABASE_URL: postgres://${POSTGRES_USER:-machinator}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-machinator}?sslmode=disable
+      # 0.0.0.0, not the binary's own loopback default: inside the container
+      # the published port below has to reach a socket bound on every interface.
+      MACHINATOR_HUB_LISTEN: 0.0.0.0:8080
+      MACHINATOR_HUB_WEBHOOK: ${MACHINATOR_HUB_WEBHOOK:-}
+      MACHINATOR_HUB_RETENTION: ${MACHINATOR_HUB_RETENTION:-168h}
+      MACHINATOR_HUB_OFFLINE_AFTER: ${MACHINATOR_HUB_OFFLINE_AFTER:-60s}
+      MACHINATOR_HUB_DISK_THRESHOLD: ${MACHINATOR_HUB_DISK_THRESHOLD:-90}
+      MACHINATOR_GITHUB_TOKEN: ${MACHINATOR_GITHUB_TOKEN:-}
+      MACHINATOR_RELEASES_REPO: ${MACHINATOR_RELEASES_REPO:-}
+      MACHINATOR_SECRETS_KEY: ${MACHINATOR_SECRETS_KEY:-}
+      MACHINATOR_HUB_API_ALLOW: ${MACHINATOR_HUB_API_ALLOW:-}
+      MACHINATOR_HUB_DASHBOARD_ALLOW: ${MACHINATOR_HUB_DASHBOARD_ALLOW:-}
+      MACHINATOR_HUB_TRUSTED_PROXIES: ${MACHINATOR_HUB_TRUSTED_PROXIES:-}
+      MACHINATOR_HUB_HOSTED: ${MACHINATOR_HUB_HOSTED:-}
+      MACHINATOR_HUB_PAYMENTS_PROVIDER: ${MACHINATOR_HUB_PAYMENTS_PROVIDER:-}
+      MACHINATOR_HUB_AGENTAOS_KEY: ${MACHINATOR_HUB_AGENTAOS_KEY:-}
+      MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET: ${MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET:-}
+      MACHINATOR_HUB_AGENTAOS_URL: ${MACHINATOR_HUB_AGENTAOS_URL:-}
+      MACHINATOR_HUB_PUBLIC_URL: ${MACHINATOR_HUB_PUBLIC_URL:-}
+      MACHINATOR_HUB_INSTALLER_URL: ${MACHINATOR_HUB_INSTALLER_URL:-}
+      MACHINATOR_LOG_LEVEL: ${MACHINATOR_LOG_LEVEL:-info}
+    ports:
+      - "${MACHINATOR_HUB_BIND:-127.0.0.1:8080}:8080"
+    restart: unless-stopped
+
+volumes:
+  machinator-db-data:

@@ -1,0 +1,8 @@
+{
+  "action": {
+    "id": 3,
+    "command": "reboot_server",
+    "status": "running",
+    "progress": 0
+  }
+}

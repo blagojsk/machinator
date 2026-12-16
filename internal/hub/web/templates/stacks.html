@@ -1,0 +1,30 @@
+{{define "title"}}Stacks to re-apply{{end}}
+{{define "content"}}
+<p><a href="/admin">Admin</a></p>
+<p>{{len .Stacks}} stack(s) were started before this release and still hold a secret on their command line, where
+anyone who can list the host's processes can read it.</p>
+<p>Each button restarts one thing in production, so nothing here runs by itself and there is no button for all of
+them. Re-applying a Redis database first saves its data to disk, then stops and recreates its container: its
+clients are disconnected for seconds, and for as long as writing and loading its snapshot take on a large data set.
+Re-apply a database when it is quiet. Re-applying a tunnel restarts its connector, so its hostnames are unreachable
+from outside for a few seconds. A tunnel's host needs its agent updated first (<code>machinator fleet update</code>):
+pressed before that, the connector is restarted by the old agent and the token stays on its command line.</p>
+<table>
+<thead><tr><th>Stack</th><th>Name</th><th>Organization</th><th>Host</th><th>Agent</th><th>State</th><th></th></tr></thead>
+<tbody>
+{{range .Stacks}}
+<tr>
+<td>{{if eq (print .Kind) "database"}}Redis database{{else}}Cloudflare tunnel{{end}}</td>
+<td>{{.Name}}</td>
+<td>{{.OrgName}}</td>
+<td>{{.HostName}}</td>
+<td>{{if .AgentVersion}}{{.AgentVersion}}{{else}}unknown{{end}}</td>
+<td>{{if .Reapplying}}re-applying{{else if .Online}}online{{else}}offline{{end}}</td>
+<td>{{if and .Online (not .Reapplying)}}<form method="post" action="/admin/stacks/{{if eq (print .Kind) "database"}}databases{{else}}tunnels{{end}}/{{.ID}}/reapply"><button type="submit">Re-apply</button></form>{{end}}</td>
+</tr>
+{{else}}
+<tr><td colspan="7" class="empty">every stack holds its secret in a file, not on a command line</td></tr>
+{{end}}
+</tbody>
+</table>
+{{end}}

@@ -1,0 +1,7 @@
+{
+  "regions": [
+    { "slug": "nyc1", "name": "New York 1", "available": true },
+    { "slug": "ams3", "name": "Amsterdam 3", "available": true },
+    { "slug": "fra1", "name": "Frankfurt 1", "available": true }
+  ]
+}

@@ -1,0 +1,8 @@
+#!/bin/sh
+# The fixture host's identity, for the same reason df is replaced.
+case "$1" in
+-n) echo web-1.example.net ;;
+-r) echo 6.8.0-45-generic ;;
+-m) echo aarch64 ;;
+*) exit 1 ;;
+esac

@@ -1,0 +1,7 @@
+Id=shop-backup.timer
+Description=
+LoadState=not-found
+ActiveState=inactive
+LastTriggerUSec=
+ActiveEnterTimestamp=
+Unit=

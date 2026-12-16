@@ -1,0 +1,25 @@
+{{define "title"}}Set up a second factor{{end}}
+{{define "content"}}
+<section class="signin security">
+<h1>machinator</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+{{if .Codes}}
+<p>Your second factor is on and you are signed in.</p>
+{{template "recovery-codes" .Codes}}
+<p><a href="{{.Next}}">Continue to the dashboard</a></p>
+{{else if .Enrolment}}
+{{template "secret" .Enrolment}}
+{{else if .Confirming}}
+<form method="post" action="/login/two-factor/enrol/confirm">
+<label>Code from the app<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" autofocus required></label>
+<button type="submit">Confirm</button>
+</form>
+{{else}}
+<p>This hub requires a second factor. Set one up with an authenticator app before you sign in.</p>
+<form method="post" action="/login/two-factor/enrol">
+<button type="submit">Set up</button>
+</form>
+{{end}}
+<p><a href="/login">Start again</a></p>
+</section>
+{{end}}
