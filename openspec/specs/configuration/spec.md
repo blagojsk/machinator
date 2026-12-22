@@ -334,8 +334,9 @@ of schema `public` that `POSTGRES_USER` owned; a run that finds all of it so SHA
 SHALL stay the image's superuser, the role the backup dumps as.
 
 The role's password SHALL be `POSTGRES_HUB_PASSWORD`, required by the compose file and set only when it does not
-already work. No password SHALL be a command argument or appear in a log. `install.sh hub` SHALL generate it where
-the `.env` lacks it and keep every value already there.
+already work. `db-role` SHALL fail, saying so, on one with a character outside letters, digits and `. _ ~ -`, which
+the hub's connection URL would misread. No password SHALL be a command argument or appear in a log. `install.sh hub`
+SHALL generate it where the `.env` lacks it and keep every value already there.
 
 #### Scenario: An empty volume
 
@@ -357,3 +358,8 @@ the `.env` lacks it and keep every value already there.
 
 - **WHEN** `POSTGRES_HUB_PASSWORD` is unset
 - **THEN** `docker compose` refuses, naming it
+
+#### Scenario: A hub password the URL would misread
+
+- **WHEN** `POSTGRES_HUB_PASSWORD` holds an `@` or a `/`
+- **THEN** `db-role` fails naming the variable and the characters allowed, and the hub does not start

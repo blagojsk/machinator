@@ -101,6 +101,16 @@ new up -d >/dev/null 2>&1 || fail "up failed after both passwords changed in .en
 answers
 ordinary_role rotated
 
+echo "compose_role_test: a password a URL would misread"
+env_file_with superpw 'bad@hubpw/x'
+! new up -d >/dev/null 2>&1 || fail "up accepted a password that changes the hub's URL"
+new logs db-role 2>/dev/null | grep -q 'POSTGRES_HUB_PASSWORD may hold only' ||
+	fail "db-role does not say what is wrong"
+env_file_with another-superpw another-hubpw
+new up -d >/dev/null 2>&1 || fail "up failed after the password was put right"
+answers
+ordinary_role corrected
+
 echo "compose_role_test: a dump restored by the superuser"
 new stop hub >/dev/null 2>&1
 new exec -T db pg_dump -Fc -U machinator machinator >"$work/dump"

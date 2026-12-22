@@ -1175,6 +1175,13 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - |
+        # It also goes into the hub's connection URL, where any other character would change what the URL says.
+        case "$$HUB_PASSWORD" in
+        *[!A-Za-z0-9._~-]*)
+          echo 'db-role: POSTGRES_HUB_PASSWORD may hold only letters, digits and . _ ~ - (openssl rand -hex 16)' >&2
+          exit 1
+          ;;
+        esac
         # Over TCP, unlike the healthcheck: the server the image runs while it initialises a volume has none.
         for i in $$(seq 60); do pg_isready -q && break; sleep 1; done
         # Over the network, where a password is asked for: set it only when it does not work already.

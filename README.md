@@ -122,8 +122,8 @@ a second with `org add`. Management commands run the same way against a hand-run
 with the container's port published to the host.
 
 By hand instead of the installer: copy `deploy/compose.yml` and `deploy/compose.env.example` (as `.env`, edited —
-it needs at least a `POSTGRES_PASSWORD` and a `POSTGRES_HUB_PASSWORD`) to `/opt/machinator`, then
-`docker compose up -d`; or run `machinator hub`
+it needs at least a `POSTGRES_PASSWORD` and a `POSTGRES_HUB_PASSWORD`, the second of letters, digits and `. _ ~ -`
+only) to `/opt/machinator`, then `docker compose up -d`; or run `machinator hub`
 directly as systemd unit `machinator-hub` (`deploy/machinator-hub.service`) against an `/etc/machinator/hub.env`
 made from `deploy/hub.env.example` (`MACHINATOR_DATABASE_URL` required) — either way, give the hub an ordinary
 PostgreSQL role rather than a superuser: PostgreSQL puts superusers outside row-level security, the second of
