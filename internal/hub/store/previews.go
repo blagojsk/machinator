@@ -33,10 +33,10 @@ func (e nameTakenError) Error() string        { return e.msg }
 func (e nameTakenError) Is(target error) bool { return target == ErrNameTaken }
 
 // nameTaken replaces err with sentence when err is a unique constraint on a name refusing the write. Such a
-// constraint is named <table>_<columns>_name_key; a collision on any other is not the caller's.
+// constraint is named <table>_<columns>_name_key, or _slug_key; a collision on any other is not the caller's.
 func nameTaken(err error, sentence string, name string) error {
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "23505" && strings.HasSuffix(pg.ConstraintName, "_name_key") {
+	if errors.As(err, &pg) && pg.Code == "23505" && (strings.HasSuffix(pg.ConstraintName, "_name_key") || strings.HasSuffix(pg.ConstraintName, "_slug_key")) {
 		return nameTakenError{msg: fmt.Sprintf(sentence, name)}
 	}
 	return err

@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -29,15 +29,13 @@ func (a *api) createRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	route := model.Route{ChannelID: req.ChannelID, Kind: req.Kind, HostID: req.HostID, MinSeverity: req.MinSeverity}
 	created, err := a.svc.AddRoute(r.Context(), principalFrom(r.Context()), route)
-	if errors.Is(err, hub.ErrForbidden) {
-		a.writeServiceError(w, err)
-		return
-	}
 	if err != nil {
-		// AddRoute's failures -- an unknown channel_id, an unknown
-		// min_severity -- are both about the body the caller sent, the same
-		// posture createChannel and createCheck take for the same reason.
-		writeError(w, http.StatusBadRequest, err.Error())
+		// A channel the body names and the organization lacks is the body's mistake: 400, not 404.
+		if errors.Is(err, model.ErrRefused) && errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		a.writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
