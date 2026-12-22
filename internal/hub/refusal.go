@@ -36,8 +36,12 @@ func IsRefusal(err error) bool {
 // IsProviderOutage reports whether err is a provider's own rate limit or server failure, which the caller may retry,
 // as opposed to a rejection of the request's content such as an unknown region.
 func IsProviderOutage(err error) bool {
-	var cerr *cloud.Error
-	return errors.As(err, &cerr) && outageStatus(cerr.Status)
+	var cloudErr *cloud.Error
+	if errors.As(err, &cloudErr) {
+		return outageStatus(cloudErr.Status)
+	}
+	var tunnelErr *tunnel.Error
+	return errors.As(err, &tunnelErr) && outageStatus(tunnelErr.Status)
 }
 
 func outageStatus(status int) bool {
