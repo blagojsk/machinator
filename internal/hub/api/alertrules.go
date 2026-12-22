@@ -45,10 +45,8 @@ func (a *api) createAlertRule(w http.ResponseWriter, r *http.Request) {
 		Enabled:    true,
 	}, req.Host)
 	if err != nil {
-		// CreateAlertRule's failures are all about the body the caller sent --
-		// a blank name, an unknown metric or op, a name already taken -- and
-		// none of them is one of Service's sentinels, except a host that does
-		// not resolve, which writeServiceError maps to 404 on its own.
+		// A blank name, an unknown metric or op, or a name already taken is a
+		// refusal and a 400; a host that does not resolve is the sentinel's 404.
 		a.writeRequestError(w, err)
 		return
 	}
