@@ -88,21 +88,21 @@ func (s *Service) CreateDatabase(ctx context.Context, p model.Principal, in NewD
 		return model.Database{}, "", err
 	}
 	if !in.Engine.Valid() {
-		return model.Database{}, "", fmt.Errorf("%q is not a database engine: use %s",
-			in.Engine, engineList())
+		return model.Database{}, "", model.Refused(fmt.Errorf("%q is not a database engine: use %s",
+			in.Engine, engineList()))
 	}
 	if !model.ValidDatabaseName(in.Name) {
-		return model.Database{}, "", fmt.Errorf("%q is not a database name: "+
-			"use lower-case letters, digits and _, starting with a letter", in.Name)
+		return model.Database{}, "", model.Refused(fmt.Errorf("%q is not a database name: "+
+			"use lower-case letters, digits and _, starting with a letter", in.Name))
 	}
 	if in.Version == "" {
 		in.Version = in.Engine.DefaultVersion()
 	}
 	if !model.ValidDatabaseVersion(in.Version) {
-		return model.Database{}, "", fmt.Errorf("%q is not an image tag", in.Version)
+		return model.Database{}, "", model.Refused(fmt.Errorf("%q is not an image tag", in.Version))
 	}
 	if in.PublicPort < 0 || in.PublicPort > 65535 {
-		return model.Database{}, "", fmt.Errorf("%d is not a port", in.PublicPort)
+		return model.Database{}, "", model.Refused(fmt.Errorf("%d is not a port", in.PublicPort))
 	}
 	// The compose project name is checked before the row exists rather than
 	// after the deploy has failed on the host: a project and an environment
@@ -252,13 +252,13 @@ func (s *Service) AddStorageTarget(ctx context.Context, p model.Principal, t mod
 		return model.StorageTarget{}, err
 	}
 	if strings.TrimSpace(secret) == "" {
-		return model.StorageTarget{}, errors.New("a storage target needs a secret access key")
+		return model.StorageTarget{}, model.Refused(errors.New("a storage target needs a secret access key"))
 	}
 	if !strings.HasPrefix(t.Endpoint, "https://") && !strings.HasPrefix(t.Endpoint, "http://") {
-		return model.StorageTarget{}, fmt.Errorf("storage endpoint %q is not http or https", t.Endpoint)
+		return model.StorageTarget{}, model.Refused(fmt.Errorf("storage endpoint %q is not http or https", t.Endpoint))
 	}
 	if strings.TrimSpace(t.Bucket) == "" {
-		return model.StorageTarget{}, errors.New("a storage target needs a bucket")
+		return model.StorageTarget{}, model.Refused(errors.New("a storage target needs a bucket"))
 	}
 	created, err := s.org(p).AddStorageTarget(ctx, t, secret)
 	if err != nil {

@@ -93,7 +93,7 @@ func (o *OrgStore) AddProject(ctx context.Context, name, description string) (mo
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("project %q already exists", p.Name)
+			return model.Refused(fmt.Errorf("project %q already exists", p.Name))
 		}
 		const q = `INSERT INTO projects (id, org_id, name, description, created_at) VALUES ($1, $2, $3, $4, $5)`
 		if _, err := tx.Exec(ctx, q, p.ID, p.OrgID, p.Name, p.Description, p.CreatedAt); err != nil {
@@ -224,7 +224,8 @@ func (o *OrgStore) UpdateProject(ctx context.Context, id, name, description stri
 		return model.Project{}, fmt.Errorf("store: update project %q: %w", id, ErrNotFound)
 	}
 	if err != nil {
-		return model.Project{}, fmt.Errorf("store: update project %q: %w", id, err)
+		return model.Project{}, fmt.Errorf("store: update project %q: %w", id,
+			nameTaken(err, "project %q already exists", name))
 	}
 	return p, nil
 }
@@ -276,7 +277,7 @@ func (o *OrgStore) AddEnvironment(ctx context.Context, projectID, name string) (
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("environment %q already exists in this project", name)
+			return model.Refused(fmt.Errorf("environment %q already exists in this project", name))
 		}
 		const q = `INSERT INTO environments (id, org_id, project_id, name, created_at) VALUES ($1, $2, $3, $4, $5)`
 		_, err := tx.Exec(ctx, q, env.ID, env.OrgID, env.ProjectID, env.Name, env.CreatedAt)
@@ -381,7 +382,8 @@ func (o *OrgStore) UpdateEnvironment(ctx context.Context, id, name string) (mode
 		return model.Environment{}, fmt.Errorf("store: update environment %q: %w", id, ErrNotFound)
 	}
 	if err != nil {
-		return model.Environment{}, fmt.Errorf("store: update environment %q: %w", id, err)
+		return model.Environment{}, fmt.Errorf("store: update environment %q: %w", id,
+			nameTaken(err, "environment %q already exists in this project", name))
 	}
 	return env, nil
 }
@@ -436,7 +438,7 @@ func (o *OrgStore) newApplication(ctx context.Context, a model.Application) (mod
 	}
 	a.Name = name
 	if !a.Kind.Valid() {
-		return model.Application{}, fmt.Errorf("store: %q is not an application kind", a.Kind)
+		return model.Application{}, model.Refused(fmt.Errorf("store: %q is not an application kind", a.Kind))
 	}
 	if _, err := encodeSource(a.Source); err != nil {
 		return model.Application{}, err
@@ -616,7 +618,7 @@ func (o *OrgStore) UpdateApplication(ctx context.Context, a model.Application) (
 	}
 	a.Name = name
 	if !a.Kind.Valid() {
-		return model.Application{}, fmt.Errorf("store: %q is not an application kind", a.Kind)
+		return model.Application{}, model.Refused(fmt.Errorf("store: %q is not an application kind", a.Kind))
 	}
 	source, err := encodeSource(a.Source)
 	if err != nil {
@@ -648,7 +650,8 @@ func (o *OrgStore) UpdateApplication(ctx context.Context, a model.Application) (
 		return model.Application{}, fmt.Errorf("store: update application %q: %w", a.ID, ErrNotFound)
 	}
 	if err != nil {
-		return model.Application{}, fmt.Errorf("store: update application %q: %w", a.ID, err)
+		return model.Application{}, fmt.Errorf("store: update application %q: %w", a.ID,
+			nameTaken(err, "application %q already exists in this environment", a.Name))
 	}
 	return updated, nil
 }

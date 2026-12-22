@@ -62,7 +62,7 @@ func (o *OrgStore) AddHost(ctx context.Context, name string) (model.Host, string
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("host %q already exists", name)
+			return model.Refused(fmt.Errorf("host %q already exists", name))
 		}
 		if err := o.withinPlanLimit(ctx, tx); err != nil {
 			return err
@@ -104,7 +104,7 @@ func (o *OrgStore) AddSSHHost(ctx context.Context, name, user, address string, p
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("host %q already exists", name)
+			return model.Refused(fmt.Errorf("host %q already exists", name))
 		}
 		if err := o.withinPlanLimit(ctx, tx); err != nil {
 			return err

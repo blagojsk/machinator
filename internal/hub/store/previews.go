@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,15 +22,25 @@ var (
 	ErrHasPreviews = errors.New("the application still has previews")
 	// ErrPreviewLimit is the refusal of a preview that would be one more than the application is allowed.
 	ErrPreviewLimit = errors.New("the application already has its maximum number of previews")
-	// ErrNameTaken is the refusal of an application whose name its environment already holds.
+	// ErrNameTaken is the refusal of a name that is already held where it has to be unique.
 	ErrNameTaken = errors.New("the name is taken")
 )
 
-// nameTakenError carries the sentence an add has always answered with and matches ErrNameTaken.
+// nameTakenError carries the sentence a write answers with and matches ErrNameTaken.
 type nameTakenError struct{ msg string }
 
 func (e nameTakenError) Error() string        { return e.msg }
 func (e nameTakenError) Is(target error) bool { return target == ErrNameTaken }
+
+// nameTaken replaces err with sentence when err is a unique constraint on a name refusing the write. Such a
+// constraint is named <table>_<columns>_name_key; a collision on any other is not the caller's.
+func nameTaken(err error, sentence string, name string) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" && strings.HasSuffix(pg.ConstraintName, "_name_key") {
+		return nameTakenError{msg: fmt.Sprintf(sentence, name)}
+	}
+	return err
+}
 
 const countPreview = `SELECT COUNT(*) FROM previews WHERE id = $1`
 

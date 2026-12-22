@@ -91,14 +91,14 @@ func (s *Service) getGitHub(ctx context.Context, token, path string, out any) (i
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	res, err := s.httpClient().Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%w: the request failed", ErrGitHubApp)
+		return 0, model.Refused(fmt.Errorf("%w: the request failed", ErrGitHubApp))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return res.StatusCode, fmt.Errorf("%w: github answered %s", ErrGitHubApp, res.Status)
+		return res.StatusCode, model.Refused(fmt.Errorf("%w: github answered %s", ErrGitHubApp, res.Status))
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxPullBody)).Decode(out); err != nil {
-		return res.StatusCode, fmt.Errorf("%w: the answer is not what the API documents", ErrGitHubApp)
+		return res.StatusCode, model.Refused(fmt.Errorf("%w: the answer is not what the API documents", ErrGitHubApp))
 	}
 	return res.StatusCode, nil
 }
@@ -107,7 +107,7 @@ func (s *Service) getGitHub(ctx context.Context, token, path string, out any) (i
 // the last page read was full, so the listing may be cut.
 func (s *Service) listOpenPullRequests(ctx context.Context, token, repository string) ([]pullRequest, bool, error) {
 	if !repositoryPattern.MatchString(repository) {
-		return nil, false, fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp)
+		return nil, false, model.Refused(fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp))
 	}
 	var out []pullRequest
 	for page := 1; page <= pollMaxPages; page++ {
@@ -131,7 +131,7 @@ func (s *Service) listOpenPullRequests(ctx context.Context, token, repository st
 func (s *Service) readPullRequestWith(ctx context.Context, token, repository string,
 	number int) (pr pullRequest, gone bool, err error) {
 	if !repositoryPattern.MatchString(repository) || number < 1 {
-		return pullRequest{}, false, fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp)
+		return pullRequest{}, false, model.Refused(fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp))
 	}
 	var got githubPull
 	status, err := s.getGitHub(ctx, token, fmt.Sprintf("/repos/%s/pulls/%d", repository, number), &got)

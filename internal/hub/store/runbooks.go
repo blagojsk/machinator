@@ -86,7 +86,8 @@ func (o *OrgStore) AddRunbook(ctx context.Context, r model.Runbook) (model.Runbo
 		return err
 	})
 	if err != nil {
-		return model.Runbook{}, fmt.Errorf("store: add runbook %q: %w", r.Name, err)
+		return model.Runbook{}, fmt.Errorf("store: add runbook %q: %w", r.Name,
+			nameTaken(err, "runbook %q already exists", r.Name))
 	}
 	return r, nil
 }
@@ -115,7 +116,8 @@ func (o *OrgStore) UpdateRunbook(ctx context.Context, r model.Runbook) (model.Ru
 		return model.Runbook{}, fmt.Errorf("store: runbook %q: %w", r.ID, ErrNotFound)
 	}
 	if err != nil {
-		return model.Runbook{}, fmt.Errorf("store: update runbook %q: %w", r.ID, err)
+		return model.Runbook{}, fmt.Errorf("store: update runbook %q: %w", r.ID,
+			nameTaken(err, "runbook %q already exists", r.Name))
 	}
 	return updated, nil
 }

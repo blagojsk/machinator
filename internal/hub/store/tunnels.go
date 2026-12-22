@@ -44,7 +44,7 @@ func (o *OrgStore) AddTunnelCredential(ctx context.Context, provider model.Tunne
 		return model.TunnelCredential{}, err
 	}
 	if !provider.Valid() {
-		return model.TunnelCredential{}, fmt.Errorf("store: %q is not a tunnel provider", provider)
+		return model.TunnelCredential{}, model.Refused(fmt.Errorf("store: %q is not a tunnel provider", provider))
 	}
 	body, err := json.Marshal(config)
 	if err != nil {
@@ -71,7 +71,7 @@ func (o *OrgStore) AddTunnelCredential(ctx context.Context, provider model.Tunne
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("tunnel credential %q already exists", cred.Name)
+			return model.Refused(fmt.Errorf("tunnel credential %q already exists", cred.Name))
 		}
 		const q = `INSERT INTO tunnel_credentials
 				(id, org_id, provider, name, config_ciphertext, public_key, relay_host_id, created_at)
@@ -197,7 +197,7 @@ func (o *OrgStore) DeleteTunnelCredential(ctx context.Context, id string) error 
 			return 0, err
 		}
 		if len(users) > 0 {
-			return 0, fmt.Errorf("it still reaches %s", strings.Join(users, ", "))
+			return 0, model.Refused(fmt.Errorf("it still reaches %s", strings.Join(users, ", ")))
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM tunnel_credentials WHERE org_id = $1 AND id = $2`, o.orgID, id)
 		return tag.RowsAffected(), err

@@ -34,10 +34,10 @@ func (o *OrgStore) AddCloudCredential(ctx context.Context, provider model.CloudP
 		return model.CloudCredential{}, err
 	}
 	if !provider.Valid() {
-		return model.CloudCredential{}, fmt.Errorf("store: %q is not a cloud provider", provider)
+		return model.CloudCredential{}, model.Refused(fmt.Errorf("store: %q is not a cloud provider", provider))
 	}
 	if token == "" {
-		return model.CloudCredential{}, fmt.Errorf("store: credential token is required")
+		return model.CloudCredential{}, model.Refused(fmt.Errorf("store: credential token is required"))
 	}
 	sealed, err := sealValue(o.st.secretsKey, o.orgID, token)
 	if err != nil {
@@ -55,7 +55,7 @@ func (o *OrgStore) AddCloudCredential(ctx context.Context, provider model.CloudP
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("credential %q already exists", name)
+			return model.Refused(fmt.Errorf("credential %q already exists", name))
 		}
 		const q = `INSERT INTO cloud_credentials (id, org_id, provider, name, token_ciphertext, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6)`

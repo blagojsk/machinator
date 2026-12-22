@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 // A GitHub App is two credentials in a row: the app's own RSA key signs a
@@ -72,7 +74,7 @@ func (s *Service) installationToken(ctx context.Context, appID, installationID, 
 		// The body is deliberately not quoted: a refusal from GitHub is
 		// about the app and the installation, and a response this hub did
 		// not write is not something to copy into its own log.
-		return "", fmt.Errorf("%w: installation %s: %s", ErrGitHubApp, installationID, res.Status)
+		return "", model.Refused(fmt.Errorf("%w: installation %s: %s", ErrGitHubApp, installationID, res.Status))
 	}
 	var body struct {
 		Token string `json:"token"`
@@ -81,7 +83,7 @@ func (s *Service) installationToken(ctx context.Context, appID, installationID, 
 		return "", fmt.Errorf("%w: read access token: %v", ErrGitHubApp, err)
 	}
 	if body.Token == "" {
-		return "", fmt.Errorf("%w: installation %s returned no token", ErrGitHubApp, installationID)
+		return "", model.Refused(fmt.Errorf("%w: installation %s returned no token", ErrGitHubApp, installationID))
 	}
 	return body.Token, nil
 }
@@ -134,18 +136,18 @@ func ValidGitHubAppPrivateKey(privateKeyPEM string) error {
 func parseRSAPrivateKey(privateKeyPEM string) (*rsa.PrivateKey, error) {
 	block, _ := pem.Decode([]byte(privateKeyPEM))
 	if block == nil {
-		return nil, fmt.Errorf("%w: the private key is not PEM", ErrGitHubApp)
+		return nil, model.Refused(fmt.Errorf("%w: the private key is not PEM", ErrGitHubApp))
 	}
 	if key, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
 		return key, nil
 	}
 	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the private key is neither PKCS#1 nor PKCS#8", ErrGitHubApp)
+		return nil, model.Refused(fmt.Errorf("%w: the private key is neither PKCS#1 nor PKCS#8", ErrGitHubApp))
 	}
 	key, ok := parsed.(*rsa.PrivateKey)
 	if !ok {
-		return nil, fmt.Errorf("%w: the private key is not RSA", ErrGitHubApp)
+		return nil, model.Refused(fmt.Errorf("%w: the private key is not RSA", ErrGitHubApp))
 	}
 	return key, nil
 }

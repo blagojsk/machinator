@@ -151,13 +151,13 @@ func (s *Service) SetDomain(ctx context.Context, p model.Principal, app model.Ap
 			return model.Domain{}, err
 		}
 		if target.Domain == d.Domain {
-			return model.Domain{}, fmt.Errorf("%s cannot redirect to itself", d.Domain)
+			return model.Domain{}, model.Refused(fmt.Errorf("%s cannot redirect to itself", d.Domain))
 		}
 		if loops, err := s.redirectLoops(ctx, p, app, d.Domain, target); err != nil {
 			return model.Domain{}, err
 		} else if loops {
-			return model.Domain{}, fmt.Errorf("%s cannot redirect to %s: it would loop back to %s",
-				d.Domain, target.Domain, d.Domain)
+			return model.Domain{}, model.Refused(fmt.Errorf("%s cannot redirect to %s: it would loop back to %s",
+				d.Domain, target.Domain, d.Domain))
 		}
 		d.RedirectTo = target.ID
 		// A redirect proxies nothing, and a service and a port left on the
