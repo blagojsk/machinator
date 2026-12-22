@@ -118,7 +118,7 @@ func TestProjectEnvironmentAndApplicationTools(t *testing.T) {
 		{
 			name: "update_environment refuses a name already taken", tool: "update_environment",
 			args:    map[string]any{"project": "store", "environment": "preview", "name": "production"},
-			wantErr: "duplicate key",
+			wantErr: `environment "production" already exists in this project`,
 		},
 		{
 			name: "delete_environment of another organization's environment", tool: "delete_environment",

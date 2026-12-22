@@ -21,6 +21,6 @@ The routes whose requests can be refused answered 400 with the error's own text 
 
 ## Impact
 
-Statuses of refusals are unchanged, and so are their sentences, except the unique-constraint ones above. MCP and the
-dashboard are not changed; MCP and the dashboard's cloud form show the same text they did, and still show the text of
-an untyped failure.
+Statuses of refusals are unchanged, and so are their sentences, except the unique-constraint ones above. Those are
+said in the store, so an MCP tool shows the same new sentence. The MCP and dashboard code is not changed: an MCP tool
+and the dashboard's cloud form still show the text of an untyped failure.
