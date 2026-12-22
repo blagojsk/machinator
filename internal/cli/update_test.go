@@ -25,7 +25,7 @@ type fakeUpdateHub struct {
 	updateError string
 	reportDelay time.Duration // how long handleUpdate waits before bumping AgentVersion, simulating the agent's own restart
 	// bareVersion, when set, is what a release binary actually reports:
-	// goreleaser's bare {{.Version}} strips the "v" the requested version
+	// a release binary's bare version lacks the "v" the requested version
 	// was given with. Unset, handleUpdate just echoes the request back, as
 	// the other fleet/host update tests rely on for simplicity.
 	bareVersion bool
@@ -240,7 +240,7 @@ func TestRunFleetUpdateSkipsSSHHosts(t *testing.T) {
 }
 
 // TestRunFleetUpdateAcrossVersionPrefix is TestRunFleetUpdate with what a
-// release binary actually reports: goreleaser's bare {{.Version}} carries
+// release binary actually reports: its bare version carries
 // no "v", however the requested version was spelled, unlike the plain fake
 // above which echoes the request back unchanged. fleet update's own
 // "did it take?" poll has to look past that or it would wait out the full
@@ -261,6 +261,28 @@ func TestRunFleetUpdateAcrossVersionPrefix(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "web-1: updated") {
 		t.Errorf("stdout = %q, want web-1 confirmed updated despite its bare reported version", stdout)
+	}
+}
+
+// TestRunFleetUpdateFromAnUnreleasedAgent is an agent built off a tag: its old version does not count as the new
+// one, and the release it reports afterwards does.
+func TestRunFleetUpdateFromAnUnreleasedAgent(t *testing.T) {
+	orig := fleetPollInterval
+	fleetPollInterval = 5 * time.Millisecond
+	t.Cleanup(func() { fleetPollInterval = orig })
+
+	for _, old := range []string{"0.3.1+dirty", "0.3.1-0.20261222101500-0123456789ab"} {
+		t.Run(old, func(t *testing.T) {
+			f, url := newFakeUpdateHub(t)
+			f.addHost("web-1", true, old)
+			f.reportDelay = 20 * time.Millisecond
+			f.bareVersion = true
+
+			code, stdout, stderr := runCLI(t, "fleet", "update", "--version", "v0.3.1", "--hub", url, "--token", "t")
+			if code != exitOK || !strings.Contains(stdout, "web-1: updated") {
+				t.Errorf("exit %d, stdout = %q, stderr = %q, want web-1 updated", code, stdout, stderr)
+			}
+		})
 	}
 }
 

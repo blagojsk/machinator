@@ -1,7 +1,6 @@
 # Go needs no build system; this file only names the commands typed most often.
 
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS  = -ldflags "-s -w -X github.com/blagojsk/machinator/internal/cli.version=$(VERSION)"
+BUILDFLAGS = -trimpath -ldflags "-s -w"
 GOBIN    ?= $(shell go env GOBIN)
 INSTALLDIR = $(if $(GOBIN),$(GOBIN),$(shell go env GOPATH)/bin)
 # Named so a contributor who has not installed the CLI can run
@@ -49,6 +48,7 @@ staticcheck:
 goreleaser-check:
 	GOBIN="$(TOOLS)" go install github.com/goreleaser/goreleaser/v2@v2.20.6
 	"$(TOOLS)/goreleaser" check
+	.github/scripts/test-check-build-info.sh
 	.github/scripts/test-check-goreleaser.sh
 	.github/scripts/check-goreleaser.sh
 
@@ -81,24 +81,24 @@ ops:
 # mach is a symlink, not a second binary: internal/cli.Program follows argv[0],
 # so one build serves both names.
 build:
-	go build $(LDFLAGS) -o machinator .
+	go build $(BUILDFLAGS) -o machinator .
 	ln -sf machinator mach
 
 # The agent and the hub run on Linux servers; build both common targets.
 linux:
-	GOOS=linux GOARCH=amd64 go build $(LDFLAGS) -o dist/machinator-linux-amd64 .
-	GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o dist/machinator-linux-arm64 .
+	GOOS=linux GOARCH=amd64 go build $(BUILDFLAGS) -o dist/machinator-linux-amd64 .
+	GOOS=linux GOARCH=arm64 go build $(BUILDFLAGS) -o dist/machinator-linux-arm64 .
 
 # Builds a linux binary for this host's own architecture and a local image from it, tagged
 # "local" rather than pulled from ghcr.io, then brings db and hub up against that image.
 compose-local:
-	GOOS=linux GOARCH=$$(go env GOARCH) go build $(LDFLAGS) -o dist/machinator-linux-$$(go env GOARCH) .
+	GOOS=linux GOARCH=$$(go env GOARCH) go build $(BUILDFLAGS) -o dist/machinator-linux-$$(go env GOARCH) .
 	docker build --build-arg TARGETARCH=$$(go env GOARCH) -t ghcr.io/blagojsk/machinator:local .
 	# The example env file carries no password on purpose; "local" is this target's own, on this machine only.
 	MACHINATOR_VERSION=local POSTGRES_PASSWORD=local docker compose -f deploy/compose.yml --env-file deploy/compose.env.example up -d
 
 install:
-	go install $(LDFLAGS) .
+	go install $(BUILDFLAGS) .
 	ln -sf machinator $(INSTALLDIR)/mach
 
 test: vet

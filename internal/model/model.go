@@ -1400,8 +1400,8 @@ func ValidVersion(s string) bool {
 
 // NormalizeVersion strips a version string's optional leading "v", so a
 // release tag ("v0.3.1", what GitHub and a caller of self_update both use)
-// and the same version as goreleaser's bare {{.Version}} bakes it into a
-// binary ("0.3.1", what a running machinator reports of itself) compare
+// and the same version as a running machinator reports of itself ("0.3.1",
+// Go's stamp without its "v") compare
 // equal. Callers comparing a requested version against a reported one
 // should normalize both sides with this rather than compare the raw
 // strings.

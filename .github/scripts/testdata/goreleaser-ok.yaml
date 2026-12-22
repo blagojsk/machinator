@@ -13,7 +13,7 @@ builds:
     goos: [linux]
     goarch: [amd64, arm64]
     ldflags:
-      - -s -w -X github.com/blagojsk/machinator/internal/cli.version={{.Version}}
+      - -s -w
     # The Dockerfile COPYs dist/machinator-linux-<arch> by name, which is the
     # same layout `make linux` produces locally -- so this hook is the one
     # thing standing in for a bare `cp`: it puts the binary goreleaser just
@@ -33,7 +33,7 @@ builds:
     goos: [darwin]
     goarch: [arm64]
     ldflags:
-      - -s -w -X github.com/blagojsk/machinator/internal/cli.version={{.Version}}
+      - -s -w
 
 archives:
   - id: machinator
