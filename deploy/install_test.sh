@@ -77,7 +77,7 @@ orb list 2>/dev/null | grep -q "^${MACHINE} " || {
 }
 
 log "building the release install.sh will download..."
-make -C "$REPO_ROOT" linux VERSION="$REL_VERSION" >&2
+make -C "$REPO_ROOT" linux >&2
 
 arch=$(orb run -m "$MACHINE" uname -m)
 case "$arch" in
