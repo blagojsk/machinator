@@ -41,7 +41,11 @@ func IsProviderOutage(err error) bool {
 		return outageStatus(cloudErr.Status)
 	}
 	var tunnelErr *tunnel.Error
-	return errors.As(err, &tunnelErr) && outageStatus(tunnelErr.Status)
+	if errors.As(err, &tunnelErr) {
+		return outageStatus(tunnelErr.Status)
+	}
+	var github githubOutage
+	return errors.As(err, &github)
 }
 
 func outageStatus(status int) bool {

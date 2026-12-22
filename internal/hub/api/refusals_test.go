@@ -327,31 +327,6 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) { refused(t, c) })
 	}
 
-	// What the pull request read is refused with, once the installation has answered.
-	for _, c := range []struct {
-		name, token, pull, want string
-		status                  int
-	}{
-		{"no installation token", `{}`, "", "github app: installation 2 returned no token", http.StatusOK},
-		{"pull request read refused", `{"token":"t"}`, "", "github app: github answered 500 Internal Server Error",
-			http.StatusInternalServerError},
-		{"pull request answer unreadable", `{"token":"t"}`, "junk",
-			"github app: the answer is not what the API documents", http.StatusOK},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h.github = func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost {
-					_, _ = io.WriteString(w, c.token)
-					return
-				}
-				w.WriteHeader(c.status)
-				_, _ = io.WriteString(w, c.pull)
-			}
-			refused(t, refusalCase{method: "POST", path: apps + "/" + clonedID + "/previews",
-				payload: object{"pull_request": 1}, want: c.want})
-		})
-	}
-
 	t.Run("provider refuses the server", func(t *testing.T) {
 		h.cloud.createErr = &cloud.Error{Provider: "hetzner", Status: http.StatusUnprocessableEntity, Message: "no size"}
 		defer func() { h.cloud.createErr = nil }()
@@ -478,5 +453,91 @@ func TestAProviderOutageIsA502(t *testing.T) {
 		if msg := errorMessage(t, resp); got != http.StatusBadGateway || !strings.HasSuffix(msg, want) {
 			t.Errorf("tunnel %d: status = %d, error = %q, want 502 ending %q", status, got, msg, want)
 		}
+	}
+}
+
+// GitHub's refusal is the caller's to fix, its rate limit or server failure is a 502, and anything else is a logged
+// 500 whose log holds neither the token nor a word of the answer.
+func TestAGitHubFailureIsSortedByWhoseItIs(t *testing.T) {
+	h := newRefusalHub(t)
+	ctx := context.Background()
+	shop, env := h.createEnv(t, "shop")
+	apps := applicationsPath(shop.ID, env.ID)
+	source := h.made(t, "POST", "/api/git-sources", object{"name": "gh", "kind": "github_app", "app_id": "1",
+		"installation_id": "2", "private_key": githubAppKeyPEM(t), "webhook_secret": "s"})
+	app := h.made(t, "POST", apps, object{"name": "cloned", "kind": "compose", "source_id": source,
+		"hosts": []string{"web-1"}, "source": object{"url": "https://github.com/acme/shop", "branch": "main"}})
+	if err := h.org.SetHostWildcard(ctx, h.host.ID, "preview.example.test"); err != nil {
+		t.Fatalf("SetHostWildcard: %v", err)
+	}
+	if err := h.org.SetHostProxy(ctx, h.host.ID, true, "ops@example.com"); err != nil {
+		t.Fatalf("SetHostProxy: %v", err)
+	}
+	h.made(t, "PUT", apps+"/"+app+"/previews/settings", object{"enabled": true, "host": "web-1"})
+
+	var logged bytes.Buffer
+	server := httptest.NewServer(New(h.svc, testVersion, slog.New(slog.NewTextHandler(&logged, nil))))
+	t.Cleanup(server.Close)
+	h.server = server
+
+	const token, ok = `{"token":"ghs_SECRET"}`, http.StatusOK
+	cases := []struct {
+		name            string
+		mint            int
+		minted          string
+		read            int
+		answer          string
+		status          int
+		says            string
+		cutMint, cutGet bool
+	}{
+		{name: "installation rate limited", mint: 429, status: 502, says: "installation 2: 429 Too Many Requests"},
+		{name: "installation failing", mint: 503, status: 502, says: "installation 2: 503 Service Unavailable"},
+		{name: "installation unreachable", cutMint: true, status: 500},
+		{name: "installation answer unreadable", mint: ok, minted: `{"token":ghs_SECRET}`, status: 500},
+		{name: "no token in the answer", mint: ok, minted: `{}`, status: 500},
+		{name: "read forbidden", mint: ok, minted: token, read: 403, status: 400, says: "github answered 403 Forbidden"},
+		{name: "read rate limited", mint: ok, minted: token, read: 429, status: 502,
+			says: "github answered 429 Too Many Requests"},
+		{name: "read failing", mint: ok, minted: token, read: 500, status: 502,
+			says: "github answered 500 Internal Server Error"},
+		{name: "read cut off", mint: ok, minted: token, cutGet: true, status: 500},
+		{name: "read unreadable", mint: ok, minted: token, read: ok, answer: `BODY_SECRET`, status: 500},
+		{name: "read of the wrong shape", mint: ok, minted: token, read: ok,
+			answer: `{"number":99999999999999999999}`, status: 500},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			logged.Reset()
+			h.github = func(w http.ResponseWriter, r *http.Request) {
+				status, body, cut := c.read, c.answer, c.cutGet
+				if r.Method == http.MethodPost {
+					status, body, cut = c.mint, c.minted, c.cutMint
+				}
+				if cut {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, body)
+			}
+			resp := h.do("POST", apps+"/"+app+"/previews", h.actToken, object{"pull_request": 1})
+			status := resp.StatusCode
+			got := errorMessage(t, resp)
+			if status != c.status {
+				t.Errorf("status = %d, error = %q, want %d", status, got, c.status)
+			}
+			if c.status == http.StatusInternalServerError {
+				if got != "internal error" || !strings.Contains(logged.String(), "github app: ") {
+					t.Errorf("error = %q, log = %q, want a logged internal error", got, logged.String())
+				}
+			} else if got != "github app: "+c.says {
+				t.Errorf("error = %q, want %q", got, "github app: "+c.says)
+			}
+			for _, secret := range []string{"SECRET", "99999999999999999999", "Bearer"} {
+				if strings.Contains(logged.String()+got, secret) {
+					t.Errorf("%q reached the log or the answer: %s %s", secret, logged.String(), got)
+				}
+			}
+		})
 	}
 }
