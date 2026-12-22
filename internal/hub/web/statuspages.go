@@ -64,6 +64,10 @@ func (s *server) handleCreateStatusPage(w http.ResponseWriter, r *http.Request) 
 	}
 	created, err := s.svc.AddStatusPage(ctx, viewer.Principal(), req)
 	if err != nil {
+		if !hub.IsRefusal(err) {
+			s.serverError(w, err)
+			return
+		}
 		pages, listErr := s.svc.ListStatusPages(ctx, viewer.Principal())
 		if listErr != nil {
 			s.serverError(w, listErr)
@@ -176,6 +180,10 @@ func (s *server) handleUpdateStatusPage(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			notFound(w, "status page")
+			return
+		}
+		if !hub.IsRefusal(err) {
+			s.serverError(w, err)
 			return
 		}
 		s.renderStatusPageEditor(w, r, viewer, http.StatusBadRequest, id, update.Slug, update.Title, update.Description, update.Checks, err.Error())

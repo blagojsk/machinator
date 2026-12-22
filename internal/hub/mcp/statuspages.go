@@ -47,7 +47,7 @@ func (t *toolset) createStatusPage(ctx context.Context, _ *mcp.CallToolRequest, 
 	}
 	created, err := t.svc.AddStatusPage(ctx, t.caller(ctx), in.page())
 	if err != nil {
-		return nil, model.StatusPage{}, t.requestErr(err, fmt.Sprintf("status page %q", in.Slug))
+		return nil, model.StatusPage{}, t.toolErr(err, fmt.Sprintf("status page %q", in.Slug))
 	}
 	return nil, created, nil
 }
@@ -68,7 +68,7 @@ func (t *toolset) updateStatusPage(ctx context.Context, _ *mcp.CallToolRequest, 
 	}
 	updated, err := t.svc.UpdateStatusPage(ctx, t.caller(ctx), in.ID, in.page())
 	if err != nil {
-		return nil, model.StatusPage{}, t.requestErr(err, fmt.Sprintf("status page %d", in.ID))
+		return nil, model.StatusPage{}, t.toolErr(err, fmt.Sprintf("status page %d", in.ID))
 	}
 	return nil, updated, nil
 }

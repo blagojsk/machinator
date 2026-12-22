@@ -35,7 +35,7 @@ func (t *toolset) createChannel(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	created, err := t.svc.AddChannel(ctx, t.caller(ctx), c)
 	if err != nil {
-		return nil, model.Channel{}, t.requestErr(err, fmt.Sprintf("channel %q", in.Name))
+		return nil, model.Channel{}, t.toolErr(err, fmt.Sprintf("channel %q", in.Name))
 	}
 	return nil, created.Redacted(), nil
 }
@@ -86,7 +86,7 @@ func (t *toolset) createRoute(ctx context.Context, _ *mcp.CallToolRequest, in cr
 		ChannelID: in.ChannelID, Kind: in.Kind, HostID: in.HostID, MinSeverity: model.Severity(in.MinSeverity),
 	})
 	if err != nil {
-		return nil, model.Route{}, t.requestErr(err, fmt.Sprintf("route to channel %d", in.ChannelID))
+		return nil, model.Route{}, t.toolErr(err, fmt.Sprintf("route to channel %d", in.ChannelID))
 	}
 	return nil, created, nil
 }

@@ -56,7 +56,7 @@ func (t *toolset) listPreviews(ctx context.Context, _ *mcp.CallToolRequest, in l
 		Project: in.Project, Environment: in.Environment, Application: in.Application,
 	})
 	if err != nil {
-		return nil, nil, t.requestErr(err, "previews")
+		return nil, nil, t.toolErr(err, "previews")
 	}
 	return nil, rows, nil
 }
@@ -97,7 +97,7 @@ func (t *toolset) setPreviewSettings(ctx context.Context, _ *mcp.CallToolRequest
 		Memory: in.Memory,
 	})
 	if err != nil {
-		return nil, model.PreviewSettings{}, t.requestErr(err, fmt.Sprintf("preview settings of %q", app.Name))
+		return nil, model.PreviewSettings{}, t.toolErr(err, fmt.Sprintf("preview settings of %q", app.Name))
 	}
 	return nil, settings, nil
 }
@@ -119,7 +119,7 @@ func (t *toolset) createPreview(ctx context.Context, _ *mcp.CallToolRequest, in 
 		ApplicationID: app.ID, PullRequest: in.PullRequest, Branch: in.Branch, Label: in.Label,
 	})
 	if err != nil {
-		return nil, model.Preview{}, t.requestErr(err, fmt.Sprintf("preview of %q", app.Name))
+		return nil, model.Preview{}, t.toolErr(err, fmt.Sprintf("preview of %q", app.Name))
 	}
 	return nil, pv, nil
 }
@@ -135,7 +135,7 @@ func (t *toolset) removePreview(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	pv, err := t.svc.RemovePreview(ctx, t.caller(ctx), in.Preview)
 	if err != nil {
-		return nil, model.Preview{}, t.requestErr(err, fmt.Sprintf("preview %q", in.Preview))
+		return nil, model.Preview{}, t.toolErr(err, fmt.Sprintf("preview %q", in.Preview))
 	}
 	return nil, pv, nil
 }

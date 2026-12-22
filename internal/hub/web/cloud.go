@@ -177,22 +177,32 @@ func (s *server) handleCreateCloudServer(w http.ResponseWriter, r *http.Request)
 			Credential: req.Credential, Name: req.Name, Region: req.Region, Size: req.Size, Image: req.Image,
 			Placement: placement,
 		}
-		s.renderCloudError(w, ctx, viewer, http.StatusBadRequest, provisionRefusal(err), echo)
+		status, sentence, ok := provisionRefusal(err)
+		if !ok {
+			s.serverError(w, err)
+			return
+		}
+		s.renderCloudError(w, ctx, viewer, status, sentence, echo)
 		return
 	}
 	http.Redirect(w, r, "/cloud", http.StatusSeeOther)
 }
 
-// provisionRefusal is the sentence shown for a refused submission: what a project the viewer does not reach and
-// one they may not place into have in common is that the page does not say which it was.
-func provisionRefusal(err error) string {
+// provisionRefusal is the status and sentence shown for a refused submission, and false for a failure that is not
+// the visitor's to read. What a project the viewer does not reach and one they may not place into have in common is
+// that the page does not say which it was.
+func provisionRefusal(err error) (int, string, bool) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return "the credential, project or environment was not found"
+		return http.StatusBadRequest, "the credential, project or environment was not found", true
 	case errors.Is(err, hub.ErrForbidden):
-		return "you may not place a server there"
+		return http.StatusBadRequest, "you may not place a server there", true
+	case hub.IsProviderOutage(err):
+		return http.StatusBadGateway, err.Error(), true
+	case hub.IsRefusal(err):
+		return http.StatusBadRequest, err.Error(), true
 	}
-	return err.Error()
+	return 0, "", false
 }
 
 // renderCloudError redraws "/cloud" around a refused submission, echoing what was typed next to the sentence that

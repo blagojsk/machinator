@@ -55,7 +55,7 @@ func (t *toolset) importVariables(ctx context.Context, _ *mcp.CallToolRequest, i
 	}
 	imported, err := t.svc.ImportVariables(ctx, t.caller(ctx), scope, in.ID, in.Content, in.Secret, in.BuildTime)
 	if err != nil {
-		return nil, nil, t.requestErr(err, fmt.Sprintf("variables at %s scope", in.Scope))
+		return nil, nil, t.toolErr(err, fmt.Sprintf("variables at %s scope", in.Scope))
 	}
 	return nil, orEmpty(imported), nil
 }

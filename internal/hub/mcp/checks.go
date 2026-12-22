@@ -59,7 +59,7 @@ func (t *toolset) createCheck(ctx context.Context, _ *mcp.CallToolRequest, in cr
 		if errors.Is(err, store.ErrNotFound) {
 			what = fmt.Sprintf("application %q", in.Application)
 		}
-		return nil, model.Check{}, t.requestErr(err, what)
+		return nil, model.Check{}, t.toolErr(err, what)
 	}
 	return nil, created, nil
 }

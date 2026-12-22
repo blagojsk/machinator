@@ -96,7 +96,7 @@ func (t *toolset) deleteGitSource(ctx context.Context, _ *mcp.CallToolRequest, i
 		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("git source %q", in.Source))
 	}
 	if err := t.svc.DeleteGitSource(ctx, t.caller(ctx), src.ID); err != nil {
-		return nil, struct{}{}, t.requestErr(err, fmt.Sprintf("git source %q", in.Source))
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("git source %q", in.Source))
 	}
 	return nil, struct{}{}, nil
 }
