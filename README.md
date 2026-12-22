@@ -357,7 +357,8 @@ or as `postgres` on the host (`local`). Each dump is encrypted as it is written,
 `<prefix>hub-<UTC stamp>-<version>.dump.enc`, and objects of that shape older than `MACHINATOR_HUB_BACKUP_KEEP` are
 pruned. No copy stays on the host. A credential that can write and list but not delete works: a failed prune is
 reported and does not fail the run, and the bucket's own lifecycle rule can expire the dumps. A bucket with object
-lock is not supported yet.
+lock works, every upload carrying `Content-MD5`; such a bucket is versioned, so a prune only hides a dump, and a
+lifecycle rule that expires noncurrent versions is what removes it once its retention has passed.
 
 **What is backed up, and what is not.** The database, and every file listed in `MACHINATOR_HUB_BACKUP_FILES`, each
 under the dump's own stamp as `...file-<base name>.enc`. List the file that holds `MACHINATOR_SECRETS_KEY`: the

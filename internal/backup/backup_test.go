@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/md5"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -67,6 +69,12 @@ func (r *fakeRunner) invocations() []string {
 	return out
 }
 
+// contentMD5 is the Content-MD5 of body, computed here and not by the code under test.
+func contentMD5(body []byte) string {
+	sum := md5.Sum(body)
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
 // objectStore is an S3-compatible server just complete enough for these
 // tests: it keeps what was put and serves it back.
 type objectStore struct {
@@ -84,6 +92,11 @@ func newObjectStore(t *testing.T) (*objectStore, model.BackupStorage, *http.Clie
 		switch r.Method {
 		case http.MethodPut:
 			body, _ := io.ReadAll(r.Body)
+			if r.Header.Get("Content-Md5") != contentMD5(body) {
+				// What a bucket with object lock does.
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			store.objects[r.URL.Path] = body
 		case http.MethodGet:
 			body, ok := store.objects[r.URL.Path]

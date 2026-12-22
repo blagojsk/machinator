@@ -19,8 +19,6 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -122,10 +120,10 @@ func (b *Backuper) Backup(ctx context.Context, spec model.BackupSpec) (Result, e
 	}
 	defer file.Close()
 
-	// The hash is of the compressed bytes, taken as they are written: the
-	// signature needs it before the upload starts, and reading the spooled
-	// file a second time to get it would double the work for nothing.
-	hasher := sha256.New()
+	// The digests are of the compressed bytes, taken as they are written: the
+	// upload's headers need them before it starts, and reading the spooled
+	// file a second time to get them would double the work for nothing.
+	hasher := NewHasher()
 	gz := gzip.NewWriter(io.MultiWriter(file, hasher))
 	if err := b.stepEnv(ctx, log, spec.Engine, nil, gz, clientEnv(spec), func(envFile string) (string, []string) {
 		return dumpCommand(spec, spec.Container, envFile)
@@ -144,7 +142,7 @@ func (b *Backuper) Backup(ctx context.Context, spec model.BackupSpec) (Result, e
 	}
 	log.note(fmt.Sprintf("compressed dump is %d bytes", size))
 
-	if err := b.client.Put(ctx, spec.Storage, spec.Key, file, size, hex.EncodeToString(hasher.Sum(nil))); err != nil {
+	if err := b.client.Put(ctx, spec.Storage, spec.Key, file, size, hasher.Sums()); err != nil {
 		log.note(err.Error())
 		return Result{Log: log.String()}, err
 	}
