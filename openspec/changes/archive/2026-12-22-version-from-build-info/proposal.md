@@ -19,8 +19,8 @@ that the release fails unless `go version -m` shows the tag, its commit and a cl
 - `.goreleaser.yaml` and every `Makefile` build line gain `-trimpath` beside `-ldflags '-s -w'`.
 - `.gitignore` ignores `/.claude/worktrees/`, since Go marks a build with untracked files as modified.
 - Each goreleaser build runs `.github/scripts/check-build-info.sh` on the binary it built (the tag, its commit,
-  `vcs.modified=false`, `-trimpath=true`), so a wrong binary fails the release before anything is published. A
-  `goreleaser build --snapshot` off a clean tagged commit therefore fails too.
+  `vcs.modified=false`, `-trimpath=true`), so a wrong binary fails the release before anything is published. It
+  runs on snapshot builds too, which therefore pass only on a clean tagged commit.
 - Go stamps a `v2.0.0` tag on a module path without `/v2` as a pseudo-version, so the first major release above 1
   first moves the module path to `/vN` (a `go.mod` change, on the owner's yes); until then the check names that
   as its cause.
