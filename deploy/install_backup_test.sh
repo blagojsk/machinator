@@ -83,4 +83,38 @@ refuse 'a b' '--dir must not hold whitespace, a quote, a backslash or $'
 
 calls=$(grep -c '^	\[ "\$with_backup" -eq 0 \] || install_hub_backup ' "$here/install.sh")
 [ "$calls" -eq 1 ] || fail "install_hub_backup must be reached only through --with-backup"
+# The .env cmd_hub writes, which the backup uploads: a re-run keeps every value it finds, and an .env from before
+# the hub had a role of its own gains that role's password without any other value changing.
+{
+	echo 'set -eu'
+	sed -n '/^have() {/p' "$here/install.sh"
+	sed -n '/^gen_hex32() {/,/^}/p' "$here/install.sh"
+	sed -n '/^gen_secrets_key() {/,/^}/p' "$here/install.sh"
+	sed -n '/^write_hub_env() {/,/^}/p' "$here/install.sh"
+	echo 'write_hub_env "$@"'
+} >"$work/env.sh"
+mkdir "$work/hub"
+env="$work/hub/.env"
+write_env() { sh "$work/env.sh" "$work/hub" v1.2.3 127.0.0.1:8080; }
+value() { sed -n "s/^$1=//p" "$env"; }
+
+write_env
+[ "$(mode "$env")" = 600 ] || fail ".env is not mode 600"
+for name in POSTGRES_PASSWORD POSTGRES_HUB_PASSWORD; do
+	value "$name" | grep -qxE '[0-9a-f]{32}' || fail "a fresh .env has no $name of 32 hex characters"
+done
+[ "$(value POSTGRES_PASSWORD)" != "$(value POSTGRES_HUB_PASSWORD)" ] || fail "the two database passwords are one"
+before=$(cat "$env")
+write_env
+[ "$(cat "$env")" = "$before" ] || fail "a re-run changed the .env"
+
+grep -v '^POSTGRES_HUB_PASSWORD=' "$env" >"$env.old"
+mv "$env.old" "$env"
+before=$(cat "$env")
+write_env
+value POSTGRES_HUB_PASSWORD | grep -qxE '[0-9a-f]{32}' || fail "an old .env did not gain POSTGRES_HUB_PASSWORD"
+[ "$(grep -v '^POSTGRES_HUB_PASSWORD=' "$env")" = "$before" ] || fail "adding the hub password changed another value"
+
+calls=$(grep -c '^	write_hub_env "\$dir" "\$version" "\$listen"$' "$here/install.sh")
+[ "$calls" -eq 1 ] || fail "cmd_hub must write its .env with write_hub_env"
 echo "install_hub_backup: ok"

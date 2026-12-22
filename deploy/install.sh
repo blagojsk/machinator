@@ -811,6 +811,47 @@ AGENT_UNIT_EOF
 
 # --------------------------------------------------------------------- hub --
 
+# write_hub_env DIR VERSION LISTEN writes the hub's DIR/.env, mode 0600.
+write_hub_env() {
+	env_dir=$1
+
+	# A re-run keeps the existing database password: PostgreSQL only honors
+	# POSTGRES_PASSWORD the first time it initializes its data volume, so a new
+	# one would name a password the database does not have. The hub's own role's,
+	# POSTGRES_HUB_PASSWORD, is kept the same way, and added to an .env written
+	# before that role.
+	pg_password=""
+	hub_password=""
+	if [ -f "$env_dir/.env" ]; then
+		pg_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' "$env_dir/.env" | head -n1)
+		hub_password=$(sed -n 's/^POSTGRES_HUB_PASSWORD=//p' "$env_dir/.env" | head -n1)
+	fi
+	[ -n "$pg_password" ] || pg_password=$(gen_hex32)
+	[ -n "$hub_password" ] || hub_password=$(gen_hex32)
+
+	# The same reasoning, for a worse failure: every variable and secret the hub
+	# holds is encrypted under a key derived from this one, so a re-run that
+	# minted a new key would leave every stored value unreadable. Generated once
+	# and kept for the life of the install.
+	secrets_key=""
+	if [ -f "$env_dir/.env" ]; then
+		secrets_key=$(sed -n 's/^MACHINATOR_SECRETS_KEY=//p' "$env_dir/.env" | head -n1)
+	fi
+	[ -n "$secrets_key" ] || secrets_key=$(gen_secrets_key)
+
+	(
+		umask 077
+		cat >"$env_dir/.env" <<EOF
+POSTGRES_PASSWORD=$pg_password
+POSTGRES_HUB_PASSWORD=$hub_password
+MACHINATOR_SECRETS_KEY=$secrets_key
+MACHINATOR_VERSION=$2
+MACHINATOR_HUB_BIND=$3
+EOF
+	)
+	chmod 0600 "$env_dir/.env"
+}
+
 cmd_hub() {
 	version=""
 	listen="127.0.0.1:8080"
@@ -895,36 +936,7 @@ or re-run this command with --install-docker to have it run that for you."
 	chmod 0755 "$dir"
 	write_compose_file "$dir/compose.yml"
 
-	# A re-run keeps the existing database password: PostgreSQL only honors
-	# POSTGRES_PASSWORD the first time it initializes its data volume, so
-	# changing it here without changing it there would just lock the hub out
-	# of its own database.
-	pg_password=""
-	if [ -f "$dir/.env" ]; then
-		pg_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' "$dir/.env" | head -n1)
-	fi
-	[ -n "$pg_password" ] || pg_password=$(gen_hex32)
-
-	# The same reasoning, for a worse failure: every variable and secret the hub
-	# holds is encrypted under a key derived from this one, so a re-run that
-	# minted a new key would leave every stored value unreadable. Generated once
-	# and kept for the life of the install.
-	secrets_key=""
-	if [ -f "$dir/.env" ]; then
-		secrets_key=$(sed -n 's/^MACHINATOR_SECRETS_KEY=//p' "$dir/.env" | head -n1)
-	fi
-	[ -n "$secrets_key" ] || secrets_key=$(gen_secrets_key)
-
-	(
-		umask 077
-		cat >"$dir/.env" <<EOF
-POSTGRES_PASSWORD=$pg_password
-MACHINATOR_SECRETS_KEY=$secrets_key
-MACHINATOR_VERSION=$version
-MACHINATOR_HUB_BIND=$listen
-EOF
-	)
-	chmod 0600 "$dir/.env"
+	write_hub_env "$dir" "$version" "$listen"
 
 	[ "$with_backup" -eq 0 ] || install_hub_backup "$dir" /etc/systemd/system /etc/machinator
 
@@ -1113,6 +1125,9 @@ write_compose_file() {
 # off the host. install.sh writes this file and its .env verbatim;
 # installing by hand instead, copy compose.env.example to .env next to this
 # file (or pass --env-file) before `docker compose up -d`.
+#
+# POSTGRES_USER is a superuser, which row-level security does not bind: the backup dumps as it, and the hub
+# refuses to run as it. db-role gives the hub an ordinary role of its own, on a new volume and on an old one.
 
 services:
   db:
@@ -1134,14 +1149,82 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # Runs to completion on every `up`, and changes nothing that is already right.
+  db-role:
+    image: postgres:18-alpine
+    user: postgres
+    depends_on:
+      db:
+        condition: service_healthy
+    # The db container's own loopback, which the image trusts: no superuser password here, so one that no longer
+    # matches the volume (an .env put back from a backup) cannot keep the hub from starting.
+    network_mode: service:db
+    environment:
+      PGHOST: 127.0.0.1
+      PGUSER: ${POSTGRES_USER:-machinator}
+      PGDATABASE: ${POSTGRES_DB:-machinator}
+      HUB_ROLE: machinator_hub
+      HUB_PASSWORD: ${POSTGRES_HUB_PASSWORD:?set POSTGRES_HUB_PASSWORD in .env (openssl rand -hex 16)}
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        # Over TCP, unlike the healthcheck: the server the image runs while it initialises a volume has none.
+        for i in $$(seq 60); do pg_isready -q && break; sleep 1; done
+        # Over the network, where a password is asked for: set it only when it does not work already.
+        export LOGIN_OK=0
+        if PGPASSWORD="$$HUB_PASSWORD" psql -X -w -h db -U "$$HUB_ROLE" -c 'SELECT 1' >/dev/null 2>&1; then
+          LOGIN_OK=1
+        fi
+        psql -X -w -q -1 -v ON_ERROR_STOP=1 -v VERBOSITY=terse -f - <<'SQL'
+        \getenv role HUB_ROLE
+        \getenv password HUB_PASSWORD
+        \getenv login_ok LOGIN_OK
+        -- The server logs the text of a statement that fails, and one of these holds the password.
+        SET log_min_error_statement = panic;
+        SET log_statement = none;
+        SET log_min_duration_statement = -1;
+        SELECT format('CREATE ROLE %I', :'role')
+          WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'role') \gexec
+        SELECT format('ALTER ROLE %I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION', rolname)
+          FROM pg_roles WHERE rolname = :'role'
+          AND (NOT rolcanlogin OR rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication) \gexec
+        SELECT format('ALTER ROLE %I PASSWORD %L', :'role', :'password') WHERE :'login_ok' <> '1' \gexec
+        SELECT format('ALTER DATABASE %I OWNER TO %I', datname, :'role') FROM pg_database
+          WHERE datname = current_database()
+          AND datdba <> (SELECT oid FROM pg_roles WHERE rolname = :'role') \gexec
+        -- What the superuser owns in the hub's schema: an older install's tables, or a restored dump's. REASSIGN
+        -- OWNED refuses the bootstrap superuser, so one object at a time. A column's sequence follows its table.
+        SELECT oid AS superuser FROM pg_roles WHERE rolname = current_user \gset
+        SELECT format('ALTER %s %s OWNER TO %I',
+            CASE relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+              WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'c' THEN 'TYPE' ELSE 'TABLE' END,
+            oid::regclass, :'role')
+          FROM pg_class c
+          WHERE relnamespace = 'public'::regnamespace AND relowner = :superuser
+          AND relkind IN ('r', 'p', 'v', 'm', 'f', 'c', 'S')
+          AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+            AND (d.deptype = 'e' OR (c.relkind = 'S' AND d.deptype IN ('a', 'i')))) \gexec
+        SELECT format('ALTER ROUTINE %s OWNER TO %I', oid::regprocedure, :'role') FROM pg_proc p
+          WHERE pronamespace = 'public'::regnamespace AND proowner = :superuser
+          AND NOT EXISTS (SELECT FROM pg_depend d
+            WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e') \gexec
+        SELECT format('ALTER TYPE %s OWNER TO %I', oid::regtype, :'role') FROM pg_type t
+          WHERE typnamespace = 'public'::regnamespace AND typowner = :superuser AND typtype IN ('d', 'e', 'r')
+          AND NOT EXISTS (SELECT FROM pg_depend d
+            WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e') \gexec
+        SQL
+
   hub:
     image: ghcr.io/blagojsk/machinator:${MACHINATOR_VERSION:-latest}
     # build: .   # local image instead of the released one; pair with MACHINATOR_VERSION=local
     depends_on:
       db:
         condition: service_healthy
+      db-role:
+        condition: service_completed_successfully
     environment:
-      MACHINATOR_DATABASE_URL: postgres://${POSTGRES_USER:-machinator}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-machinator}?sslmode=disable
+      MACHINATOR_DATABASE_URL: "postgres://machinator_hub:${POSTGRES_HUB_PASSWORD}@db:5432/\
+        ${POSTGRES_DB:-machinator}?sslmode=disable"
       # 0.0.0.0, not the binary's own loopback default: inside the container
       # the published port below has to reach a socket bound on every interface.
       MACHINATOR_HUB_LISTEN: 0.0.0.0:8080
