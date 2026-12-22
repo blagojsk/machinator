@@ -3,7 +3,13 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -28,15 +34,17 @@ func (refusingTunnelProvider) CreateTunnel(context.Context, string) (tunnel.Tunn
 type refusalHub struct {
 	*testHub
 	cloud *fakeCloudProvider
+	// github answers every call to GitHub; a test that leaves it alone gets 401.
+	github http.HandlerFunc
 }
 
 // newRefusalHub is a server every route below can be refused on: a secrets key, a public URL, a cloud provider
-// and a tunnel provider that are fakes, and a GitHub that refuses the installation.
+// and a tunnel provider that are fakes, and a GitHub that is one too.
 func newRefusalHub(t *testing.T) *refusalHub {
 	t.Helper()
-	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
+	fake := &refusalHub{}
+	fake.github = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fake.github(w, r) }))
 	t.Cleanup(github.Close)
 	provider := &fakeCloudProvider{servers: map[string]cloud.Server{}}
 	h := newTestHub(t, func(c *hub.Config) {
@@ -49,7 +57,8 @@ func newRefusalHub(t *testing.T) *refusalHub {
 		c.DeployTimeout = time.Second
 	})
 	installSecretsKey(t, h.st)
-	return &refusalHub{testHub: h, cloud: provider}
+	fake.testHub, fake.cloud = h, provider
+	return fake
 }
 
 // made posts payload, requires it to be accepted and returns the new row's id.
@@ -259,6 +268,14 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 		{"private key", "POST", "/api/git-sources",
 			object{"name": "g", "kind": "github_app", "app_id": "1", "installation_id": "2", "private_key": "x"},
 			"github app: the private key is not PEM"},
+		{"private key body", "POST", "/api/git-sources",
+			object{"name": "g", "kind": "github_app", "app_id": "1", "installation_id": "2",
+				"private_key": pemKey([]byte("junk"))},
+			"github app: the private key is neither PKCS#1 nor PKCS#8"},
+		{"private key algorithm", "POST", "/api/git-sources",
+			object{"name": "g", "kind": "github_app", "app_id": "1", "installation_id": "2",
+				"private_key": ecdsaKey(t)},
+			"github app: the private key is not RSA"},
 		{"webhook secret", "POST", "/api/git-sources",
 			object{"name": "g", "kind": "github_app", "app_id": "1", "installation_id": "2", "private_key": key},
 			"a webhook secret is required: wrong git source kind"},
@@ -305,6 +322,31 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) { refused(t, c) })
 	}
 
+	// What the pull request read is refused with, once the installation has answered.
+	for _, c := range []struct {
+		name, token, pull, want string
+		status                  int
+	}{
+		{"no installation token", `{}`, "", "github app: installation 2 returned no token", http.StatusOK},
+		{"pull request read refused", `{"token":"t"}`, "", "github app: github answered 500 Internal Server Error",
+			http.StatusInternalServerError},
+		{"pull request answer unreadable", `{"token":"t"}`, "junk",
+			"github app: the answer is not what the API documents", http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h.github = func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost {
+					_, _ = io.WriteString(w, c.token)
+					return
+				}
+				w.WriteHeader(c.status)
+				_, _ = io.WriteString(w, c.pull)
+			}
+			refused(t, refusalCase{method: "POST", path: apps + "/" + clonedID + "/previews",
+				payload: object{"pull_request": 1}, want: c.want})
+		})
+	}
+
 	t.Run("provider refuses the server", func(t *testing.T) {
 		h.cloud.createErr = &cloud.Error{Provider: "hetzner", Status: http.StatusUnprocessableEntity, Message: "no size"}
 		defer func() { h.cloud.createErr = nil }()
@@ -340,6 +382,23 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 		refused(t, refusalCase{method: "POST", path: dbPath(env, "/"+fresh.ID+"/backup"),
 			want: "no storage target: name one of the 2 configured"})
 	})
+}
+
+func pemKey(der []byte) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+}
+
+func ecdsaKey(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatalf("MarshalPKCS8PrivateKey: %v", err)
+	}
+	return pemKey(der)
 }
 
 func TestAHubWithoutAPublicURLRefusesToProvision(t *testing.T) {
