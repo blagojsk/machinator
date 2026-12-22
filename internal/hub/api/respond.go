@@ -6,14 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/cloud"
 	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/tunnel"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -187,7 +184,7 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrCloudCredentialInUse):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case isProviderOutage(err):
+	case hub.IsProviderOutage(err):
 		// A provider's own 429 or 5xx is not the caller's mistake -- unlike
 		// the 4xx a bad region or size id gets, which is a refusal below --
 		// so it is answered as an upstream failure a caller may retry, never
@@ -217,47 +214,12 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		errors.Is(err, model.ErrInvalidRunbook), errors.Is(err, model.ErrInvalidSnooze),
 		errors.Is(err, model.ErrInvalidEngine):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case request && isRefusal(err):
+	case request && hub.IsRefusal(err):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		a.log.Error("api: internal error", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 	}
-}
-
-// refusals are what a handler calling writeRequestError answers 400, beside
-// the sentinels writeMappedError gives a status of their own.
-var refusals = []error{
-	model.ErrRefused, model.ErrInvalidGrantRole, store.ErrNameTaken,
-	hub.ErrBuildHostIsTarget, hub.ErrBuildHostNeedsRegistry, hub.ErrGitSourceInUse, hub.ErrGitSourceKind,
-	hub.ErrHostNotInApplication, hub.ErrInvalidPort, hub.ErrInvalidRef, hub.ErrNoStorageTarget, hub.ErrNoTunnel,
-	hub.ErrNotRestorable, hub.ErrPublicURLRequired, hub.ErrRegistryInUse, hub.ErrRegistryInvalid,
-	hub.ErrRelayHost, hub.ErrTunnelProvider,
-}
-
-// isRefusal reports whether err is the caller's to fix and its text theirs to
-// read. A provider's answer is one too: it is its own status and message, and
-// never the request or the token that reached it. hub.ErrTunnelInUse is not
-// listed, because it also wraps a failed delete: the store's refusal under it
-// is what matches.
-func isRefusal(err error) bool {
-	var cloudErr *cloud.Error
-	var tunnelErr *tunnel.Error
-	if errors.As(err, &cloudErr) || errors.As(err, &tunnelErr) {
-		return true
-	}
-	return slices.ContainsFunc(refusals, func(target error) bool { return errors.Is(err, target) })
-}
-
-// isProviderOutage reports whether err is a [cloud.Error] the provider
-// itself answered with a rate limit or a server failure -- as opposed to
-// one rejecting the request's own content, such as an unknown region.
-func isProviderOutage(err error) bool {
-	var cerr *cloud.Error
-	if !errors.As(err, &cerr) {
-		return false
-	}
-	return cerr.Status == http.StatusTooManyRequests || cerr.Status >= http.StatusInternalServerError
 }
 
 // resolveHost turns the {host} path value into a model.Host, writing the

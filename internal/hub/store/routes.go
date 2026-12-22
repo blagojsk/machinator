@@ -17,7 +17,7 @@ const routeColumns = `id, org_id, channel_id, kind, host_id, min_severity`
 // channel that does not exist or that belongs to another organization.
 func (o *OrgStore) AddRoute(ctx context.Context, r model.Route) (model.Route, error) {
 	if r.MinSeverity != model.Info && r.MinSeverity != model.Warning && r.MinSeverity != model.Critical {
-		return model.Route{}, fmt.Errorf("store: unknown min_severity %q", r.MinSeverity)
+		return model.Route{}, model.Refused(fmt.Errorf("store: unknown min_severity %q", r.MinSeverity))
 	}
 	if _, err := o.ChannelByID(ctx, r.ChannelID); err != nil {
 		return model.Route{}, fmt.Errorf("store: add route: channel %d: %w", r.ChannelID, err)

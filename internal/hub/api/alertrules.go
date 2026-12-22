@@ -1,11 +1,8 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -52,7 +49,7 @@ func (a *api) createAlertRule(w http.ResponseWriter, r *http.Request) {
 		// a blank name, an unknown metric or op, a name already taken -- and
 		// none of them is one of Service's sentinels, except a host that does
 		// not resolve, which writeServiceError maps to 404 on its own.
-		a.writeAlertRuleWriteError(w, err)
+		a.writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -75,17 +72,4 @@ func (a *api) deleteAlertRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// writeAlertRuleWriteError answers a CreateAlertRule failure. store.ErrNotFound
-// means the named host does not resolve, which is a 404 like any other
-// lookup; every other failure is a mistake in the body -- the same 400
-// createCheck gives -- since AddAlertRule's own errors are never one of
-// Service's sentinels either.
-func (a *api) writeAlertRuleWriteError(w http.ResponseWriter, err error) {
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, hub.ErrForbidden) {
-		a.writeServiceError(w, err)
-		return
-	}
-	writeError(w, http.StatusBadRequest, err.Error())
 }

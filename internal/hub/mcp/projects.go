@@ -337,7 +337,7 @@ func (t *toolset) updateProject(ctx context.Context, _ *mcp.CallToolRequest, in 
 	}
 	updated, err := t.svc.UpdateProject(ctx, t.caller(ctx), project.ID, in.Name, in.Description)
 	if err != nil {
-		return nil, model.Project{}, t.requestErr(err, fmt.Sprintf("project %q", in.Project))
+		return nil, model.Project{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
 	}
 	return nil, updated, nil
 }
@@ -407,7 +407,7 @@ func (t *toolset) createEnvironment(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 	env, err := t.svc.AddEnvironment(ctx, t.caller(ctx), project.ID, in.Name)
 	if err != nil {
-		return nil, model.Environment{}, t.requestErr(err, fmt.Sprintf("environment %q", in.Name))
+		return nil, model.Environment{}, t.toolErr(err, fmt.Sprintf("environment %q", in.Name))
 	}
 	return nil, env, nil
 }
@@ -432,7 +432,7 @@ func (t *toolset) updateEnvironment(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 	updated, err := t.svc.UpdateEnvironment(ctx, t.caller(ctx), env.ID, in.Name)
 	if err != nil {
-		return nil, model.Environment{}, t.requestErr(err, fmt.Sprintf("environment %q", in.Environment))
+		return nil, model.Environment{}, t.toolErr(err, fmt.Sprintf("environment %q", in.Environment))
 	}
 	return nil, updated, nil
 }
@@ -488,7 +488,7 @@ func (t *toolset) updateApplication(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 	updated, err := t.svc.UpdateApplication(ctx, t.caller(ctx), in.applyTo(app))
 	if err != nil {
-		return nil, model.Application{}, t.requestErr(err, fmt.Sprintf("application %q", in.Application))
+		return nil, model.Application{}, t.toolErr(err, fmt.Sprintf("application %q", in.Application))
 	}
 	return nil, updated, nil
 }

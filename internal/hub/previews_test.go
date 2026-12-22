@@ -476,6 +476,19 @@ func TestPreviewCap(t *testing.T) {
 	}
 }
 
+// The poll writes its failure where a member reads it, so a failure that is not GitHub's answer is named without its
+// cause.
+func TestPreviewPollKeepsACauseOutOfThePollError(t *testing.T) {
+	ctx := context.Background()
+	f := newPreviewFixture(t)
+	f.gh.server.Close()
+	f.pollPreviews(ctx)
+	set, _ := f.PreviewSettings(ctx, f.actor, f.app.ID)
+	if want := "github app: github could not be reached or its answer could not be read"; set.PollError != want {
+		t.Errorf("poll_error = %q, want %q", set.PollError, want)
+	}
+}
+
 func TestPreviewPoll(t *testing.T) {
 	ctx := context.Background()
 	f := newPreviewFixture(t)

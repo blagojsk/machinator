@@ -42,7 +42,7 @@ func (t *toolset) createCleanupSchedule(ctx context.Context, _ *mcp.CallToolRequ
 	}
 	created, err := t.svc.AddCleanupSchedule(ctx, t.caller(ctx), host, sched)
 	if err != nil {
-		return nil, model.CleanupSchedule{}, t.requestErr(err, fmt.Sprintf("cleanup schedule for host %q", in.Host))
+		return nil, model.CleanupSchedule{}, t.toolErr(err, fmt.Sprintf("cleanup schedule for host %q", in.Host))
 	}
 	return nil, created, nil
 }

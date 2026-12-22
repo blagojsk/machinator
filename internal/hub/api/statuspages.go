@@ -1,12 +1,9 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -61,11 +58,7 @@ func (a *api) createStatusPage(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.svc.AddStatusPage(r.Context(), principalFrom(r.Context()), req.asStatusPage())
 	if err != nil {
-		// AddStatusPage's failures are all about the body the caller sent --
-		// a bad slug, a title left blank, a check id that does not exist --
-		// and none of them is one of Service's sentinels, so every one is a
-		// 400 rather than the 500 the generic mapper would give a plain error.
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -88,7 +81,7 @@ func (a *api) updateStatusPage(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := a.svc.UpdateStatusPage(r.Context(), principalFrom(r.Context()), id, req.asStatusPage())
 	if err != nil {
-		a.writeStatusPageWriteError(w, err)
+		a.writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -106,17 +99,4 @@ func (a *api) deleteStatusPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// writeStatusPageWriteError answers an UpdateStatusPage failure. store.ErrNotFound
-// means the id is not there, which is a 404 like any other lookup; every
-// other failure is a mistake in the body -- the same 400 createStatusPage
-// gives -- since UpdateStatusPage's own errors are never one of Service's
-// sentinels either.
-func (a *api) writeStatusPageWriteError(w http.ResponseWriter, err error) {
-	if errors.Is(err, store.ErrNotFound) || errors.Is(err, hub.ErrForbidden) {
-		a.writeServiceError(w, err)
-		return
-	}
-	writeError(w, http.StatusBadRequest, err.Error())
 }

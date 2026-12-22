@@ -75,35 +75,23 @@ func (t *toolset) requireAct(ctx context.Context) error {
 
 // toolErr turns a Service error into what a handler returns to the SDK.
 //
-// The four errors a client is meant to read and act on come back as a plain
-// Go error carrying exactly the text the table in the mcp spec promises:
-// AddTool's wrapper turns a plain error into a CallToolResult with IsError
-// true and that text as content, which is what lets a model see "not found"
-// or "timed out" and decide what to do next instead of being handed a
-// protocol failure it can't introspect. Anything else is a [*jsonrpc.Error],
-// which the SDK relays as a protocol-level failure rather than a tool result,
-// and is logged here because a handler that returns it never sees it again.
+// An error a client is meant to read and act on comes back as a plain Go error: AddTool's wrapper turns it into a
+// CallToolResult with IsError true and that text as content, which is what lets a model see "not found" or "timed
+// out" and decide what to do next. Anything else is the hub's own failure: it is logged with its cause and answered
+// as a [*jsonrpc.Error] that carries none of it.
 func (t *toolset) toolErr(err error, what string) error {
 	if known := knownErr(err, what); known != nil {
 		return known
 	}
 	t.log.Error("mcpserver: tool call failed", "what", what, "error", err)
-	return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: err.Error()}
-}
-
-// requestErr is toolErr for a Service call whose route answers every failure
-// it has no sentinel for with 400 -- a blank name, a value out of range, a name
-// already taken -- because all of them are about what the caller sent. The
-// sentence Service wrote comes back as a tool error rather than a protocol
-// failure, and a failure that is the hub's own is still left to toolErr.
-func (t *toolset) requestErr(err error, what string) error {
-	if known := knownErr(err, what); known != nil {
-		return known
+	message := "internal error"
+	switch {
+	case errors.Is(err, store.ErrNoSecretsKey):
+		message = "no secrets key configured"
+	case errors.Is(err, store.ErrDecrypt):
+		message = "could not decrypt a stored value"
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, store.ErrNoSecretsKey) || errors.Is(err, store.ErrDecrypt) {
-		return t.toolErr(err, what)
-	}
-	return errors.New(err.Error())
+	return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: message}
 }
 
 // knownErr is the tool error a sentinel Service returns becomes, or nil when
@@ -134,30 +122,15 @@ func knownErr(err error, what string) error {
 	case errors.Is(err, hub.ErrReleasesUnavailable):
 		return errors.New(err.Error())
 	case errors.Is(err, hub.ErrNoHosts), errors.Is(err, hub.ErrNoOnlineHost),
-		errors.Is(err, hub.ErrNothingToRollBackTo), errors.Is(err, hub.ErrNoStorageTarget),
-		errors.Is(err, hub.ErrNotRestorable), errors.Is(err, hub.ErrRestoreInFlight),
+		errors.Is(err, hub.ErrNothingToRollBackTo), errors.Is(err, hub.ErrRestoreInFlight),
 		errors.Is(err, hub.ErrDatabaseRemoving), errors.Is(err, hub.ErrDatabaseCreating),
-		errors.Is(err, hub.ErrStackReapplying):
-		// The call named a real application or a real backup and asked
-		// something of it that cannot be done yet. That is a result a model
-		// can read and decide on, exactly as "not found" is, rather than a
-		// protocol failure it cannot introspect -- the same four the API
-		// answers 400 to and not 500.
+		errors.Is(err, hub.ErrStackReapplying), errors.Is(err, hub.ErrForbidden),
+		errors.Is(err, hub.ErrOrganizationDisabled), errors.Is(err, hub.ErrReleaseNotFound),
+		errors.Is(err, hub.ErrApprovalIsAPersons), errors.Is(err, hub.ErrApprovalNeedsOperator):
+		// The call asked for something that cannot be done, or not by this caller: a result a model can read and
+		// decide on, exactly as "not found" is.
 		return errors.New(err.Error())
-	case hub.IsPreviewConflict(err), hub.IsPreviewInvalid(err), errors.Is(err, hub.ErrPreviewDeploy):
-		return errors.New(err.Error())
-	case errors.Is(err, model.ErrInvalidSettings), errors.Is(err, model.ErrInvalidTask), errors.Is(err, model.ErrInvalidRunbook),
-		errors.Is(err, model.ErrInvalidSnooze), errors.Is(err, model.ErrInvalidEngine):
-		return errors.New(err.Error())
-	case errors.Is(err, hub.ErrRegistryInvalid), errors.Is(err, hub.ErrRegistryInUse),
-		errors.Is(err, hub.ErrBuildHostNeedsRegistry), errors.Is(err, hub.ErrBuildHostIsTarget),
-		errors.Is(err, hub.ErrGitSourceInUse), errors.Is(err, hub.ErrGitSourceKind),
-		errors.Is(err, hub.ErrTunnelInUse), errors.Is(err, hub.ErrTunnelProvider),
-		errors.Is(err, hub.ErrRelayHost), errors.Is(err, hub.ErrNoTunnel),
-		errors.Is(err, hub.ErrInvalidEnv), errors.Is(err, store.ErrCloudCredentialInUse):
-		// The caller's own mistake, and one it can act on: a tool error
-		// saying what was wrong, never the protocol error the default below
-		// would make of it.
+	case hub.IsRefusal(err), hub.IsProviderOutage(err):
 		return errors.New(err.Error())
 	default:
 		return nil
@@ -1008,7 +981,7 @@ func (t *toolset) createAlertRule(ctx context.Context, _ *mcp.CallToolRequest, i
 		Enabled:    true,
 	}, in.Host)
 	if err != nil {
-		return nil, model.AlertRule{}, t.requestErr(err, fmt.Sprintf("alert rule %q", in.Name))
+		return nil, model.AlertRule{}, t.toolErr(err, fmt.Sprintf("alert rule %q", in.Name))
 	}
 	return nil, created, nil
 }

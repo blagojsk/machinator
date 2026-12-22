@@ -27,9 +27,13 @@ type fakeCloudProvider struct {
 
 	rebooted  []string // provider ids RebootServer was called with
 	rebootErr error
+	createErr error
 }
 
 func (f *fakeCloudProvider) CreateServer(_ context.Context, req cloud.CreateRequest) (cloud.Server, error) {
+	if f.createErr != nil {
+		return cloud.Server{}, f.createErr
+	}
 	f.nextID++
 	id := "srv-" + strconv.Itoa(f.nextID)
 	s := cloud.Server{ID: id, Name: req.Name, Status: "running", IPv4: "203.0.113.30"}

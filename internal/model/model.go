@@ -435,18 +435,18 @@ func (k PruneKind) Valid() bool {
 // with anything else, since "all" already means every one of them.
 func PruneTarget(kinds []PruneKind) (string, error) {
 	if len(kinds) == 0 {
-		return "", errors.New("model: at least one prune kind is required")
+		return "", Refused(errors.New("model: at least one prune kind is required"))
 	}
 	seen := make(map[PruneKind]bool, len(kinds))
 	for _, k := range kinds {
 		if !k.Valid() {
-			return "", fmt.Errorf("model: %q is not a prune kind", k)
+			return "", Refused(fmt.Errorf("model: %q is not a prune kind", k))
 		}
 		seen[k] = true
 	}
 	if seen[PruneAll] {
 		if len(seen) > 1 {
-			return "", errors.New(`model: "all" cannot be combined with other prune kinds`)
+			return "", Refused(errors.New(`model: "all" cannot be combined with other prune kinds`))
 		}
 		return string(PruneAll), nil
 	}
@@ -959,11 +959,11 @@ type Channel struct {
 func (c Channel) ValidateConfig() error {
 	fields, ok := channelConfigFields[c.Kind]
 	if !ok {
-		return fmt.Errorf("unknown channel kind %q", c.Kind)
+		return Refused(fmt.Errorf("unknown channel kind %q", c.Kind))
 	}
 	for _, field := range fields {
 		if strings.TrimSpace(c.Config[field]) == "" {
-			return fmt.Errorf("channel kind %q requires config field %q", c.Kind, field)
+			return Refused(fmt.Errorf("channel kind %q requires config field %q", c.Kind, field))
 		}
 	}
 	return nil

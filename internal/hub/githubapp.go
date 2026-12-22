@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -67,26 +68,64 @@ func (s *Service) installationToken(ctx context.Context, appID, installationID, 
 
 	res, err := s.httpClient().Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: %v", ErrGitHubApp, err)
+		return "", fmt.Errorf("%w: the request failed: %w", ErrGitHubApp, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusCreated && res.StatusCode != http.StatusOK {
 		// The body is deliberately not quoted: a refusal from GitHub is
 		// about the app and the installation, and a response this hub did
 		// not write is not something to copy into its own log.
-		return "", model.Refused(fmt.Errorf("%w: installation %s: %s", ErrGitHubApp, installationID, res.Status))
+		return "", githubAnswered(res.StatusCode,
+			fmt.Errorf("%w: installation %s: %s", ErrGitHubApp, installationID, res.Status))
 	}
 	var body struct {
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		return "", fmt.Errorf("%w: read access token: %v", ErrGitHubApp, err)
+		return "", fmt.Errorf("%w: read access token: %w", ErrGitHubApp, undecoded{err})
 	}
 	if body.Token == "" {
-		return "", model.Refused(fmt.Errorf("%w: installation %s returned no token", ErrGitHubApp, installationID))
+		return "", fmt.Errorf("%w: installation %s returned no token", ErrGitHubApp, installationID)
 	}
 	return body.Token, nil
 }
+
+// githubAnswered sorts a status GitHub refused a call with: a 4xx is about what the git source names and is the
+// caller's to fix, a rate limit or a server failure is an outage, and anything else is left unmarked.
+func githubAnswered(status int, err error) error {
+	switch {
+	case outageStatus(status):
+		return githubOutage{err}
+	case status >= http.StatusBadRequest:
+		return model.Refused(err)
+	}
+	return err
+}
+
+// githubOutage marks GitHub's own rate limit or server failure.
+type githubOutage struct{ error }
+
+func (o githubOutage) Unwrap() error { return o.error }
+
+// undecoded is why an answer of GitHub's could not be read, told without quoting any of it: a decode error carries
+// the value it stopped at, and that value may be a token.
+type undecoded struct{ cause error }
+
+func (u undecoded) Error() string {
+	var syntax *json.SyntaxError
+	var typed *json.UnmarshalTypeError
+	switch {
+	case errors.As(u.cause, &syntax):
+		return fmt.Sprintf("invalid JSON at byte %d", syntax.Offset)
+	case errors.As(u.cause, &typed):
+		return fmt.Sprintf("unexpected type for %q", typed.Field)
+	case errors.Is(u.cause, io.EOF), errors.Is(u.cause, io.ErrUnexpectedEOF):
+		return "the answer is cut short"
+	}
+	return fmt.Sprintf("%T", u.cause)
+}
+
+func (u undecoded) Unwrap() error { return u.cause }
 
 // httpClient is what the token exchange goes out over. One client rather than
 // http.DefaultClient so the timeout is this hub's own and a request cannot

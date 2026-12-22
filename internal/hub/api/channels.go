@@ -1,11 +1,9 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strconv"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -33,17 +31,8 @@ func (a *api) createChannel(w http.ResponseWriter, r *http.Request) {
 		c.Enabled = *req.Enabled
 	}
 	created, err := a.svc.AddChannel(r.Context(), principalFrom(r.Context()), c)
-	if errors.Is(err, hub.ErrForbidden) {
-		a.writeServiceError(w, err)
-		return
-	}
 	if err != nil {
-		// AddChannel's failures are all about the body the caller sent -- a
-		// blank name, a name already taken, an unknown kind, a config
-		// missing a field that kind requires -- and none of them is one of
-		// Service's sentinels. That makes every one of them a 400, the same
-		// posture createCheck takes for the same reason.
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created.Redacted())

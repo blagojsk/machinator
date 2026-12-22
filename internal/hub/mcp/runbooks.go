@@ -156,7 +156,7 @@ func (t *toolset) updateRunbook(ctx context.Context, _ *mcp.CallToolRequest, in 
 		Name: in.Name, Description: in.Description, Steps: in.Steps,
 	})
 	if err != nil {
-		return nil, model.Runbook{}, t.requestErr(err, fmt.Sprintf("runbook %q", in.Runbook))
+		return nil, model.Runbook{}, t.toolErr(err, fmt.Sprintf("runbook %q", in.Runbook))
 	}
 	return nil, updated, nil
 }

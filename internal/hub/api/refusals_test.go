@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,16 +25,20 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// refusingTunnelProvider answers a tunnel creation the way the provider refuses one.
-type refusingTunnelProvider struct{ *fakeTunnelProvider }
+// refusingTunnelProvider answers a tunnel creation the way the provider refuses one, with status.
+type refusingTunnelProvider struct {
+	*fakeTunnelProvider
+	status int
+}
 
-func (refusingTunnelProvider) CreateTunnel(context.Context, string) (tunnel.Tunnel, error) {
-	return tunnel.Tunnel{}, &tunnel.Error{Provider: "cloudflare", Status: http.StatusForbidden, Message: "bad zone"}
+func (p *refusingTunnelProvider) CreateTunnel(context.Context, string) (tunnel.Tunnel, error) {
+	return tunnel.Tunnel{}, &tunnel.Error{Provider: "cloudflare", Status: p.status, Message: "bad zone"}
 }
 
 type refusalHub struct {
 	*testHub
-	cloud *fakeCloudProvider
+	cloud  *fakeCloudProvider
+	tunnel *refusingTunnelProvider
 	// github answers every call to GitHub; a test that leaves it alone gets 401.
 	github http.HandlerFunc
 }
@@ -42,7 +47,7 @@ type refusalHub struct {
 // and a tunnel provider that are fakes, and a GitHub that is one too.
 func newRefusalHub(t *testing.T) *refusalHub {
 	t.Helper()
-	fake := &refusalHub{}
+	fake := &refusalHub{tunnel: &refusingTunnelProvider{&fakeTunnelProvider{}, http.StatusForbidden}}
 	fake.github = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fake.github(w, r) }))
 	t.Cleanup(github.Close)
@@ -52,7 +57,7 @@ func newRefusalHub(t *testing.T) *refusalHub {
 		c.GitHubAPIBase = github.URL
 		c.CloudProviders = func(model.CloudProvider, string) (cloud.Provider, error) { return provider, nil }
 		c.TunnelProviders = func(model.TunnelProvider, model.TunnelCredentialConfig) (tunnel.Provider, error) {
-			return refusingTunnelProvider{&fakeTunnelProvider{}}, nil
+			return fake.tunnel, nil
 		}
 		c.DeployTimeout = time.Second
 	})
@@ -79,6 +84,15 @@ type refusalCase struct {
 }
 
 type object = map[string]any
+
+func (h *testHub) refused(t *testing.T, c refusalCase) {
+	t.Helper()
+	resp := h.do(c.method, c.path, h.actToken, c.payload)
+	status := resp.StatusCode
+	if got := errorMessage(t, resp); status != http.StatusBadRequest || got != c.want {
+		t.Errorf("status = %d, error = %q, want 400 %q", status, got, c.want)
+	}
+}
 
 func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 	h := newRefusalHub(t)
@@ -310,47 +324,14 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 		{"runbook renamed to a taken name", "PUT", "/api/runbooks/" + second, runbook,
 			`store: update runbook "` + second + `": runbook "restart" already exists`},
 	}
-	refused := func(t *testing.T, c refusalCase) {
-		t.Helper()
-		resp := h.do(c.method, c.path, h.actToken, c.payload)
-		status := resp.StatusCode
-		if got := errorMessage(t, resp); status != http.StatusBadRequest || got != c.want {
-			t.Errorf("status = %d, error = %q, want 400 %q", status, got, c.want)
-		}
-	}
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) { refused(t, c) })
-	}
-
-	// What the pull request read is refused with, once the installation has answered.
-	for _, c := range []struct {
-		name, token, pull, want string
-		status                  int
-	}{
-		{"no installation token", `{}`, "", "github app: installation 2 returned no token", http.StatusOK},
-		{"pull request read refused", `{"token":"t"}`, "", "github app: github answered 500 Internal Server Error",
-			http.StatusInternalServerError},
-		{"pull request answer unreadable", `{"token":"t"}`, "junk",
-			"github app: the answer is not what the API documents", http.StatusOK},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			h.github = func(w http.ResponseWriter, r *http.Request) {
-				if r.Method == http.MethodPost {
-					_, _ = io.WriteString(w, c.token)
-					return
-				}
-				w.WriteHeader(c.status)
-				_, _ = io.WriteString(w, c.pull)
-			}
-			refused(t, refusalCase{method: "POST", path: apps + "/" + clonedID + "/previews",
-				payload: object{"pull_request": 1}, want: c.want})
-		})
+		t.Run(c.name, func(t *testing.T) { h.refused(t, c) })
 	}
 
 	t.Run("provider refuses the server", func(t *testing.T) {
 		h.cloud.createErr = &cloud.Error{Provider: "hetzner", Status: http.StatusUnprocessableEntity, Message: "no size"}
 		defer func() { h.cloud.createErr = nil }()
-		refused(t, refusalCase{method: "POST", path: "/api/cloud/servers",
+		h.refused(t, refusalCase{method: "POST", path: "/api/cloud/servers",
 			payload: object{"credential": "prod", "name": "new"}, want: "hetzner: no size (status 422)"})
 	})
 
@@ -361,7 +342,7 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 		creds := decode[[]model.TunnelCredential](t, h.do("GET", "/api/tunnel-credentials", h.readToken, nil))
 		for _, cred := range creds {
 			if cred.Provider == model.RelayTunnel {
-				refused(t, refusalCase{method: "DELETE", path: "/api/tunnel-credentials/" + cred.ID,
+				h.refused(t, refusalCase{method: "DELETE", path: "/api/tunnel-credentials/" + cred.ID,
 					want: `the tunnel credential is still in use: store: delete tunnel credential "` + cred.ID +
 						`": it still reaches reached`})
 				return
@@ -373,13 +354,13 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 	t.Run("nothing to restore", func(t *testing.T) {
 		backup := h.made(t, "POST", dbPath(env, "/"+db.ID+"/backup"), object{"target": target.ID})
 		storetest.Exec(t, h.st, `UPDATE backups SET status = 'failed' WHERE id = $1`, backup)
-		refused(t, refusalCase{method: "POST", path: "/api/backups/" + backup + "/restore",
+		h.refused(t, refusalCase{method: "POST", path: "/api/backups/" + backup + "/restore",
 			want: "backup " + backup + " is failed: the backup has nothing to restore"})
 	})
 
 	t.Run("no storage target named", func(t *testing.T) {
 		fresh := h.createDatabase(t, env, "fresh")
-		refused(t, refusalCase{method: "POST", path: dbPath(env, "/"+fresh.ID+"/backup"),
+		h.refused(t, refusalCase{method: "POST", path: dbPath(env, "/"+fresh.ID+"/backup"),
 			want: "no storage target: name one of the 2 configured"})
 	})
 }
@@ -455,5 +436,260 @@ func TestAnUntypedFailureBehindARequestRouteIsALogged500(t *testing.T) {
 				t.Errorf("log = %q, want the cause %q", logged.String(), c.cause)
 			}
 		})
+	}
+}
+
+// A provider's own rate limit or server failure is a 502 a caller may retry, never a refusal of the request.
+func TestAProviderOutageIsA502(t *testing.T) {
+	h := newRefusalHub(t)
+	h.made(t, "POST", "/api/tunnel-credentials", cloudflareCredentialBody("cf"))
+	if _, _, err := h.org.AddHost(context.Background(), "edge"); err != nil {
+		t.Fatalf("AddHost: %v", err)
+	}
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+		h.tunnel.status = status
+		resp := h.do("POST", "/api/hosts/edge/tunnel", h.actToken, object{"credential": "cf"})
+		got := resp.StatusCode
+		want := fmt.Sprintf("cloudflare: bad zone (status %d)", status)
+		if msg := errorMessage(t, resp); got != http.StatusBadGateway || !strings.HasSuffix(msg, want) {
+			t.Errorf("tunnel %d: status = %d, error = %q, want 502 ending %q", status, got, msg, want)
+		}
+	}
+}
+
+// GitHub's refusal is the caller's to fix, its rate limit or server failure is a 502, and anything else is a logged
+// 500 whose log holds neither the token nor a word of the answer.
+func TestAGitHubFailureIsSortedByWhoseItIs(t *testing.T) {
+	h := newRefusalHub(t)
+	ctx := context.Background()
+	shop, env := h.createEnv(t, "shop")
+	apps := applicationsPath(shop.ID, env.ID)
+	source := h.made(t, "POST", "/api/git-sources", object{"name": "gh", "kind": "github_app", "app_id": "1",
+		"installation_id": "2", "private_key": githubAppKeyPEM(t), "webhook_secret": "s"})
+	app := h.made(t, "POST", apps, object{"name": "cloned", "kind": "compose", "source_id": source,
+		"hosts": []string{"web-1"}, "source": object{"url": "https://github.com/acme/shop", "branch": "main"}})
+	if err := h.org.SetHostWildcard(ctx, h.host.ID, "preview.example.test"); err != nil {
+		t.Fatalf("SetHostWildcard: %v", err)
+	}
+	if err := h.org.SetHostProxy(ctx, h.host.ID, true, "ops@example.com"); err != nil {
+		t.Fatalf("SetHostProxy: %v", err)
+	}
+	h.made(t, "PUT", apps+"/"+app+"/previews/settings", object{"enabled": true, "host": "web-1"})
+
+	var logged bytes.Buffer
+	server := httptest.NewServer(New(h.svc, testVersion, slog.New(slog.NewTextHandler(&logged, nil))))
+	t.Cleanup(server.Close)
+	h.server = server
+
+	const token, ok = `{"token":"ghs_SECRET"}`, http.StatusOK
+	cases := []struct {
+		name            string
+		mint            int
+		minted          string
+		read            int
+		answer          string
+		status          int
+		says            string
+		cutMint, cutGet bool
+	}{
+		{name: "installation rate limited", mint: 429, status: 502, says: "installation 2: 429 Too Many Requests"},
+		{name: "installation failing", mint: 503, status: 502, says: "installation 2: 503 Service Unavailable"},
+		{name: "installation unreachable", cutMint: true, status: 500},
+		{name: "installation answer unreadable", mint: ok, minted: `{"token":ghs_SECRET}`, status: 500},
+		{name: "no token in the answer", mint: ok, minted: `{}`, status: 500},
+		{name: "read forbidden", mint: ok, minted: token, read: 403, status: 400,
+			says: "github answered 403 Forbidden"},
+		{name: "read rate limited", mint: ok, minted: token, read: 429, status: 502,
+			says: "github answered 429 Too Many Requests"},
+		{name: "read failing", mint: ok, minted: token, read: 500, status: 502,
+			says: "github answered 500 Internal Server Error"},
+		{name: "read cut off", mint: ok, minted: token, cutGet: true, status: 500},
+		{name: "read unreadable", mint: ok, minted: token, read: ok, answer: `BODY_SECRET`, status: 500},
+		{name: "read of the wrong shape", mint: ok, minted: token, read: ok,
+			answer: `{"number":99999999999999999999}`, status: 500},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			logged.Reset()
+			h.github = func(w http.ResponseWriter, r *http.Request) {
+				status, body, cut := c.read, c.answer, c.cutGet
+				if r.Method == http.MethodPost {
+					status, body, cut = c.mint, c.minted, c.cutMint
+				}
+				if cut {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, body)
+			}
+			resp := h.do("POST", apps+"/"+app+"/previews", h.actToken, object{"pull_request": 1})
+			status := resp.StatusCode
+			got := errorMessage(t, resp)
+			if status != c.status {
+				t.Errorf("status = %d, error = %q, want %d", status, got, c.status)
+			}
+			if c.status == http.StatusInternalServerError {
+				if got != "internal error" || !strings.Contains(logged.String(), "github app: ") {
+					t.Errorf("error = %q, log = %q, want a logged internal error", got, logged.String())
+				}
+			} else if got != "github app: "+c.says {
+				t.Errorf("error = %q, want %q", got, "github app: "+c.says)
+			}
+			for _, secret := range []string{"SECRET", "99999999999999999999", "Bearer"} {
+				if strings.Contains(logged.String()+got, secret) {
+					t.Errorf("%q reached the log or the answer: %s %s", secret, logged.String(), got)
+				}
+			}
+		})
+	}
+}
+
+// failingWrites makes every insert and update of the tables named fail, as a broken store would, and returns what
+// the server logs from then on.
+func (h *testHub) failingWrites(t *testing.T, tables ...string) *bytes.Buffer {
+	t.Helper()
+	storetest.Exec(t, h.st, `CREATE FUNCTION fail_write() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'disk on fire'; END $$`)
+	for _, table := range tables {
+		storetest.Exec(t, h.st, `CREATE TRIGGER fail_write BEFORE INSERT OR UPDATE ON `+table+
+			` FOR EACH ROW EXECUTE FUNCTION fail_write()`)
+	}
+	logged := &bytes.Buffer{}
+	server := httptest.NewServer(New(h.svc, testVersion, slog.New(slog.NewTextHandler(logged, nil))))
+	t.Cleanup(server.Close)
+	h.server = server
+	return logged
+}
+
+func TestChannelRouteRuleScheduleAndPageWrites(t *testing.T) {
+	h := newTestHub(t)
+	discord := func(name string) object {
+		return object{"name": name, "kind": "discord", "config": object{"webhook_url": "https://example.com/h"}}
+	}
+	channel := decode[model.Channel](t, h.do("POST", "/api/channels", h.actToken, discord("ops"))).ID
+	rule := func(extra object) object {
+		r := object{"name": "cpu", "metric": "cpu_percent", "op": "gt", "severity": "warning", "threshold": 90}
+		for k, v := range extra {
+			r[k] = v
+		}
+		return r
+	}
+	h.made(t, "POST", "/api/alert-rules", rule(nil))
+	cleanup := func(kinds []string, every, disk int) object {
+		return object{"kinds": kinds, "every_hours": every, "when_disk_over": disk}
+	}
+	images := []string{"images"}
+	page := func(slug, title string, checks ...int64) object {
+		return object{"slug": slug, "title": title, "checks": checks}
+	}
+	h.made(t, "POST", "/api/status-pages", page("one", "One"))
+	second := decode[model.StatusPage](t, h.do("POST", "/api/status-pages", h.actToken, page("two", "Two")))
+	pagePath := fmt.Sprintf("/api/status-pages/%d", second.ID)
+
+	const hosts = "/api/hosts/web-1/cleanup"
+	cases := []refusalCase{
+		{"channel without a name", "POST", "/api/channels", discord(" "), "store: channel name is required"},
+		{"channel kind", "POST", "/api/channels", object{"name": "c", "kind": "x"},
+			`store: unknown channel kind "x"`},
+		{"channel config", "POST", "/api/channels", object{"name": "c", "kind": "discord"},
+			`store: channel kind "discord" requires config field "webhook_url"`},
+		{"channel name taken", "POST", "/api/channels", discord("ops"),
+			`store: add channel "ops": channel "ops" already exists`},
+		{"route severity", "POST", "/api/routes", object{"channel_id": channel, "min_severity": "loud"},
+			`store: unknown min_severity "loud"`},
+		{"route to no channel", "POST", "/api/routes", object{"channel_id": 999, "min_severity": "info"},
+			`channel 999: store: channel 999: not found`},
+		{"rule without a name", "POST", "/api/alert-rules", rule(object{"name": " "}),
+			"store: alert rule name is required"},
+		{"rule metric", "POST", "/api/alert-rules", rule(object{"metric": "x"}),
+			`invalid rule metric: unknown metric "x"`},
+		{"rule op", "POST", "/api/alert-rules", rule(object{"op": "="}), `store: unknown op "="`},
+		{"rule severity", "POST", "/api/alert-rules", rule(object{"severity": "loud"}),
+			`store: unknown severity "loud"`},
+		{"rule duration", "POST", "/api/alert-rules", rule(object{"for_seconds": -1}),
+			"store: for_seconds cannot be negative"},
+		{"rule name taken", "POST", "/api/alert-rules", rule(nil),
+			`store: add alert rule "cpu": alert rule "cpu" already exists`},
+		{"cleanup without kinds", "POST", hosts, cleanup([]string{}, 1, 0),
+			"store: model: at least one prune kind is required"},
+		{"cleanup kind", "POST", hosts, cleanup([]string{"x"}, 1, 0), `store: model: "x" is not a prune kind`},
+		{"cleanup all and more", "POST", hosts, cleanup([]string{"all", "images"}, 1, 0),
+			`store: model: "all" cannot be combined with other prune kinds`},
+		{"cleanup interval", "POST", hosts, cleanup(images, 0, 0),
+			"store: cleanup schedule every_hours must be at least 1"},
+		{"cleanup threshold", "POST", hosts, cleanup(images, 1, 101),
+			"store: cleanup schedule when_disk_over must be between 0 and 100"},
+		{"page without a slug", "POST", "/api/status-pages", page("", "T"), "store: status page slug is required"},
+		{"page slug", "POST", "/api/status-pages", page("No!", "T"),
+			"store: status page slug must be lowercase letters, digits and hyphens"},
+		{"page without a title", "PUT", pagePath, page("two", ""), "store: status page title is required"},
+		{"page check twice", "POST", "/api/status-pages", page("x", "X", 7, 7),
+			`store: add status page "x": store: check 7 is listed twice`},
+		{"page check missing", "PUT", pagePath, page("two", "Two", 7),
+			fmt.Sprintf("store: update status page %d: store: one or more checks do not exist", second.ID)},
+		{"page slug taken", "POST", "/api/status-pages", page("one", "T"),
+			`store: add status page "one": status page "one" already exists`},
+		{"page renamed to a taken slug", "PUT", pagePath, page("one", "T"),
+			fmt.Sprintf(`store: update status page %d: status page "one" already exists`, second.ID)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { h.refused(t, c) })
+	}
+
+	for _, c := range []refusalCase{
+		{name: "rule for no host", method: "POST", path: "/api/alert-rules", payload: rule(object{"host": "nope"})},
+		{name: "no such page", method: "PUT", path: "/api/status-pages/999", payload: page("z", "Z")},
+	} {
+		resp := h.do(c.method, c.path, h.actToken, c.payload)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", c.name, resp.StatusCode)
+		}
+	}
+
+	logged := h.failingWrites(t, "channels", "routes", "alert_rules", "cleanup_schedules", "status_pages")
+	for _, c := range []refusalCase{
+		{name: "channel", method: "POST", path: "/api/channels", payload: discord("new")},
+		{name: "route", method: "POST", path: "/api/routes",
+			payload: object{"channel_id": channel, "min_severity": "info"}},
+		{name: "alert rule", method: "POST", path: "/api/alert-rules", payload: rule(object{"name": "new"})},
+		{name: "cleanup schedule", method: "POST", path: hosts, payload: cleanup(images, 1, 0)},
+		{name: "new status page", method: "POST", path: "/api/status-pages", payload: page("new", "N")},
+		{name: "status page", method: "PUT", path: pagePath, payload: page("two", "Again")},
+	} {
+		t.Run("failing store: "+c.name, func(t *testing.T) {
+			logged.Reset()
+			resp := h.do(c.method, c.path, h.actToken, c.payload)
+			status := resp.StatusCode
+			if got := errorMessage(t, resp); status != http.StatusInternalServerError || got != "internal error" {
+				t.Errorf("status = %d, error = %q, want 500 internal error", status, got)
+			}
+			if !strings.Contains(logged.String(), "disk on fire") {
+				t.Errorf("log = %q, want the cause", logged.String())
+			}
+		})
+	}
+}
+
+// A duplicate that gets past the read before the insert is refused by the constraint, and reads the same.
+func TestANameTakenByARaceIsStillARefusal(t *testing.T) {
+	h := newTestHub(t)
+	storetest.Exec(t, h.st, `CREATE FUNCTION taken() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE unique_violation USING CONSTRAINT = TG_ARGV[0]; END $$`)
+	for table, constraint := range map[string]string{"channels": "channels_org_id_name_key",
+		"alert_rules": "alert_rules_org_name_key", "status_pages": "status_pages_slug_key"} {
+		storetest.Exec(t, h.st, `CREATE TRIGGER taken BEFORE INSERT OR UPDATE ON `+table+
+			` FOR EACH ROW EXECUTE FUNCTION taken('`+constraint+`')`)
+	}
+	for _, c := range []refusalCase{
+		{"channel", "POST", "/api/channels", object{"name": "ops", "kind": "discord",
+			"config": object{"webhook_url": "https://example.com/h"}},
+			`store: add channel "ops": channel "ops" already exists`},
+		{"alert rule", "POST", "/api/alert-rules", object{"name": "cpu", "metric": "cpu_percent", "op": "gt",
+			"severity": "warning"}, `store: add alert rule "cpu": alert rule "cpu" already exists`},
+		{"status page", "POST", "/api/status-pages", object{"slug": "one", "title": "One"},
+			`store: add status page "one": status page "one" already exists`},
+	} {
+		t.Run(c.name, func(t *testing.T) { h.refused(t, c) })
 	}
 }

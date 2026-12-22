@@ -106,7 +106,7 @@ func (t *toolset) setEngine(ctx context.Context, _ *mcp.CallToolRequest, in setE
 		Kind: model.EngineKind(in.Kind), Name: in.Name, Database: in.Database, URL: in.URL,
 	})
 	if err != nil {
-		return nil, model.EngineTarget{}, t.requestErr(err, fmt.Sprintf("host %q", in.Host))
+		return nil, model.EngineTarget{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
 	}
 	return nil, target, nil
 }

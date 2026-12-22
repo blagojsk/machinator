@@ -69,7 +69,7 @@ func (t *toolset) deleteRegistry(ctx context.Context, _ *mcp.CallToolRequest, in
 		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("registry %q", in.Registry))
 	}
 	if err := t.svc.DeleteRegistry(ctx, t.caller(ctx), reg.ID); err != nil {
-		return nil, struct{}{}, t.requestErr(err, fmt.Sprintf("registry %q", in.Registry))
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("registry %q", in.Registry))
 	}
 	return nil, struct{}{}, nil
 }
