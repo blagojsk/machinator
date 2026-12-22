@@ -448,8 +448,8 @@ func ComposeProject(project, environment, application, applicationID string) (st
 	}
 	name := strings.Join([]string{project, environment, application, applicationID}, "-")
 	if !composeNamePattern.MatchString(name) {
-		return "", fmt.Errorf("compose project name %q is not usable: the project, environment and application "+
-			"names must be lower-case letters, digits, - and _, and the four together must fit in 63 characters", name)
+		return "", Refused(fmt.Errorf("compose project name %q is not usable: the project, environment and application "+
+			"names must be lower-case letters, digits, - and _, and the four together must fit in 63 characters", name))
 	}
 	return name, nil
 }

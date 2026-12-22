@@ -48,6 +48,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 // ErrNotFound is what every lookup in this package wraps when the row is not
@@ -362,7 +364,7 @@ func stringOf(s *string) string {
 func requiredName(name, what string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return "", fmt.Errorf("store: %s is required", what)
+		return "", model.Refused(fmt.Errorf("store: %s is required", what))
 	}
 	return name, nil
 }

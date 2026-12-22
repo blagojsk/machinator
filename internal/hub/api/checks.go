@@ -59,10 +59,9 @@ func (a *api) createCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.svc.AddCheck(r.Context(), principalFrom(r.Context()), c)
 	if err != nil {
-		// AddCheck's failures are all about the body the caller sent — a blank
-		// name, an interval below the floor, a name already taken — so a
-		// plain one is a 400, never the 500 the generic mapper would give;
-		// an application that is not the caller's is the sentinel's 404.
+		// A blank name, an interval below the floor or a name already taken
+		// is a refusal and a 400; an application that is not the caller's is
+		// the sentinel's 404.
 		a.writeRequestError(w, err)
 		return
 	}
