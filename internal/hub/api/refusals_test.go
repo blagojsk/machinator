@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,17 +40,22 @@ type refusalHub struct {
 	*testHub
 	cloud  *fakeCloudProvider
 	tunnel *refusingTunnelProvider
-	// github answers every call to GitHub; a test that leaves it alone gets 401.
-	github http.HandlerFunc
+	// github answers every call to GitHub; a test that leaves it alone gets 401. It is atomic because a connection a
+	// handler cut off leaves nothing that orders its last read before the next answerGitHub.
+	github atomic.Pointer[http.HandlerFunc]
 }
+
+func (h *refusalHub) answerGitHub(f http.HandlerFunc) { h.github.Store(&f) }
 
 // newRefusalHub is a server every route below can be refused on: a secrets key, a public URL, a cloud provider
 // and a tunnel provider that are fakes, and a GitHub that is one too.
 func newRefusalHub(t *testing.T) *refusalHub {
 	t.Helper()
 	fake := &refusalHub{tunnel: &refusingTunnelProvider{&fakeTunnelProvider{}, http.StatusForbidden}}
-	fake.github = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }
-	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fake.github(w, r) }))
+	fake.answerGitHub(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		(*fake.github.Load())(w, r)
+	}))
 	t.Cleanup(github.Close)
 	provider := &fakeCloudProvider{servers: map[string]cloud.Server{}}
 	h := newTestHub(t, func(c *hub.Config) {
@@ -512,7 +518,7 @@ func TestAGitHubFailureIsSortedByWhoseItIs(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			logged.Reset()
-			h.github = func(w http.ResponseWriter, r *http.Request) {
+			h.answerGitHub(func(w http.ResponseWriter, r *http.Request) {
 				status, body, cut := c.read, c.answer, c.cutGet
 				if r.Method == http.MethodPost {
 					status, body, cut = c.mint, c.minted, c.cutMint
@@ -522,7 +528,7 @@ func TestAGitHubFailureIsSortedByWhoseItIs(t *testing.T) {
 				}
 				w.WriteHeader(status)
 				_, _ = io.WriteString(w, body)
-			}
+			})
 			resp := h.do("POST", apps+"/"+app+"/previews", h.actToken, object{"pull_request": 1})
 			status := resp.StatusCode
 			got := errorMessage(t, resp)
