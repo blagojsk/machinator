@@ -30,7 +30,8 @@ func (o *OrgStore) AddCleanupSchedule(ctx context.Context, sched model.CleanupSc
 		return model.CleanupSchedule{}, model.Refused(errors.New("store: cleanup schedule every_hours must be at least 1"))
 	}
 	if sched.WhenDiskOver < 0 || sched.WhenDiskOver > 100 {
-		return model.CleanupSchedule{}, model.Refused(errors.New("store: cleanup schedule when_disk_over must be between 0 and 100"))
+		return model.CleanupSchedule{}, model.Refused(
+			errors.New("store: cleanup schedule when_disk_over must be between 0 and 100"))
 	}
 	sched.OrgID = o.orgID
 	err := o.within(ctx, func(tx pgx.Tx) error {

@@ -60,7 +60,8 @@ func NewClient(h *http.Client, now func() time.Time) *Client {
 // what it will produce, and size is how many bytes that is -- all computed
 // while the dump was spooled, so nothing here has to hold the object in
 // memory to sign it.
-func (c *Client) Put(ctx context.Context, t model.BackupStorage, key string, body io.Reader, size int64, sums Sums) error {
+func (c *Client) Put(ctx context.Context, t model.BackupStorage, key string, body io.Reader, size int64,
+	sums Sums) error {
 	req, err := c.request(ctx, t, http.MethodPut, key, body)
 	if err != nil {
 		return err

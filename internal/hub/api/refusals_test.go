@@ -317,7 +317,8 @@ func TestRefusalsAnswer400WithTheirSentence(t *testing.T) {
 			"edge cannot relay for itself: the host cannot relay"},
 		{"relay without a proxy", "POST", "/api/hosts/reached/tunnel", object{"relay": "edge"},
 			"edge serves nothing until its proxy is on: the host cannot relay"},
-		{"no tunnel", "DELETE", "/api/hosts/edge/tunnel", nil, "edge is not reached through a tunnel: the host has no tunnel"},
+		{"no tunnel", "DELETE", "/api/hosts/edge/tunnel", nil,
+			"edge is not reached through a tunnel: the host has no tunnel"},
 
 		{"runbook name taken", "POST", "/api/runbooks", runbook,
 			`store: add runbook "restart": runbook "restart" already exists`},
