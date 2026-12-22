@@ -839,6 +839,12 @@ write_hub_env() {
 	fi
 	[ -n "$secrets_key" ] || secrets_key=$(gen_secrets_key)
 
+	# Whatever else the operator put there -- a webhook, an allow list, another POSTGRES_USER -- is theirs to keep.
+	kept=""
+	if [ -f "$env_dir/.env" ]; then
+		kept=$(grep -vE '^(POSTGRES_(HUB_)?PASSWORD|MACHINATOR_(SECRETS_KEY|VERSION|HUB_BIND))=' "$env_dir/.env" || true)
+	fi
+
 	(
 		umask 077
 		cat >"$env_dir/.env" <<EOF
@@ -848,6 +854,7 @@ MACHINATOR_SECRETS_KEY=$secrets_key
 MACHINATOR_VERSION=$2
 MACHINATOR_HUB_BIND=$3
 EOF
+		[ -z "$kept" ] || printf '%s\n' "$kept" >>"$env_dir/.env"
 	)
 	chmod 0600 "$env_dir/.env"
 }

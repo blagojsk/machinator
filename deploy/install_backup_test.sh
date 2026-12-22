@@ -108,6 +108,11 @@ before=$(cat "$env")
 write_env
 [ "$(cat "$env")" = "$before" ] || fail "a re-run changed the .env"
 
+printf '%s\n' '# ours' 'MACHINATOR_HUB_WEBHOOK=https://example.com/a?b=c&d=$e' 'POSTGRES_USER=other' >>"$env"
+before=$(cat "$env")
+write_env
+[ "$(cat "$env")" = "$before" ] || fail "a re-run dropped or changed a line the operator added"
+
 grep -v '^POSTGRES_HUB_PASSWORD=' "$env" >"$env.old"
 mv "$env.old" "$env"
 before=$(cat "$env")

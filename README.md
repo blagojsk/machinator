@@ -133,10 +133,11 @@ development database only.
 
 The Compose file does this itself. `POSTGRES_USER` is the image's superuser, which the backup dumps as; the
 `db-role` service runs on every `up`, creates `machinator_hub` (neither a superuser nor `BYPASSRLS`), makes it the
-database's owner and hands it whatever the superuser owns in the schema, and the hub connects as that role. A Compose
-install from before `db-role` is repaired by running the installer again, which adds `POSTGRES_HUB_PASSWORD` to its
-`.env`; by hand, copy the new `compose.yml`, add that line and run `docker compose up -d`. Until the line is there
-compose refuses every command on the file, the backup's included.
+database's owner and hands it whatever the superuser owns in the schema, and the hub connects as that role. A
+Compose install from before `db-role` is repaired by running the installer again with the flags it was first given,
+which adds `POSTGRES_HUB_PASSWORD` to its `.env` and keeps every line you added; by hand, copy the new
+`compose.yml`, add that line and run `docker compose up -d`. Until the line is there compose refuses every command
+on the file, the backup's included.
 
 ### Project access
 
