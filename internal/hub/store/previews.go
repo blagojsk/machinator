@@ -36,7 +36,8 @@ func (e nameTakenError) Is(target error) bool { return target == ErrNameTaken }
 // constraint is named <table>_<columns>_name_key, or _slug_key; a collision on any other is not the caller's.
 func nameTaken(err error, sentence string, name string) error {
 	var pg *pgconn.PgError
-	if errors.As(err, &pg) && pg.Code == "23505" && (strings.HasSuffix(pg.ConstraintName, "_name_key") || strings.HasSuffix(pg.ConstraintName, "_slug_key")) {
+	if errors.As(err, &pg) && pg.Code == "23505" &&
+		(strings.HasSuffix(pg.ConstraintName, "_name_key") || strings.HasSuffix(pg.ConstraintName, "_slug_key")) {
 		return nameTakenError{msg: fmt.Sprintf(sentence, name)}
 	}
 	return err

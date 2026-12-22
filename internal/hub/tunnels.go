@@ -128,10 +128,7 @@ func (s *Service) DeleteTunnelCredential(ctx context.Context, p model.Principal,
 		return err
 	}
 	if err := s.org(p).DeleteTunnelCredential(ctx, cred.ID); err != nil {
-		if errors.Is(err, model.ErrRefused) {
-			return fmt.Errorf("%w: %w", ErrTunnelInUse, err)
-		}
-		return err
+		return fmt.Errorf("%w: %w", ErrTunnelInUse, err)
 	}
 	s.action(ctx, p, cred.Name, fmt.Sprintf("tunnel credential %s removed by %s", cred.Name, p.Actor()))
 	return nil

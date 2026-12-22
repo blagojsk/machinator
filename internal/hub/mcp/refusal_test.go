@@ -35,6 +35,13 @@ func TestARefusalIsShownAndAFailureIsNot(t *testing.T) {
 		t.Fatalf("create_application: %s", contentText(t, res))
 	}
 
+	installSecretsKey(t, f.st)
+	cred, err := f.org.AddTunnelCredential(context.Background(), model.CloudflareTunnel, "cf",
+		model.TunnelCredentialConfig{AccountID: "a", ZoneID: "z", APIToken: "t"}, "", "")
+	if err != nil {
+		t.Fatalf("AddTunnelCredential: %v", err)
+	}
+
 	refusals := []struct {
 		tool string
 		args map[string]any
@@ -57,6 +64,8 @@ func TestARefusalIsShownAndAFailureIsNot(t *testing.T) {
 		$$ BEGIN RAISE EXCEPTION 'disk on fire'; END $$`)
 	storetest.Exec(t, f.st, `CREATE TRIGGER fail_write BEFORE INSERT OR DELETE ON channels
 		FOR EACH ROW EXECUTE FUNCTION fail_write()`)
+	storetest.Exec(t, f.st, `CREATE TRIGGER fail_write BEFORE DELETE ON tunnel_credentials
+		FOR EACH ROW EXECUTE FUNCTION fail_write()`)
 	for _, c := range []struct {
 		tool string
 		args map[string]any
@@ -64,6 +73,7 @@ func TestARefusalIsShownAndAFailureIsNot(t *testing.T) {
 		{"create_channel", map[string]any{"name": "new", "kind": "discord",
 			"config": map[string]any{"webhook_url": "https://example.com/h"}}},
 		{"delete_channel", map[string]any{"id": made.ID}},
+		{"delete_tunnel_credential", map[string]any{"credential": cred.ID}},
 	} {
 		logged.Reset()
 		res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: c.tool, Arguments: c.args})

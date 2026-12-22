@@ -48,7 +48,8 @@ func (o *OrgStore) AddChannel(ctx context.Context, c model.Channel) (model.Chann
 		return nil
 	})
 	if err != nil {
-		return model.Channel{}, fmt.Errorf("store: add channel %q: %w", c.Name, nameTaken(err, "channel %q already exists", c.Name))
+		err = nameTaken(err, "channel %q already exists", c.Name)
+		return model.Channel{}, fmt.Errorf("store: add channel %q: %w", c.Name, err)
 	}
 	return c, nil
 }
