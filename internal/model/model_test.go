@@ -51,6 +51,9 @@ func TestNormalizeVersion(t *testing.T) {
 		// Only a leading "v" is stripped: this is not a general trim, so
 		// anything else that happens to start with one is left alone.
 		{"version", "ersion"},
+		// What a build off a tag answers stays unequal to the tag once both sides are normalized.
+		{"0.3.1+dirty", "0.3.1+dirty"},
+		{"0.3.2-0.20261222101500-0123456789ab", "0.3.2-0.20261222101500-0123456789ab"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

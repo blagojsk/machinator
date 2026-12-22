@@ -1170,7 +1170,7 @@ it before it holds a token — no generated client ships with machinator itself.
 
 ```bash
 make test           # go vet, then go test -race; starts a PostgreSQL 18 container for the tests on first run
-make build          # ./machinator with the version stamped from git
+make build          # ./machinator, versioned by Go from the checkout
 make install-check  # deploy/install.sh still matches the unit file and the compose file it copies
 make specs-check    # every openspec spec and change validates, and no line is over 120 columns
 ```

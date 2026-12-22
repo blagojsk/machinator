@@ -153,7 +153,7 @@ func updateOneHost(ctx context.Context, client *apiClient, host model.Host, ver 
 	want := model.NormalizeVersion(ver)
 	for time.Now().Before(deadline) {
 		got, err := client.getHost(ctx, host.ID)
-		// Normalized: a release binary reports its bare goreleaser version,
+		// Normalized: a release binary reports its version bare,
 		// with no "v", however ver was spelled when it was requested.
 		if err == nil && model.NormalizeVersion(got.Info.AgentVersion) == want {
 			return "updated"
