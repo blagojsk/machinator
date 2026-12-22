@@ -101,7 +101,7 @@ The dump SHALL be PUT with `internal/backup.Client`, under
 `<prefix>hub-<UTC yyyymmddTHHMMSSZ>-<version>.dump.enc`
 
 where the prefix is `MACHINATOR_HUB_BACKUP_PREFIX` and the version is that of the binary taking the dump, the
-`v1.9.0` of `machinator version`'s `machinator v1.9.0`, with every byte outside `[A-Za-z0-9._-]` written as
+`1.9.0` of `machinator version`'s `machinator 1.9.0`, with every byte outside `[A-Za-z0-9._-]` written as
 `_`. The stamp is the time the run started. Under Compose the binary on the host may be older than the hub's
 image; the release that wrote the schema is then the `MACHINATOR_VERSION` of the `.env` uploaded beside the
 dump, and the README says so. The storage is
