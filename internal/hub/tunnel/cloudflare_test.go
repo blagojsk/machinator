@@ -107,6 +107,10 @@ func cloudflareFixture(t *testing.T, cfg model.TunnelCredentialConfig) (tunnel.P
 			writeCloudflareFixture(t, w, "cloudflare_error.json")
 		case "garbage":
 			io.WriteString(w, "this is not json at all")
+		case "wrong-shape":
+			io.WriteString(w, `{"success":true,"result":{}}`)
+		case "no-token":
+			io.WriteString(w, `{"success":true,"result":""}`)
 		default:
 			writeCloudflareFixture(t, w, "cloudflare_token.json")
 		}
@@ -230,6 +234,9 @@ func TestCloudflareCreateTunnelNoIDIsError(t *testing.T) {
 	}
 	if cerr.Status != http.StatusOK {
 		t.Errorf("Status = %d, want 200", cerr.Status)
+	}
+	if !cerr.Unreadable {
+		t.Error("Unreadable = false, want true")
 	}
 
 	for _, req := range *requests {
@@ -402,10 +409,11 @@ func TestCloudflareDeleteTunnel(t *testing.T) {
 	}
 }
 
-// TestCloudflareErrors covers the three shapes a Cloudflare failure takes,
+// TestCloudflareErrors covers the shapes a Cloudflare failure takes,
 // all through TunnelToken since it is the simplest call that reads a result:
 // a 4xx whose body carries Cloudflare's own error shape, a 200 whose body
-// still says success:false, and a body that is not JSON at all. Every one
+// still says success:false, and an answer that is not JSON at all, not the
+// result the call documents, or an empty one. Every one
 // must become a *tunnel.Error and never a raw decode failure, since a
 // caller reading a provider failure should never have to guess whether it
 // understood one.
@@ -424,6 +432,10 @@ func TestCloudflareErrors(t *testing.T) {
 		{name: "a 200 that says success false", id: "soft-fail", wantStatus: http.StatusOK, wantMsg: wantMessage},
 		{name: "a body that is not JSON at all", id: "garbage", wantStatus: http.StatusOK,
 			wantMsg: "cloudflare: unreadable response", unreadable: true},
+		{name: "a result of another shape", id: "wrong-shape", wantStatus: http.StatusOK,
+			wantMsg: "cloudflare: unreadable response", unreadable: true},
+		{name: "an empty token", id: "no-token", wantStatus: http.StatusOK,
+			wantMsg: "cloudflare: the tunnel has no token", unreadable: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
