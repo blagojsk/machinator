@@ -418,10 +418,12 @@ func TestCloudflareErrors(t *testing.T) {
 		id         string
 		wantStatus int
 		wantMsg    string
+		unreadable bool
 	}{
 		{name: "a 4xx body in Cloudflare's error shape", id: "invalid", wantStatus: http.StatusForbidden, wantMsg: wantMessage},
 		{name: "a 200 that says success false", id: "soft-fail", wantStatus: http.StatusOK, wantMsg: wantMessage},
-		{name: "a body that is not JSON at all", id: "garbage", wantStatus: http.StatusOK, wantMsg: "cloudflare: unreadable response"},
+		{name: "a body that is not JSON at all", id: "garbage", wantStatus: http.StatusOK,
+			wantMsg: "cloudflare: unreadable response", unreadable: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -440,6 +442,9 @@ func TestCloudflareErrors(t *testing.T) {
 			}
 			if cerr.Message != tc.wantMsg {
 				t.Errorf("Message = %q, want %q", cerr.Message, tc.wantMsg)
+			}
+			if cerr.Unreadable != tc.unreadable {
+				t.Errorf("Unreadable = %v, want %v", cerr.Unreadable, tc.unreadable)
 			}
 		})
 	}

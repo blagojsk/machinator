@@ -29,11 +29,13 @@ import (
 // refusingTunnelProvider answers a tunnel creation the way the provider refuses one, with status.
 type refusingTunnelProvider struct {
 	*fakeTunnelProvider
-	status int
+	status     int
+	unreadable bool
 }
 
 func (p *refusingTunnelProvider) CreateTunnel(context.Context, string) (tunnel.Tunnel, error) {
-	return tunnel.Tunnel{}, &tunnel.Error{Provider: "cloudflare", Status: p.status, Message: "bad zone"}
+	return tunnel.Tunnel{}, &tunnel.Error{Provider: "cloudflare", Status: p.status, Message: "bad zone",
+		Unreadable: p.unreadable}
 }
 
 type refusalHub struct {
@@ -51,7 +53,7 @@ func (h *refusalHub) answerGitHub(f http.HandlerFunc) { h.github.Store(&f) }
 // and a tunnel provider that are fakes, and a GitHub that is one too.
 func newRefusalHub(t *testing.T) *refusalHub {
 	t.Helper()
-	fake := &refusalHub{tunnel: &refusingTunnelProvider{&fakeTunnelProvider{}, http.StatusForbidden}}
+	fake := &refusalHub{tunnel: &refusingTunnelProvider{&fakeTunnelProvider{}, http.StatusForbidden, false}}
 	fake.answerGitHub(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
 	github := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		(*fake.github.Load())(w, r)
@@ -453,8 +455,8 @@ func TestAProviderOutageIsA502(t *testing.T) {
 	if _, _, err := h.org.AddHost(context.Background(), "edge"); err != nil {
 		t.Fatalf("AddHost: %v", err)
 	}
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		h.tunnel.status = status
+	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusOK} {
+		h.tunnel.status, h.tunnel.unreadable = status, status == http.StatusOK
 		resp := h.do("POST", "/api/hosts/edge/tunnel", h.actToken, object{"credential": "cf"})
 		got := resp.StatusCode
 		want := fmt.Sprintf("cloudflare: bad zone (status %d)", status)

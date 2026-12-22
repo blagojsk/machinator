@@ -17,7 +17,7 @@ var refusals = []error{
 	model.ErrInvalidName, model.ErrInvalidVersion, model.ErrInvalidSettings, model.ErrInvalidTask,
 	model.ErrInvalidRunbook, model.ErrInvalidSnooze, model.ErrInvalidEngine,
 	store.ErrCloudCredentialInUse, store.ErrRunbookInFlight,
-	ErrInvalidEnv, ErrServerNotRunning, ErrPreviewDeploy,
+	ErrInvalidEnv, ErrServerNotRunning, ErrPreviewDeploy, ErrEnvironmentNeedsProject,
 	ErrBuildHostIsTarget, ErrBuildHostNeedsRegistry, ErrGitSourceInUse, ErrGitSourceKind,
 	ErrHostNotInApplication, ErrInvalidPort, ErrInvalidRef, ErrNoStorageTarget, ErrNoTunnel,
 	ErrNotRestorable, ErrPublicURLRequired, ErrRegistryInUse, ErrRegistryInvalid,
@@ -39,8 +39,8 @@ func IsRefusal(err error) bool {
 	return slices.ContainsFunc(refusals, func(target error) bool { return errors.Is(err, target) })
 }
 
-// IsProviderOutage reports whether err is a provider's own rate limit or server failure, which the caller may retry,
-// as opposed to a rejection of the request's content such as an unknown region.
+// IsProviderOutage reports whether err is a provider's own rate limit, server failure or unreadable answer, which the
+// caller may retry, as opposed to a rejection of the request's content such as an unknown region.
 func IsProviderOutage(err error) bool {
 	var cloudErr *cloud.Error
 	if errors.As(err, &cloudErr) {
@@ -48,7 +48,7 @@ func IsProviderOutage(err error) bool {
 	}
 	var tunnelErr *tunnel.Error
 	if errors.As(err, &tunnelErr) {
-		return outageStatus(tunnelErr.Status)
+		return tunnelErr.Unreadable || outageStatus(tunnelErr.Status)
 	}
 	var github githubOutage
 	return errors.As(err, &github)

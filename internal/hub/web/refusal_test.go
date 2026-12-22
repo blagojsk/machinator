@@ -52,6 +52,10 @@ func TestAFormShowsARefusalAndNeverACause(t *testing.T) {
 		}
 	}
 
+	unplaced := server("z")
+	unplaced.Set("placement", "/prod")
+	check("environment without its project", "/cloud", unplaced, http.StatusBadRequest,
+		"an environment needs its project")
 	check("server name taken", "/cloud", server("web-shop"), http.StatusBadRequest, "already exists")
 	f.provider.createErr = &cloud.Error{Provider: "fake", Status: http.StatusUnprocessableEntity, Message: "no size"}
 	check("provider refuses", "/cloud", server("a"), http.StatusBadRequest, "no size")

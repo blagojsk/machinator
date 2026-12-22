@@ -151,7 +151,8 @@ func (c *cloudflareClient) do(ctx context.Context, method, path string, body, ou
 	}
 	var env cloudflareEnvelope
 	if err := json.Unmarshal(respBody, &env); err != nil {
-		return &Error{Provider: "cloudflare", Status: resp.StatusCode, Message: "cloudflare: unreadable response"}
+		return &Error{Provider: "cloudflare", Status: resp.StatusCode, Message: "cloudflare: unreadable response",
+			Unreadable: true}
 	}
 	// A 200 that says success false is Cloudflare's own way of refusing, and
 	// it is as much a failure as a 4xx: reading the result out of one would
@@ -188,7 +189,8 @@ func (c *cloudflareClient) CreateTunnel(ctx context.Context, name string) (Tunne
 		return Tunnel{}, err
 	}
 	if created.ID == "" {
-		return Tunnel{}, &Error{Provider: "cloudflare", Status: http.StatusOK, Message: "cloudflare: the tunnel has no id"}
+		return Tunnel{}, &Error{Provider: "cloudflare", Status: http.StatusOK, Message: "cloudflare: the tunnel has no id",
+			Unreadable: true}
 	}
 	token := created.Token
 	if token == "" {
@@ -209,7 +211,8 @@ func (c *cloudflareClient) TunnelToken(ctx context.Context, id string) (string, 
 		return "", err
 	}
 	if token == "" {
-		return "", &Error{Provider: "cloudflare", Status: http.StatusOK, Message: "cloudflare: the tunnel has no token"}
+		return "", &Error{Provider: "cloudflare", Status: http.StatusOK, Message: "cloudflare: the tunnel has no token",
+			Unreadable: true}
 	}
 	return token, nil
 }
