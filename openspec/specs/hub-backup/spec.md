@@ -113,9 +113,9 @@ On success the command SHALL print one line on standard output,
 
 #### Scenario: A backup completes
 
-- **WHEN** a run started at 2026-12-14 03:30:07 UTC by version `v1.9.0` with the default prefix succeeds
-- **THEN** the object `machinator-hub/hub-20261214T033007Z-v1.9.0.dump.enc` exists
-- **AND** standard output is `hub backup: machinator-hub/hub-20261214T033007Z-v1.9.0.dump.enc (<size> bytes)
+- **WHEN** a run started at 2026-12-14 03:30:07 UTC by version `1.9.0` with the default prefix succeeds
+- **THEN** the object `machinator-hub/hub-20261214T033007Z-1.9.0.dump.enc` exists
+- **AND** standard output is `hub backup: machinator-hub/hub-20261214T033007Z-1.9.0.dump.enc (<size> bytes)
   uploaded`
 
 #### Scenario: A failed upload fails the run
@@ -208,7 +208,7 @@ no `MACHINATOR_SECRETS_KEY` is set, as the `variables` spec already has it.
 
 #### Scenario: A key outside the prefix is refused
 
-- **WHEN** `machinator hub restore --key other/hub-20261214T033007Z-v1.9.0.dump.enc` runs with the default
+- **WHEN** `machinator hub restore --key other/hub-20261214T033007Z-1.9.0.dump.enc` runs with the default
   prefix
 - **THEN** the command exits non-zero and the object store receives no request
 
