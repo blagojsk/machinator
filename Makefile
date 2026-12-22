@@ -38,6 +38,7 @@ heavy:
 	"$(TOOLS)/govulncheck" ./...
 	GOOS=linux "$(TOOLS)/govulncheck" ./...
 	$(MAKE) install-check test-all
+	deploy/compose_role_test.sh
 
 # The release ships linux, so the linux-only files are analysed too.
 staticcheck:
@@ -95,7 +96,8 @@ compose-local:
 	GOOS=linux GOARCH=$$(go env GOARCH) go build $(BUILDFLAGS) -o dist/machinator-linux-$$(go env GOARCH) .
 	docker build --build-arg TARGETARCH=$$(go env GOARCH) -t ghcr.io/blagojsk/machinator:local .
 	# The example env file carries no password on purpose; "local" is this target's own, on this machine only.
-	MACHINATOR_VERSION=local POSTGRES_PASSWORD=local docker compose -f deploy/compose.yml --env-file deploy/compose.env.example up -d
+	MACHINATOR_VERSION=local POSTGRES_PASSWORD=local POSTGRES_HUB_PASSWORD=local \
+		docker compose -f deploy/compose.yml --env-file deploy/compose.env.example up -d
 
 install:
 	go install $(BUILDFLAGS) .
