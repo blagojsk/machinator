@@ -18,7 +18,7 @@ URL there. A channel's URL is a secret, and a failed delivery put it in an event
   refusal of the recipient is told with its code only.
 - A preview that fails for a reason that is no refusal is tried again instead of being recorded as a skip, and it does
   not stop the pull request's other applications.
-- A `MACHINATOR_SMTP_URL` that does not parse is refused at startup without quoting it.
+- A `MACHINATOR_SMTP_URL` that cannot be used, one with a path included, is refused at startup without quoting it.
 
 ## Impact
 

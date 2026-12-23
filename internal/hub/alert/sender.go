@@ -71,7 +71,8 @@ func transportCause(err error) error {
 		errors.Is(err, http.ErrSchemeMismatch):
 		return err
 	}
-	return errors.New("the answer was not usable HTTP, or a redirect failed; the cause is left out, as it may quote the URL")
+	return errors.New("the answer was not usable HTTP, or a redirect failed; " +
+		"the cause is left out, as it may quote the URL")
 }
 
 // webhookSender posts the whole Payload as JSON to cfg["url"] — the shape
@@ -141,10 +142,12 @@ type smtpConfig struct {
 // twin. The port is required rather than defaulted from the scheme: a typo'd
 // host with no port is a misconfiguration worth refusing at startup, not a
 // guess about which of 587 or 465 was meant.
+//
+// No error quotes the URL: with an unescaped password, any part of it may be
+// the password. A path is refused, since it is what an unescaped slash leaves.
 func parseSMTPURL(raw string) (smtpConfig, error) {
 	u, err := url.Parse(raw)
-	if err != nil {
-		// url.Parse quotes the URL, and parts of an unescaped password, so its error is dropped.
+	if err != nil || (u.Path != "" && u.Path != "/") {
 		return smtpConfig{}, errors.New(
 			"alert: MACHINATOR_SMTP_URL is not a valid URL; a password with special characters must be percent-encoded")
 	}
@@ -154,10 +157,12 @@ func parseSMTPURL(raw string) (smtpConfig, error) {
 	case "smtps":
 		cfg.implicit = true
 	default:
-		return smtpConfig{}, fmt.Errorf("alert: MACHINATOR_SMTP_URL scheme must be smtp or smtps, got %q", u.Scheme)
+		return smtpConfig{}, errors.New("alert: MACHINATOR_SMTP_URL scheme must be smtp or smtps")
 	}
 	if _, _, err := net.SplitHostPort(u.Host); err != nil {
-		return smtpConfig{}, fmt.Errorf("alert: MACHINATOR_SMTP_URL needs a host and a port: %w", err)
+		return smtpConfig{}, errors.New(
+			"alert: MACHINATOR_SMTP_URL needs a host and a port; " +
+				"a password with special characters must be percent-encoded")
 	}
 	cfg.addr = u.Host
 	if u.User != nil {
