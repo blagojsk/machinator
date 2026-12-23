@@ -1,0 +1,71 @@
+package alert
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"testing"
+
+	"github.com/blagojsk/machinator/internal/model"
+)
+
+// A recipient the server refuses is told with its code and nothing the server wrote beside it.
+func TestARefusedRecipientIsToldWithItsCodeOnly(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		r := bufio.NewReader(conn)
+		reply := "220 fake.smtp"
+		for {
+			if _, err := conn.Write([]byte(reply + "\r\n")); err != nil {
+				return
+			}
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			reply = "250 ok"
+			if strings.HasPrefix(line, "RCPT") {
+				reply = "550 no such user on relay.internal"
+			}
+		}
+	}()
+	m, err := NewMailer("smtp://" + ln.Addr().String() + "?from=hub@example.com")
+	if err != nil {
+		t.Fatalf("NewMailer: %v", err)
+	}
+	err = m.Send(context.Background(), "ops@example.com", "s", "b")
+	const want = "alert: the mail server refused the recipient: 550"
+	if !errors.Is(err, model.ErrRefused) || err.Error() != want {
+		t.Errorf("Send = %v, want the refusal %q", err, want)
+	}
+}
+
+func TestAChannelWithNoUsableRecipientIsRefused(t *testing.T) {
+	sender := &emailSender{mailer: &Mailer{smtp: smtpConfig{addr: "127.0.0.1:1", from: "hub@example.com"}}}
+	for _, tc := range []struct{ name, to string }{{"none", ""}, {"a line break", "a@example.com\r\nBcc: b"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := sender.Send(context.Background(), map[string]string{"to": tc.to}, Payload{Title: "t"})
+			if !errors.Is(err, model.ErrRefused) {
+				t.Errorf("Send = %v, want a refusal", err)
+			}
+		})
+	}
+}
+
+func TestAURLThatDoesNotParseKeepsItsPasswordOut(t *testing.T) {
+	_, err := NewMailer("smtp://u:PASSSECRET@h:25/%zz?from=a@example.com")
+	if err == nil || strings.Contains(err.Error(), "PASSSECRET") {
+		t.Errorf("NewMailer = %v, want an error without the password", err)
+	}
+}

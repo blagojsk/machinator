@@ -346,7 +346,7 @@ func (n *Notifier) notify(ctx context.Context, orgID, kind, hostID string, sever
 			if _, err := org.AddEvent(ctx, model.Event{
 				Kind:     model.EventNotificationFailed,
 				Subject:  ch.Name,
-				Message:  err.Error(),
+				Message:  deliveryText(err),
 				Severity: model.Warning,
 			}); err != nil {
 				n.logger.Error("alert: record notification_failed", "channel", ch.Name, "error", err)
@@ -355,13 +355,21 @@ func (n *Notifier) notify(ctx context.Context, orgID, kind, hostID string, sever
 	}
 }
 
+// deliveryText is what a notification_failed event says about err: its own text only when it is a refusal.
+func deliveryText(err error) string {
+	if errors.Is(err, model.ErrRefused) {
+		return err.Error()
+	}
+	return "the delivery failed; the hub's log has the cause"
+}
+
 // sendToChannel looks up ch.Kind's Sender and hands it p. A channel of a
 // kind with no sender — email with no MACHINATOR_SMTP_URL configured — fails
 // every delivery the same way a dead webhook does.
 func (n *Notifier) sendToChannel(ctx context.Context, ch model.Channel, p Payload) error {
 	sender, ok := n.senders[ch.Kind]
 	if !ok {
-		return fmt.Errorf("alert: no sender configured for channel kind %q", ch.Kind)
+		return model.Refused(fmt.Errorf("alert: no sender configured for channel kind %q", ch.Kind))
 	}
 	return sender.Send(ctx, ch.Config, p)
 }

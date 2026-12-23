@@ -11,8 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/smtp"
+	"net/textproto"
 	"net/url"
 	"strings"
+
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 // Sender delivers one Payload to a channel of a fixed kind. There is exactly
@@ -27,8 +30,9 @@ type Sender interface {
 }
 
 // postJSON is every JSON-webhook Sender's whole HTTP concern: marshal,
-// POST, and turn a non-2xx response into an error carrying enough of the
-// body to see why.
+// POST, and turn a non-2xx response into a refusal naming its status. No
+// error of it holds the URL, which is the channel's secret, or anything the
+// receiver sent beyond that status.
 func postJSON(ctx context.Context, client *http.Client, url string, body any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -36,21 +40,36 @@ func postJSON(ctx context.Context, client *http.Client, url string, body any) er
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
 	if err != nil {
-		return fmt.Errorf("alert: build request: %w", err)
+		// url.Parse quotes parts of what it rejects, so its own error is dropped.
+		return model.Refused(errors.New("alert: the channel's URL is not valid"))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("alert: send request: %w", err)
+		return fmt.Errorf("alert: send request: %w", transportCause(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		// 200 bytes is enough to see the reason in a log without letting a
-		// misbehaving endpoint fill it with an HTML error page.
-		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return fmt.Errorf("alert: %s returned %d: %s", url, resp.StatusCode, snippet)
+		return model.Refused(fmt.Errorf("alert: the channel answered %d", resp.StatusCode))
 	}
 	return nil
+}
+
+// transportCause is what of a failed request's error may be logged. A *url.Error holds the URL, and some of what it
+// wraps quotes the receiver's answer, so only errors that name neither are passed on.
+func transportCause(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	var netErr *net.OpError
+	var certErr *tls.CertificateVerificationError
+	switch {
+	case errors.As(err, &netErr), errors.As(err, &certErr), errors.Is(err, context.DeadlineExceeded),
+		errors.Is(err, context.Canceled), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return err
+	}
+	return errors.New("the answer could not be read")
 }
 
 // webhookSender posts the whole Payload as JSON to cfg["url"] — the shape
@@ -123,6 +142,11 @@ type smtpConfig struct {
 func parseSMTPURL(raw string) (smtpConfig, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
+		// A *url.Error quotes the URL, password included.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return smtpConfig{}, fmt.Errorf("alert: parse MACHINATOR_SMTP_URL: %w", err)
 	}
 	var cfg smtpConfig
@@ -181,7 +205,7 @@ func (m *Mailer) tlsConfig(host string) *tls.Config {
 // CR or an LF is refused before any connection: a header value with a line break would add a header.
 func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
 	if strings.ContainsAny(to, "\r\n") || strings.ContainsAny(subject, "\r\n") {
-		return errors.New("alert: email header holds a line break")
+		return model.Refused(errors.New("alert: email header holds a line break"))
 	}
 	host, _, err := net.SplitHostPort(m.smtp.addr)
 	if err != nil {
@@ -229,6 +253,10 @@ func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
 		return fmt.Errorf("alert: MAIL FROM: %w", err)
 	}
 	if err := c.Rcpt(to); err != nil {
+		var reply *textproto.Error
+		if errors.As(err, &reply) {
+			return model.Refused(fmt.Errorf("alert: the mail server refused the recipient: %d", reply.Code))
+		}
 		return fmt.Errorf("alert: RCPT TO %s: %w", to, err)
 	}
 	wc, err := c.Data()
@@ -253,7 +281,7 @@ type emailSender struct {
 func (s *emailSender) Send(ctx context.Context, cfg map[string]string, p Payload) error {
 	to := cfg["to"]
 	if to == "" {
-		return errors.New(`alert: email channel config has no "to" address`)
+		return model.Refused(errors.New(`alert: email channel config has no "to" address`))
 	}
 	return s.mailer.Send(ctx, to, p.Title, p.Text)
 }
