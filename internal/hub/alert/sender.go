@@ -142,12 +142,8 @@ type smtpConfig struct {
 func parseSMTPURL(raw string) (smtpConfig, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		// A *url.Error quotes the URL, password included.
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		return smtpConfig{}, fmt.Errorf("alert: parse MACHINATOR_SMTP_URL: %w", err)
+		// url.Parse quotes the URL, and parts of an unescaped password, so its error is dropped.
+		return smtpConfig{}, errors.New("alert: MACHINATOR_SMTP_URL is not a valid URL: percent-encode the password")
 	}
 	var cfg smtpConfig
 	switch u.Scheme {

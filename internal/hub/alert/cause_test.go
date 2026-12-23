@@ -64,8 +64,18 @@ func TestAChannelWithNoUsableRecipientIsRefused(t *testing.T) {
 }
 
 func TestAURLThatDoesNotParseKeepsItsPasswordOut(t *testing.T) {
-	_, err := NewMailer("smtp://u:PASSSECRET@h:25/%zz?from=a@example.com")
-	if err == nil || strings.Contains(err.Error(), "PASSSECRET") {
-		t.Errorf("NewMailer = %v, want an error without the password", err)
+	for name, url := range map[string]string{
+		"a bad escape":               "smtp://u:PASSSECRET@h:25/%zz?from=a@example.com",
+		"a slash in the password":    "smtp://u:PASSSECRET/x@h:25?from=a@example.com",
+		"a hash in the password":     "smtp://u:PASSSECRET#x@h:25?from=a@example.com",
+		"a question in the password": "smtp://u:PASSSECRET?x@h:25?from=a@example.com",
+		"an escape in the password":  "smtp://u:PASSSECRET%zz@h:25?from=a@example.com",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewMailer(url)
+			if err == nil || strings.Contains(err.Error(), "PASSSECRET") {
+				t.Errorf("NewMailer = %v, want an error without the password", err)
+			}
+		})
 	}
 }
