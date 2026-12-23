@@ -159,7 +159,7 @@ func parseSMTPURL(raw string) (smtpConfig, error) {
 	default:
 		return smtpConfig{}, errors.New("alert: MACHINATOR_SMTP_URL scheme must be smtp or smtps")
 	}
-	if _, _, err := net.SplitHostPort(u.Host); err != nil {
+	if u.Hostname() == "" || u.Port() == "" {
 		return smtpConfig{}, errors.New(
 			"alert: MACHINATOR_SMTP_URL needs a host and a port; " +
 				"a password with special characters must be percent-encoded")

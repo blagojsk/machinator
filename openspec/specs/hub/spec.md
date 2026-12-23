@@ -804,10 +804,10 @@ reporting". For any other failure they SHALL say in fixed words what failed, and
 - **THEN** the step's output says it was not found
 
 ### Requirement: An SMTP URL that cannot be used is refused without quoting it
-A `MACHINATOR_SMTP_URL` that does not parse, that has a path, or that lacks a host, a port, a `from` or the scheme
-`smtp` or `smtps` SHALL stop the hub at startup with a fixed sentence. The sentence MUST NOT hold any part of the
+A `MACHINATOR_SMTP_URL` that does not parse, that has a path other than `/`, or that lacks a host, a port, a `from` or
+the scheme `smtp` or `smtps` SHALL stop the hub at startup with a fixed sentence. The sentence MUST NOT hold any part of the
 value: a password that is not percent-encoded can end up in any part of it.
 
 #### Scenario: A password with a slash
-- **WHEN** the hub starts with a `MACHINATOR_SMTP_URL` whose password holds an unescaped `/`
+- **WHEN** the hub starts with a `MACHINATOR_SMTP_URL` whose password holds an unescaped `/` and letters after it
 - **THEN** it does not start, and its error holds no part of the password
