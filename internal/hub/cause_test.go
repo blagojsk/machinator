@@ -21,8 +21,8 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// dialCause stands for any failure whose text names something a member must not read.
-var dialCause = errors.New("dial tcp 10.0.0.1:443: refused")
+// errDial stands for any failure whose text names something a member must not read.
+var errDial = errors.New("dial tcp 10.0.0.1:443: refused")
 
 func logTo(logs *syncBuffer) func(*Config) {
 	return func(c *Config) { c.Logger = slog.New(slog.NewTextHandler(logs, nil)) }
@@ -67,10 +67,10 @@ func TestStoredText(t *testing.T) {
 		{"stack re-applying", ErrStackReapplying, ""},
 		{"a refused app key", model.Refused(fmt.Errorf("%w: the private key is not PEM", ErrGitHubApp)), ""},
 		{"no key", store.ErrNoSecretsKey, "no secrets key configured"},
-		{"decrypt", fmt.Errorf("%w: %v", store.ErrDecrypt, dialCause), "could not decrypt a stored value"},
-		{"github", fmt.Errorf("%w: %w", ErrGitHubApp, dialCause),
+		{"decrypt", fmt.Errorf("%w: %v", store.ErrDecrypt, errDial), "could not decrypt a stored value"},
+		{"github", fmt.Errorf("%w: %w", ErrGitHubApp, errDial),
 			"github app: github could not be reached or its answer could not be read"},
-		{"anything else", fmt.Errorf("store: read: %w", dialCause), fixed},
+		{"anything else", fmt.Errorf("store: read: %w", errDial), fixed},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -198,7 +198,7 @@ func TestATunnelEventKeepsTheCauseOut(t *testing.T) {
 	t.Run("writing the routes", func(t *testing.T) {
 		f, provider, logs, _ := attached(t)
 		provider.mu.Lock()
-		provider.ingressErr = dialCause
+		provider.ingressErr = errDial
 		provider.mu.Unlock()
 		f.setDomain(t, f.host, "api.example.com", 9090)
 		withoutCause(t, tunnelFailure(t, f, 1), "the tunnel configuration", "10.0.0.1", logs)
@@ -207,7 +207,7 @@ func TestATunnelEventKeepsTheCauseOut(t *testing.T) {
 	t.Run("reading the connector's token", func(t *testing.T) {
 		f, provider, logs, host := attached(t)
 		provider.mu.Lock()
-		provider.tokenErr = dialCause
+		provider.tokenErr = errDial
 		provider.mu.Unlock()
 		f.runTunnelConfiguration(ctx, f.orgID, host.ID)
 		withoutCause(t, tunnelFailure(t, f, 1), "the tunnel configuration", "10.0.0.1", logs)
