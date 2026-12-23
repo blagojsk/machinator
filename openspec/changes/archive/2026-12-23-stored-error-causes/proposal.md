@@ -16,9 +16,11 @@ URL there. A channel's URL is a secret, and a failed delivery put it in an event
   and otherwise fixed words. The hub logs the cause.
 - A failed delivery's error holds no channel URL, token or answer of the receiver beyond its status. A mail server's
   refusal of the recipient is told with its code only.
-- A preview that fails for a reason that is no refusal is tried again instead of being recorded as a skip.
+- A preview that fails for a reason that is no refusal is tried again instead of being recorded as a skip, and it does
+  not stop the pull request's other applications.
+- A `MACHINATOR_SMTP_URL` that does not parse is refused at startup without quoting it.
 
 ## Impact
 
 A member reads fixed words where they read a cause before. The hub's log still has the cause, except what would
-hold a channel's secret.
+hold a channel's secret: a failure whose text could quote it is logged without that text.

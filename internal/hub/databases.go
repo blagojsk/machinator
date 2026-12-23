@@ -483,16 +483,16 @@ func (s *Service) backupTarget(ctx context.Context, p model.Principal, db model.
 func (s *Service) startDatabase(ctx context.Context, db model.Database, project, environment string, host model.Host, password string) {
 	cmd, err := s.databaseDeployCommand(db, project, environment, password)
 	if err != nil {
-		s.failDatabase(ctx, db, err)
+		s.failDatabase(ctx, db, s.storedText(err, "the database", "database", db.ID))
 		return
 	}
 	s.detach(ctx, func(ctx context.Context) {
 		res, err := s.runCommand(ctx, host, cmd, s.deployTimeout)
 		switch {
 		case err != nil:
-			s.failDatabase(ctx, db, err)
+			s.failDatabase(ctx, db, s.storedText(err, "the database", "database", db.ID))
 		case !res.OK:
-			s.failDatabase(ctx, db, errors.New(res.Error))
+			s.failDatabase(ctx, db, res.Error)
 		default:
 			if err := s.st.Org(db.OrgID).SetDatabaseStatus(ctx, db.ID, model.DatabaseRunning); err != nil {
 				s.log.Error("hub: database running", "database", db.ID, "error", err)
@@ -534,7 +534,7 @@ func (s *Service) databaseDeployCommand(db model.Database, project, environment,
 
 // failDatabase records that a database could not be brought up, with the
 // reason as the event's message: nothing else on the row says why.
-func (s *Service) failDatabase(ctx context.Context, db model.Database, cause error) {
+func (s *Service) failDatabase(ctx context.Context, db model.Database, reason string) {
 	if err := s.st.Org(db.OrgID).SetDatabaseStatus(ctx, db.ID, model.DatabaseFailed); err != nil {
 		s.log.Error("hub: database failed", "database", db.ID, "error", err)
 	}
@@ -542,7 +542,7 @@ func (s *Service) failDatabase(ctx context.Context, db model.Database, cause err
 		HostID:   db.HostID,
 		Kind:     model.EventAction,
 		Subject:  db.Name,
-		Message:  fmt.Sprintf("%s database %s could not be brought up: %v", db.Engine, db.Name, cause),
+		Message:  fmt.Sprintf("%s database %s could not be brought up: %s", db.Engine, db.Name, reason),
 		Severity: model.Warning,
 	})
 	s.publishWork(db.OrgID, WorkDatabase, db.ID, string(model.DatabaseFailed), true)

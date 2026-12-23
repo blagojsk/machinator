@@ -452,6 +452,9 @@ func (s *Service) deployCommand(ctx context.Context, org *store.OrgStore, d mode
 	// A preview that is being removed is not brought up again: a stack must never appear after it was taken down.
 	if app.PreviewOf != "" {
 		pv, err := org.PreviewByApplication(ctx, app.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return model.Host{}, model.Command{}, err
+		}
 		if err != nil || pv.Status != model.PreviewActive {
 			return model.Host{}, model.Command{}, model.Refused(errors.New("the preview is being removed"))
 		}

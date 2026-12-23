@@ -546,7 +546,8 @@ type baseWithSettings struct {
 }
 
 // reconcilePullRequest is the one rule the webhook and the poll share: an open pull request is reconciled against
-// every base application it is previewed for, a closed one closes its previews. It returns what it queued.
+// every base application it is previewed for, a closed one closes its previews. A failure of one base does not stop the
+// others: it returns what it queued and the first such failure, and logs the rest.
 func (s *Service) reconcilePullRequest(ctx context.Context, org *store.OrgStore, sourceID, repository string,
 	pr pullRequest, actor string) ([]model.Deployment, error) {
 	if !pr.Open {
@@ -560,6 +561,7 @@ func (s *Service) reconcilePullRequest(ctx context.Context, org *store.OrgStore,
 		return nil, err
 	}
 	var queued []model.Deployment
+	var failed error
 	for _, b := range bases {
 		rows, err := s.reconcileOpen(ctx, org, b.app, b.settings, repository, pr, actor, false)
 		switch {
@@ -568,12 +570,14 @@ func (s *Service) reconcilePullRequest(ctx context.Context, org *store.OrgStore,
 		case errors.Is(err, ErrPreviewRef):
 			s.skipPreview(ctx, b.app, pr.Number, err.Error())
 			continue
+		case err != nil && failed == nil:
+			failed = err
 		case err != nil:
-			return queued, err
+			s.log.Error("hub: preview a pull request", "application", b.app.ID, "number", pr.Number, "error", err)
 		}
 		queued = append(queued, rows...)
 	}
-	return queued, nil
+	return queued, failed
 }
 
 // PreviewFilter narrows a list of previews by names or ids. An application needs its project and environment, and an

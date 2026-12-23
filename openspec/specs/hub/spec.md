@@ -339,8 +339,9 @@ Telegram SHALL call the bot API's `sendMessage`; email SHALL go out through the 
 over `net/smtp` with STARTTLS, or implicit TLS for `smtps://`. A delivery that fails SHALL be logged with the
 channel's name and recorded as `notification_failed` (warning, subject the channel's name) — never retried in
 v1; the next alert is what proves the channel works again. Neither the event, a test's result nor the log SHALL
-hold the channel's URL or token, or the receiver's answer beyond its status. A failure that is no refusal is told
-as "the delivery failed; the hub's log has the cause".
+hold the path or query of the channel's URL, its token, or the receiver's answer beyond its status; the log MAY name
+the host that was looked up or dialled. A URL that is not `http` or `https` with a host SHALL be told as not valid. A
+failure that is no refusal is told as "the delivery failed; the hub's log has the cause".
 
 #### Scenario: A channel's delivery fails
 - **WHEN** a notification delivery to an enabled channel fails
@@ -354,7 +355,7 @@ as "the delivery failed; the hub's log has the cause".
 
 #### Scenario: A receiver cannot be reached
 - **WHEN** the connection to a channel's URL is refused
-- **THEN** neither the event, the test result nor the log holds the URL or the token
+- **THEN** the event and the test result hold nothing of the URL, and the log holds neither its path nor the token
 
 ### Requirement: MACHINATOR_HUB_WEBHOOK creates an implicit default-webhook channel and route once
 
@@ -801,3 +802,11 @@ reporting". For any other failure they SHALL say in fixed words what failed, and
 #### Scenario: A named state
 - **WHEN** a runbook step names a host that does not exist
 - **THEN** the step's output says it was not found
+
+### Requirement: An SMTP URL that does not parse is refused without quoting it
+A `MACHINATOR_SMTP_URL` that is not a URL SHALL stop the hub at startup with a fixed sentence that says a password with
+special characters must be percent-encoded. The sentence MUST NOT hold any part of the value.
+
+#### Scenario: A password with a slash
+- **WHEN** the hub starts with a `MACHINATOR_SMTP_URL` whose password holds an unescaped `/`
+- **THEN** it does not start, and its error holds no part of the password

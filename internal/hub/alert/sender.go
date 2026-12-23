@@ -39,7 +39,7 @@ func postJSON(ctx context.Context, client *http.Client, url string, body any) er
 		return fmt.Errorf("alert: encode payload: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
-	if err != nil {
+	if err != nil || (req.URL.Scheme != "http" && req.URL.Scheme != "https") || req.URL.Host == "" {
 		// url.Parse quotes parts of what it rejects, so its own error is dropped.
 		return model.Refused(errors.New("alert: the channel's URL is not valid"))
 	}
@@ -56,7 +56,8 @@ func postJSON(ctx context.Context, client *http.Client, url string, body any) er
 }
 
 // transportCause is what of a failed request's error may be logged. A *url.Error holds the URL, and some of what it
-// wraps quotes the receiver's answer, so only errors that name neither are passed on.
+// wraps quotes the receiver's answer, so an error known to hold neither is passed on, and any other says why it is
+// left out. A failed dial or lookup names the channel's host, which is no secret.
 func transportCause(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
@@ -66,10 +67,11 @@ func transportCause(err error) error {
 	var certErr *tls.CertificateVerificationError
 	switch {
 	case errors.As(err, &netErr), errors.As(err, &certErr), errors.Is(err, context.DeadlineExceeded),
-		errors.Is(err, context.Canceled), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		errors.Is(err, context.Canceled), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
+		errors.Is(err, http.ErrSchemeMismatch):
 		return err
 	}
-	return errors.New("the answer could not be read")
+	return errors.New("the answer was not usable HTTP, or a redirect failed; the cause is left out, as it may quote the URL")
 }
 
 // webhookSender posts the whole Payload as JSON to cfg["url"] — the shape
@@ -143,7 +145,8 @@ func parseSMTPURL(raw string) (smtpConfig, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		// url.Parse quotes the URL, and parts of an unescaped password, so its error is dropped.
-		return smtpConfig{}, errors.New("alert: MACHINATOR_SMTP_URL is not a valid URL: percent-encode the password")
+		return smtpConfig{}, errors.New(
+			"alert: MACHINATOR_SMTP_URL is not a valid URL; a password with special characters must be percent-encoded")
 	}
 	var cfg smtpConfig
 	switch u.Scheme {

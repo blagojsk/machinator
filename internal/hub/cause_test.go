@@ -126,6 +126,36 @@ func TestADeployLogKeepsTheCauseOut(t *testing.T) {
 	withoutCause(t, failedDeployLog(t, f), "the deploy", "value_ciphertext", logs)
 }
 
+func TestAPreviewDeployLogKeepsTheCauseOut(t *testing.T) {
+	ctx := context.Background()
+	f := newPreviewFixture(t)
+	event := f.pullRequestEvent(5, "open", "five", sha("5"), "acme/shop", "main")
+	if _, err := f.hook(t, "pull_request", event); err != nil {
+		t.Fatalf("hook: %v", err)
+	}
+	pv := f.previews(t)[0]
+	first := f.settledPreview(t, pv, 1)[0]
+	f.quiesce()
+	logs := &syncBuffer{}
+	f.log = slog.New(slog.NewTextHandler(logs, nil))
+	storetest.Exec(t, f.st, `ALTER TABLE previews RENAME COLUMN removal_reason TO reason_gone`)
+	_, _, err := f.deployCommand(ctx, f.org, first)
+	if err == nil {
+		t.Fatal("deployCommand = nil, want the failed read")
+	}
+	withoutCause(t, f.storedText(err, "the deploy"), "the deploy", "removal_reason", logs)
+}
+
+func TestADatabaseThatCannotBeBroughtUpKeepsTheCauseOut(t *testing.T) {
+	f := newDBFixture(t)
+	logs := &syncBuffer{}
+	f.log = slog.New(slog.NewTextHandler(logs, nil))
+	f.startDatabase(context.Background(), model.Database{ID: "0badf00d", OrgID: f.orgID, HostID: f.host.ID,
+		Name: "app", Engine: "oddity"}, "shop", "production", f.host, "secret")
+	withoutCause(t, f.waitForEvent(t, "app", "could not be brought up").Message, "the database",
+		"no compose file for the engine", logs)
+}
+
 func TestADeployLogStillSaysWhyNoImageWasRecorded(t *testing.T) {
 	f, _ := causeDeployFixture(t)
 	builder := f.online(t, "builder")
@@ -296,6 +326,33 @@ func TestAPreviewThatFailsForNoRefusalIsNotRecordedAsSkipped(t *testing.T) {
 	}
 }
 
+// A pull request previewed for two applications: the first one's failure is returned, and the second is still made.
+func TestAFailedPreviewDoesNotStopTheNextApplications(t *testing.T) {
+	ctx := context.Background()
+	f := newPreviewFixture(t)
+	other, err := f.AddApplication(ctx, f.actor, model.Application{
+		ProjectID: f.app.ProjectID, EnvironmentID: f.app.EnvironmentID, Name: "zeta", Kind: model.KindCompose,
+		Hosts: []string{f.host.ID}, SourceID: f.src.ID, Source: f.app.Source})
+	if err != nil {
+		t.Fatalf("AddApplication: %v", err)
+	}
+	yes, host := true, f.host.ID
+	update := PreviewSettingsUpdate{Enabled: &yes, Host: &host}
+	if _, err := f.SetPreviewSettings(ctx, f.actor, other.ID, update); err != nil {
+		t.Fatalf("SetPreviewSettings: %v", err)
+	}
+	storetest.Exec(t, f.st,
+		`ALTER TABLE previews ADD CONSTRAINT refuse_first CHECK (base_application_id <> '`+f.app.ID+`')`)
+
+	_, err = f.hook(t, "pull_request", f.pullRequestEvent(8, "open", "eight", sha("8"), "acme/shop", "main"))
+	if err == nil || !strings.Contains(err.Error(), "refuse_first") {
+		t.Errorf("err = %v, want the first application's failure", err)
+	}
+	if got := f.previews(t); len(got) != 1 || got[0].BaseApplicationID != other.ID {
+		t.Errorf("previews = %+v, want the second application's", got)
+	}
+}
+
 // telegramTo sends what is meant for the bot API to a test server instead.
 type telegramTo struct{ base string }
 
@@ -366,7 +423,13 @@ func TestAFailedDeliveryHoldsNoChannelSecret(t *testing.T) {
 		{"slack refused", model.ChannelSlack, hook("webhook_url", down), "", "", fixed, "connection refused"},
 		{"discord refused", model.ChannelDiscord, hook("webhook_url", down), "", "", fixed, "connection refused"},
 		{"telegram refused", model.ChannelTelegram, bot, down, "", fixed, "connection refused"},
-		{"a garbled answer", model.ChannelWebhook, hook("url", garbled.URL), "", "", fixed, "could not be read"},
+		{"a garbled answer", model.ChannelWebhook, hook("url", garbled.URL), "", "", fixed, "may quote the URL"},
+		{"TLS spoken to a plain server", model.ChannelWebhook,
+			hook("url", "https://"+strings.TrimPrefix(garbled.URL, "http://")), "", "", fixed, "HTTP response to HTTPS client"},
+		{"a URL with no scheme", model.ChannelSlack, hook("webhook_url", "hooks.example.com"), "", "",
+			"alert: the channel's URL is not valid", "not valid"},
+		{"a URL with no host", model.ChannelWebhook, hook("url", "https://"), "", "",
+			"alert: the channel's URL is not valid", "not valid"},
 		{"a URL that does not parse", model.ChannelWebhook,
 			map[string]string{"url": "http://127.0.0.1:" + path + "/x"}, "", "",
 			"alert: the channel's URL is not valid", "not valid"},
