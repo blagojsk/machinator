@@ -66,7 +66,7 @@ func TestAChannelWithNoUsableRecipientIsRefused(t *testing.T) {
 func TestAnSMTPURLWithoutAHostOrAPortIsRefused(t *testing.T) {
 	for _, url := range []string{
 		"smtp://:25?from=a@example.com", "smtp://h?from=a@example.com", "smtp://h:?from=a@example.com",
-		"smtp://?from=a@example.com",
+		"smtp://?from=a@example.com", "smtp://::1:25?from=a@example.com", "smtp://h:25:25?from=a@example.com",
 	} {
 		if _, err := NewMailer(url); err == nil || !strings.Contains(err.Error(), "needs a host and a port") {
 			t.Errorf("NewMailer(%q) = %v, want it refused", url, err)

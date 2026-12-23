@@ -144,7 +144,7 @@ type smtpConfig struct {
 // guess about which of 587 or 465 was meant.
 //
 // No error quotes the URL: with an unescaped password, any part of it may be
-// the password. A path is refused, since it is what an unescaped slash leaves.
+// the password. A path other than / is refused, since it is what an unescaped slash leaves.
 func parseSMTPURL(raw string) (smtpConfig, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Path != "" && u.Path != "/") {
@@ -159,7 +159,7 @@ func parseSMTPURL(raw string) (smtpConfig, error) {
 	default:
 		return smtpConfig{}, errors.New("alert: MACHINATOR_SMTP_URL scheme must be smtp or smtps")
 	}
-	if u.Hostname() == "" || u.Port() == "" {
+	if host, port, err := net.SplitHostPort(u.Host); err != nil || host == "" || port == "" {
 		return smtpConfig{}, errors.New(
 			"alert: MACHINATOR_SMTP_URL needs a host and a port; " +
 				"a password with special characters must be percent-encoded")
