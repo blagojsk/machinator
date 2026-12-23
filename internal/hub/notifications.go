@@ -107,7 +107,7 @@ func (s *Service) TestChannel(ctx context.Context, p model.Principal, id int64) 
 	res := ChannelTestResult{OK: true}
 	if err := tester.SendTest(ctx, p.OrgID, id); err != nil {
 		res.OK = false
-		res.Error = err.Error()
+		res.Error = s.storedText(err, "the delivery", "channel", c.Name)
 	}
 	s.emit(ctx, p.OrgID, model.Event{
 		Kind:     model.EventAction,

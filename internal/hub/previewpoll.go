@@ -287,14 +287,8 @@ func (s *Service) pollErrorText(err error) string {
 		return ""
 	case errors.Is(err, store.ErrNotFound):
 		return "the git source cannot be read"
-	case IsRefusal(err), IsProviderOutage(err), IsPreviewInvalid(err):
-		return err.Error()
 	}
-	s.log.Error("hub: poll previews", "error", err)
-	if errors.Is(err, ErrGitHubApp) {
-		return "github app: github could not be reached or its answer could not be read"
-	}
-	return "the poll failed; the hub's log has the cause"
+	return s.storedText(err, "the poll")
 }
 
 // pollRepository lists one repository and reconciles what it finds. It returns the error that is written to the

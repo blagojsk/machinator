@@ -394,12 +394,19 @@ func (s *Service) createPreview(ctx context.Context, org *store.OrgStore, base m
 	if !settings.Enabled {
 		return nil, ErrPreviewsDisabled
 	}
-	name, err := s.previewName(ctx, org, base, kind, number, label)
-	if err != nil {
+	// A failure that is no refusal is the caller's to log and try again, never a recorded skip.
+	unmet := func(err error) ([]model.Deployment, error) {
+		if !isTold(err) {
+			return nil, err
+		}
 		return refuse(err, err.Error())
 	}
+	name, err := s.previewName(ctx, org, base, kind, number, label)
+	if err != nil {
+		return unmet(err)
+	}
 	if _, err := s.previewHost(ctx, org, settings.HostID); err != nil {
-		return refuse(err, err.Error())
+		return unmet(err)
 	}
 	env, err := s.previewEnvironment(ctx, org, base.ProjectID, actor)
 	if err != nil {

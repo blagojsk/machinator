@@ -554,7 +554,8 @@ func (s *Service) startBackup(ctx context.Context, orgID string, db model.Databa
 	org := s.st.Org(orgID)
 	host, cmd, err := s.backupCommand(ctx, org, db, row, model.BackupDatabase, false)
 	if err != nil {
-		s.finishBackup(ctx, orgID, db, row, model.BackupFailed, err.Error(), 0)
+		s.finishBackup(ctx, orgID, db, row, model.BackupFailed,
+			s.storedText(err, "the backup", "backup", row.ID), 0)
 		return
 	}
 	s.detach(ctx, func(ctx context.Context) {

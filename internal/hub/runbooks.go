@@ -358,7 +358,7 @@ func (s *Service) executeRunbookRun(ctx context.Context, queued model.RunbookRun
 			// The plumbing failed -- a host that is not polling, an
 			// application that is gone -- which is the step's own outcome
 			// and not a reason to lose the record of it.
-			res = model.CommandResult{OK: false, Output: err.Error()}
+			res = model.CommandResult{OK: false, Output: s.storedText(err, "the step", "run", run.ID)}
 		}
 		if _, err := org.AppendRunbookRunResult(ctx, run.ID, model.RunbookStepResult{
 			Step:       step,
