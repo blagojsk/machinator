@@ -66,7 +66,7 @@ func (o *OrgStore) AddGitSource(ctx context.Context, kind model.GitSourceKind, n
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("git source %q already exists", src.Name)
+			return model.Refused(fmt.Errorf("git source %q already exists", src.Name))
 		}
 		const q = `INSERT INTO git_sources (id, org_id, kind, name, config_ciphertext, public_key, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`
@@ -223,7 +223,7 @@ func (o *OrgStore) DeleteGitSource(ctx context.Context, id string) error {
 			return 0, err
 		}
 		if len(users) > 0 {
-			return 0, fmt.Errorf("it is still used by %s", strings.Join(users, ", "))
+			return 0, model.Refused(fmt.Errorf("it is still used by %s", strings.Join(users, ", ")))
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM git_sources WHERE org_id = $1 AND id = $2`, o.orgID, id)
 		return tag.RowsAffected(), err

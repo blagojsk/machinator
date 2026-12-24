@@ -9,3 +9,5 @@
 .vscode/
 /logs/
 /.tools/
+# Go counts an untracked file as a modified tree when it stamps a build.
+/.claude/worktrees/

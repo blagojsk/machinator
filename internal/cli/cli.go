@@ -22,11 +22,6 @@ import (
 	"github.com/blagojsk/machinator/internal/hub/store"
 )
 
-// version is overridden at build time by the Makefile:
-//
-//	go build -ldflags "-X github.com/blagojsk/machinator/internal/cli.version=v0.1.0"
-var version = "dev"
-
 // Program is the name the binary was invoked by; main sets it so usage and
 // messages match what the user typed.
 var Program = "machinator"

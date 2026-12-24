@@ -42,10 +42,10 @@ const (
 // host yet, and the deploy the hub queues next is what moves it on.
 func (o *OrgStore) AddDatabase(ctx context.Context, d model.Database, password string) (model.Database, error) {
 	if !d.Engine.Valid() {
-		return model.Database{}, fmt.Errorf("store: %q is not a database engine", d.Engine)
+		return model.Database{}, model.Refused(fmt.Errorf("store: %q is not a database engine", d.Engine))
 	}
 	if !model.ValidDatabaseName(d.Name) {
-		return model.Database{}, fmt.Errorf("store: %q is not a database name", d.Name)
+		return model.Database{}, model.Refused(fmt.Errorf("store: %q is not a database name", d.Name))
 	}
 	sealed, err := sealValue(o.st.secretsKey, o.orgID, password)
 	if err != nil {
@@ -74,7 +74,8 @@ func (o *OrgStore) AddDatabase(ctx context.Context, d model.Database, password s
 		return err
 	})
 	if err != nil {
-		return model.Database{}, fmt.Errorf("store: add database %q: %w", d.Name, err)
+		return model.Database{}, fmt.Errorf("store: add database %q: %w", d.Name,
+			nameTaken(err, "database %q already exists in this environment", d.Name))
 	}
 	return stored, nil
 }
@@ -251,7 +252,8 @@ func (o *OrgStore) AddStorageTarget(ctx context.Context, t model.StorageTarget, 
 		return err
 	})
 	if err != nil {
-		return model.StorageTarget{}, fmt.Errorf("store: add storage target %q: %w", t.Name, err)
+		return model.StorageTarget{}, fmt.Errorf("store: add storage target %q: %w", t.Name,
+			nameTaken(err, "storage target %q already exists", t.Name))
 	}
 	return stored, nil
 }
@@ -351,7 +353,7 @@ func (o *OrgStore) DeleteStorageTarget(ctx context.Context, id string) error {
 		return fmt.Errorf("%s: %w", subject, err)
 	}
 	if used > 0 {
-		return fmt.Errorf("%s: %d backup(s) and schedule(s) still name it", subject, used)
+		return model.Refused(fmt.Errorf("%s: %d backup(s) and schedule(s) still name it", subject, used))
 	}
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
 		tag, err := tx.Exec(ctx, `DELETE FROM storage_targets WHERE org_id = $1 AND id = $2`, o.orgID, id)
@@ -365,13 +367,13 @@ func (o *OrgStore) DeleteStorageTarget(ctx context.Context, id string) error {
 // changed, the history of it running did not.
 func (o *OrgStore) SetBackupSchedule(ctx context.Context, s model.BackupSchedule) (model.BackupSchedule, error) {
 	if s.EveryHours < 1 {
-		return model.BackupSchedule{}, fmt.Errorf("store: a backup schedule runs at least once every hour")
+		return model.BackupSchedule{}, model.Refused(fmt.Errorf("store: a backup schedule runs at least once every hour"))
 	}
 	if s.AtMinute < 0 || s.AtMinute > 59 {
-		return model.BackupSchedule{}, fmt.Errorf("store: %d is not a minute of the hour", s.AtMinute)
+		return model.BackupSchedule{}, model.Refused(fmt.Errorf("store: %d is not a minute of the hour", s.AtMinute))
 	}
 	if s.Keep < 1 {
-		return model.BackupSchedule{}, fmt.Errorf("store: a backup schedule keeps at least one backup")
+		return model.BackupSchedule{}, model.Refused(fmt.Errorf("store: a backup schedule keeps at least one backup"))
 	}
 	id, err := o.freeID(ctx, countBackupSchedule)
 	if err != nil {

@@ -130,7 +130,7 @@ func (t *toolset) createCloudCredential(ctx context.Context, _ *mcp.CallToolRequ
 	}
 	cred, err := t.svc.AddCloudCredential(ctx, t.caller(ctx), model.CloudProvider(in.Provider), in.Name, in.Token)
 	if err != nil {
-		return nil, model.CloudCredential{}, t.requestErr(err, fmt.Sprintf("cloud credential %q", in.Name))
+		return nil, model.CloudCredential{}, t.toolErr(err, fmt.Sprintf("cloud credential %q", in.Name))
 	}
 	return nil, cred, nil
 }

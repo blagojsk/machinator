@@ -238,10 +238,10 @@ func RuleMetricError(name string) error {
 		return nil
 	}
 	if slices.Contains(cumulativeCounters, name) {
-		return fmt.Errorf("%w: %s is a counter and a counter only rises, so a threshold on it would fire once and never "+
-			"clear", ErrInvalidRuleMetric, name)
+		return Refused(fmt.Errorf("%w: %s is a counter and a counter only rises, so a threshold on it would fire once "+
+			"and never clear", ErrInvalidRuleMetric, name))
 	}
-	return fmt.Errorf("%w: unknown metric %q", ErrInvalidRuleMetric, name)
+	return Refused(fmt.Errorf("%w: unknown metric %q", ErrInvalidRuleMetric, name))
 }
 
 // ErrInvalidRuleMetric is what a refused rule metric wraps.

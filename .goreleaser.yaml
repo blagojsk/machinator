@@ -12,8 +12,10 @@ builds:
       - CGO_ENABLED=0
     goos: [linux]
     goarch: [amd64, arm64]
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w -X github.com/blagojsk/machinator/internal/cli.version={{.Version}}
+      - -s -w
     # The Dockerfile COPYs dist/machinator-linux-<arch> by name, which is the
     # same layout `make linux` produces locally -- so this hook is the one
     # thing standing in for a bare `cp`: it puts the binary goreleaser just
@@ -21,6 +23,7 @@ builds:
     # `docker build` after a manual `make linux` both expect to find it.
     hooks:
       post:
+        - cmd: .github/scripts/check-build-info.sh {{ .Path }} {{ .Tag }}
         - cmd: cp {{ .Path }} dist/machinator-linux-{{ .Arch }}
 
   # darwin/arm64: a development target only -- there is no hub or agent
@@ -32,8 +35,13 @@ builds:
       - CGO_ENABLED=0
     goos: [darwin]
     goarch: [arm64]
+    flags:
+      - -trimpath
     ldflags:
-      - -s -w -X github.com/blagojsk/machinator/internal/cli.version={{.Version}}
+      - -s -w
+    hooks:
+      post:
+        - cmd: .github/scripts/check-build-info.sh {{ .Path }} {{ .Tag }}
 
 archives:
   - id: machinator

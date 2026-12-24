@@ -217,7 +217,7 @@ func TestAcceptedKeysReachTheObjectStore(t *testing.T) {
 			}
 			key := prefix + "hub-20261214T033007Z-v1.9.0.file-" + base + ".enc"
 			err := backup.NewClient(server.Client(), nil).Put(context.Background(), c.Storage(), key,
-				strings.NewReader(""), 0, strings.Repeat("0", 64))
+				strings.NewReader(""), 0, backup.NewHasher().Sums())
 			if err != nil {
 				t.Errorf("the object store client refused %q: %v", key, err)
 			}

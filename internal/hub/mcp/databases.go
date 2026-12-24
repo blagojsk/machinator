@@ -346,7 +346,7 @@ func (t *toolset) setBackupSchedule(ctx context.Context, _ *mcp.CallToolRequest,
 		EveryHours: in.EveryHours, AtMinute: in.AtMinute, Keep: in.Keep, TargetID: in.Target,
 	})
 	if err != nil {
-		return nil, model.BackupSchedule{}, t.requestErr(err, fmt.Sprintf("backup schedule of %q", in.Database))
+		return nil, model.BackupSchedule{}, t.toolErr(err, fmt.Sprintf("backup schedule of %q", in.Database))
 	}
 	return nil, stored, nil
 }
@@ -406,7 +406,7 @@ func (t *toolset) createStorageTarget(ctx context.Context, _ *mcp.CallToolReques
 		AccessKeyID: in.AccessKeyID, PathStyle: in.PathStyle,
 	}, in.SecretAccessKey)
 	if err != nil {
-		return nil, model.StorageTarget{}, t.requestErr(err, fmt.Sprintf("storage target %q", in.Name))
+		return nil, model.StorageTarget{}, t.toolErr(err, fmt.Sprintf("storage target %q", in.Name))
 	}
 	return nil, created, nil
 }
@@ -429,7 +429,7 @@ func (t *toolset) deleteStorageTarget(ctx context.Context, _ *mcp.CallToolReques
 		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("storage target %q", in.Target))
 	}
 	if err := t.svc.DeleteStorageTarget(ctx, t.caller(ctx), target.ID); err != nil {
-		return nil, struct{}{}, t.requestErr(err, fmt.Sprintf("storage target %q", in.Target))
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("storage target %q", in.Target))
 	}
 	return nil, struct{}{}, nil
 }

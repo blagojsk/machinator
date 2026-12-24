@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -132,7 +133,11 @@ func (s *Service) AddRoute(ctx context.Context, p model.Principal, r model.Route
 	org := s.org(p)
 	ch, err := org.ChannelByID(ctx, r.ChannelID)
 	if err != nil {
-		return model.Route{}, fmt.Errorf("channel %d: %w", r.ChannelID, err)
+		err = fmt.Errorf("channel %d: %w", r.ChannelID, err)
+		if errors.Is(err, store.ErrNotFound) {
+			err = model.Refused(err)
+		}
+		return model.Route{}, err
 	}
 	created, err := org.AddRoute(ctx, r)
 	if err != nil {

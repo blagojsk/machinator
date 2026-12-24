@@ -382,7 +382,8 @@ func (s *Service) resolveApplicationFields(ctx context.Context, p model.Principa
 		return model.Application{}, err
 	}
 	if a.BaseDir != "" && !model.ValidRepositoryPath(a.BaseDir) {
-		return model.Application{}, fmt.Errorf("base directory %q is not a path inside the repository", a.BaseDir)
+		return model.Application{}, model.Refused(
+			fmt.Errorf("base directory %q is not a path inside the repository", a.BaseDir))
 	}
 	paths := make([]string, 0, len(a.WatchPaths))
 	for _, watch := range a.WatchPaths {
@@ -390,7 +391,7 @@ func (s *Service) resolveApplicationFields(ctx context.Context, p model.Principa
 			continue
 		}
 		if !model.ValidRepositoryPath(watch) {
-			return model.Application{}, fmt.Errorf("watch path %q is not a path inside the repository", watch)
+			return model.Application{}, model.Refused(fmt.Errorf("watch path %q is not a path inside the repository", watch))
 		}
 		paths = append(paths, watch)
 	}
@@ -427,11 +428,11 @@ func checkBuildFields(a model.Application) error {
 		{"build directory", source.BuildDir},
 	} {
 		if path.value != "" && !model.ValidRepositoryPath(path.value) {
-			return fmt.Errorf("%s %q is not a path inside the repository", path.what, path.value)
+			return model.Refused(fmt.Errorf("%s %q is not a path inside the repository", path.what, path.value))
 		}
 	}
 	if source.Builder != "" && !model.ValidImageReference(source.Builder) {
-		return fmt.Errorf("builder %q is not an image reference", source.Builder)
+		return model.Refused(fmt.Errorf("builder %q is not an image reference", source.Builder))
 	}
 	return nil
 }

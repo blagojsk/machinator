@@ -82,10 +82,13 @@ type Provider interface {
 // Status is the HTTP status the provider answered with; Message is its own
 // error text, read out of its own error shape and never a raw response body,
 // which could carry more than the one field a caller is meant to see.
+// Unreadable marks an answer that is not what the provider documents, whatever
+// its status: the provider's failure, and not a refusal of the request.
 type Error struct {
-	Provider string
-	Status   int
-	Message  string
+	Provider   string
+	Status     int
+	Message    string
+	Unreadable bool
 }
 
 // Error satisfies the error interface.

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/cloud"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
@@ -98,24 +97,22 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 // assigns it. The switch is errors.Is throughout, per the sentinels Service
 // documents — never a string compared against err.Error().
 func (a *api) writeServiceError(w http.ResponseWriter, err error) {
-	a.writeMappedError(w, err, http.StatusInternalServerError)
+	a.writeMappedError(w, err, false)
 }
 
-// writeRequestError is writeServiceError for the handlers whose remaining
-// failure mode is the request rather than the hub — a blank name, a scope
-// that names nothing, an application kind that does not exist. Every sentinel
-// still answers the status it means; what is left is the caller's mistake and
-// is answered 400 with its own text, rather than the 500 a handler with no
-// such failure mode would be right to give.
+// writeRequestError is writeServiceError for the handlers whose request can be
+// refused: a blank name, a scope that names nothing, an application kind that
+// does not exist. A refusal is answered 400 with its own text; an error that is
+// neither a refusal nor a mapped sentinel is a logged 500, as everywhere.
 func (a *api) writeRequestError(w http.ResponseWriter, err error) {
-	a.writeMappedError(w, err, http.StatusBadRequest)
+	a.writeMappedError(w, err, true)
 }
 
-// writeMappedError is the one place a Service error becomes a status. The
-// fallback is what an error none of the sentinels match becomes, and it is
-// the only thing the two callers above differ in — so a sentinel added here
-// reaches both of them and there is no second list to keep in step.
-func (a *api) writeMappedError(w http.ResponseWriter, err error, fallback int) {
+// writeMappedError is the one place a Service error becomes a status. Whether
+// the request can be refused is the only thing the two callers above differ
+// in — so a sentinel added here reaches both of them and there is no second
+// list to keep in step.
+func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 	var planLimit *model.PlanLimitError
 	switch {
 	case errors.Is(err, context.Canceled):
@@ -176,7 +173,7 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, fallback int) {
 		writeError(w, http.StatusGatewayTimeout, err.Error())
 	case errors.Is(err, store.ErrNoSecretsKey):
 		// The two key failures are the deployment's mistake and not the
-		// caller's, whatever the fallback: a 400 saying the request was fine
+		// caller's, on either kind of request: a 400 saying the request was fine
 		// is no use to whoever sent it.
 		a.log.Error("api: no secrets key configured", "error", err)
 		writeError(w, http.StatusInternalServerError, "no secrets key configured")
@@ -187,12 +184,12 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, fallback int) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, store.ErrCloudCredentialInUse):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case isProviderOutage(err):
+	case hub.IsProviderOutage(err):
 		// A provider's own 429 or 5xx is not the caller's mistake -- unlike
-		// the 4xx a bad region or size id gets, which is left to the default
-		// below -- so it is answered as an upstream failure a caller may
-		// retry, never as the 400 that would tell them their request was
-		// wrong when the provider is what struggled.
+		// the 4xx a bad region or size id gets, which is a refusal below --
+		// so it is answered as an upstream failure a caller may retry, never
+		// as the 400 that would tell them their request was wrong when the
+		// provider is what struggled.
 		writeError(w, http.StatusBadGateway, err.Error())
 	case errors.Is(err, store.ErrRunbookInFlight):
 		// The plan is real and frozen while a run of it is outstanding:
@@ -217,23 +214,12 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, fallback int) {
 		errors.Is(err, model.ErrInvalidRunbook), errors.Is(err, model.ErrInvalidSnooze),
 		errors.Is(err, model.ErrInvalidEngine):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case fallback == http.StatusInternalServerError:
+	case request && hub.IsRefusal(err):
+		writeError(w, http.StatusBadRequest, err.Error())
+	default:
 		a.log.Error("api: internal error", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
-	default:
-		writeError(w, fallback, err.Error())
 	}
-}
-
-// isProviderOutage reports whether err is a [cloud.Error] the provider
-// itself answered with a rate limit or a server failure -- as opposed to
-// one rejecting the request's own content, such as an unknown region.
-func isProviderOutage(err error) bool {
-	var cerr *cloud.Error
-	if !errors.As(err, &cerr) {
-		return false
-	}
-	return cerr.Status == http.StatusTooManyRequests || cerr.Status >= http.StatusInternalServerError
 }
 
 // resolveHost turns the {host} path value into a model.Host, writing the

@@ -3,6 +3,8 @@ package hubbackup
 import (
 	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/base64"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -81,6 +83,11 @@ func (s *fakeStore) serve(w http.ResponseWriter, r *http.Request) {
 		_ = xml.NewEncoder(w).Encode(res)
 	case r.Method == http.MethodPut:
 		body, _ := io.ReadAll(r.Body)
+		if sum := md5.Sum(body); r.Header.Get("Content-Md5") != base64.StdEncoding.EncodeToString(sum[:]) {
+			// What a bucket with object lock does.
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		s.objects[key] = body
 	case r.Method == http.MethodGet:
 		body, ok := s.objects[key]

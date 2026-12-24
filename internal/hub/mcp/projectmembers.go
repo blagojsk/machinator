@@ -45,7 +45,7 @@ func (t *toolset) grantProjectAccess(ctx context.Context, _ *mcp.CallToolRequest
 	}
 	grant, _, err := t.svc.GrantProjectAccess(ctx, t.caller(ctx), in.Project, in.User, in.Role)
 	if err != nil {
-		return nil, model.ProjectMember{}, t.requestErr(err, fmt.Sprintf("project %q", in.Project))
+		return nil, model.ProjectMember{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
 	}
 	return nil, grant, nil
 }
@@ -65,7 +65,7 @@ func (t *toolset) revokeProjectAccess(ctx context.Context, _ *mcp.CallToolReques
 		return nil, struct{}{}, err
 	}
 	if err := t.svc.RevokeProjectAccess(ctx, t.caller(ctx), in.Project, in.User); err != nil {
-		return nil, struct{}{}, t.requestErr(err, fmt.Sprintf("project %q", in.Project))
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
 	}
 	return nil, struct{}{}, nil
 }

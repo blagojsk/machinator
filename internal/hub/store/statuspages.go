@@ -44,6 +44,7 @@ func (o *OrgStore) AddStatusPage(ctx context.Context, p model.StatusPage) (model
 		return insertStatusPageChecks(ctx, tx, o.orgID, id, p.Checks)
 	})
 	if err != nil {
+		err = nameTaken(err, "status page %q already exists", p.Slug)
 		return model.StatusPage{}, fmt.Errorf("store: add status page %q: %w", p.Slug, err)
 	}
 	return o.StatusPageByID(ctx, id)
@@ -95,6 +96,7 @@ func (o *OrgStore) UpdateStatusPage(ctx context.Context, id int64, p model.Statu
 		return replaceStatusPageChecks(ctx, tx, o.orgID, id, p.Checks)
 	})
 	if err != nil {
+		err = nameTaken(err, "status page %q already exists", p.Slug)
 		return model.StatusPage{}, fmt.Errorf("store: update status page %d: %w", id, err)
 	}
 	return o.StatusPageByID(ctx, id)
@@ -183,7 +185,7 @@ func (o *OrgStore) slugAvailable(ctx context.Context, slug string, excludeID int
 		return fmt.Errorf("check slug %q: %w", slug, err)
 	}
 	if taken > 0 {
-		return fmt.Errorf("status page %q already exists", slug)
+		return model.Refused(fmt.Errorf("status page %q already exists", slug))
 	}
 	return nil
 }
@@ -283,11 +285,11 @@ func (a *AcrossStore) StatusPageAcrossOrganizations(ctx context.Context, id int6
 func validateStatusPage(p model.StatusPage) error {
 	switch {
 	case p.Slug == "":
-		return errors.New("store: status page slug is required")
+		return model.Refused(errors.New("store: status page slug is required"))
 	case !slugPattern.MatchString(p.Slug):
-		return errors.New("store: status page slug must be lowercase letters, digits and hyphens")
+		return model.Refused(errors.New("store: status page slug must be lowercase letters, digits and hyphens"))
 	case p.Title == "":
-		return errors.New("store: status page title is required")
+		return model.Refused(errors.New("store: status page title is required"))
 	}
 	return nil
 }
@@ -306,7 +308,7 @@ func checksExist(ctx context.Context, tx pgx.Tx, orgID string, ids []int64) erro
 	seen := make(map[int64]bool, len(ids))
 	for _, id := range ids {
 		if seen[id] {
-			return fmt.Errorf("store: check %d is listed twice", id)
+			return model.Refused(fmt.Errorf("store: check %d is listed twice", id))
 		}
 		seen[id] = true
 	}
@@ -316,7 +318,7 @@ func checksExist(ctx context.Context, tx pgx.Tx, orgID string, ids []int64) erro
 		return fmt.Errorf("store: verify checks: %w", err)
 	}
 	if found != len(ids) {
-		return errors.New("store: one or more checks do not exist")
+		return model.Refused(errors.New("store: one or more checks do not exist"))
 	}
 	return nil
 }

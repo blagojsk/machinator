@@ -33,15 +33,15 @@ func (o *OrgStore) AddAlertRule(ctx context.Context, r model.AlertRule) (model.A
 	r.Name = strings.TrimSpace(r.Name)
 	switch {
 	case r.Name == "":
-		return model.AlertRule{}, errors.New("store: alert rule name is required")
+		return model.AlertRule{}, model.Refused(errors.New("store: alert rule name is required"))
 	case !model.ValidRuleMetric(r.Metric):
 		return model.AlertRule{}, fmt.Errorf("store: alert rule %q: %w", r.Name, model.RuleMetricError(r.Metric))
 	case !validOps[r.Op]:
-		return model.AlertRule{}, fmt.Errorf("store: unknown op %q", r.Op)
+		return model.AlertRule{}, model.Refused(fmt.Errorf("store: unknown op %q", r.Op))
 	case !validSeverities[r.Severity]:
-		return model.AlertRule{}, fmt.Errorf("store: unknown severity %q", r.Severity)
+		return model.AlertRule{}, model.Refused(fmt.Errorf("store: unknown severity %q", r.Severity))
 	case r.ForSeconds < 0:
-		return model.AlertRule{}, errors.New("store: for_seconds cannot be negative")
+		return model.AlertRule{}, model.Refused(errors.New("store: for_seconds cannot be negative"))
 	}
 	r.OrgID = o.orgID
 	id, err := o.st.freeID(ctx, `SELECT COUNT(*) FROM alert_rules WHERE id = $1`)
@@ -67,7 +67,7 @@ func (o *OrgStore) AddAlertRule(ctx context.Context, r model.AlertRule) (model.A
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("alert rule %q already exists", r.Name)
+			return model.Refused(fmt.Errorf("alert rule %q already exists", r.Name))
 		}
 		const q = `INSERT INTO alert_rules (id, org_id, name, host_id, metric, op, threshold, for_seconds,
 			severity, enabled, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
@@ -76,6 +76,7 @@ func (o *OrgStore) AddAlertRule(ctx context.Context, r model.AlertRule) (model.A
 		return err
 	})
 	if err != nil {
+		err = nameTaken(err, "alert rule %q already exists", r.Name)
 		return model.AlertRule{}, fmt.Errorf("store: add alert rule %q: %w", r.Name, err)
 	}
 	return r, nil

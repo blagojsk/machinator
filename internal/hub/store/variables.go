@@ -21,15 +21,15 @@ const variableColumns = `id, org_id, scope, scope_id, name, value_ciphertext, se
 // [model.Redacted] -- see ListVariables.
 func (o *OrgStore) SetVariable(ctx context.Context, v model.Variable) (model.Variable, error) {
 	if !v.Scope.Valid() {
-		return model.Variable{}, fmt.Errorf("store: %q is not a variable scope", v.Scope)
+		return model.Variable{}, model.Refused(fmt.Errorf("store: %q is not a variable scope", v.Scope))
 	}
 	if v.Scope == model.OrganizationScope {
 		v.ScopeID = ""
 	} else if v.ScopeID == "" {
-		return model.Variable{}, fmt.Errorf("store: a %s variable needs the %s it is set on", v.Scope, v.Scope)
+		return model.Variable{}, model.Refused(fmt.Errorf("store: a %s variable needs the %s it is set on", v.Scope, v.Scope))
 	}
 	if !model.ValidVariableName(v.Name) {
-		return model.Variable{}, fmt.Errorf("store: %q is not a variable name", v.Name)
+		return model.Variable{}, model.Refused(fmt.Errorf("store: %q is not a variable name", v.Name))
 	}
 	sealed, err := sealValue(o.st.secretsKey, o.orgID, v.Value)
 	if err != nil {

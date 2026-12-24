@@ -20,7 +20,7 @@ const channelColumns = `id, org_id, name, kind, config, enabled, created_at`
 func (o *OrgStore) AddChannel(ctx context.Context, c model.Channel) (model.Channel, error) {
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" {
-		return model.Channel{}, errors.New("store: channel name is required")
+		return model.Channel{}, model.Refused(errors.New("store: channel name is required"))
 	}
 	if err := c.ValidateConfig(); err != nil {
 		return model.Channel{}, fmt.Errorf("store: %w", err)
@@ -36,7 +36,7 @@ func (o *OrgStore) AddChannel(ctx context.Context, c model.Channel) (model.Chann
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("channel %q already exists", c.Name)
+			return model.Refused(fmt.Errorf("channel %q already exists", c.Name))
 		}
 		created := o.st.now()
 		const q = `INSERT INTO channels (org_id, name, kind, config, enabled, created_at)
@@ -48,6 +48,7 @@ func (o *OrgStore) AddChannel(ctx context.Context, c model.Channel) (model.Chann
 		return nil
 	})
 	if err != nil {
+		err = nameTaken(err, "channel %q already exists", c.Name)
 		return model.Channel{}, fmt.Errorf("store: add channel %q: %w", c.Name, err)
 	}
 	return c, nil

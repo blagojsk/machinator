@@ -56,17 +56,19 @@ func NewClient(h *http.Client, now func() time.Time) *Client {
 	return &Client{http: h, now: now}
 }
 
-// Put writes one object. body is read exactly once, sha256hex is the hash of
-// what it will produce, and size is how many bytes that is -- both computed
+// Put writes one object. body is read exactly once, sums are the digests of
+// what it will produce, and size is how many bytes that is -- all computed
 // while the dump was spooled, so nothing here has to hold the object in
 // memory to sign it.
-func (c *Client) Put(ctx context.Context, t model.BackupStorage, key string, body io.Reader, size int64, sha256hex string) error {
+func (c *Client) Put(ctx context.Context, t model.BackupStorage, key string, body io.Reader, size int64,
+	sums Sums) error {
 	req, err := c.request(ctx, t, http.MethodPut, key, body)
 	if err != nil {
 		return err
 	}
 	req.ContentLength = size
-	resp, err := c.send(req, t, sha256hex)
+	req.Header.Set("Content-MD5", sums.MD5)
+	resp, err := c.send(req, t, sums.SHA256)
 	if err != nil {
 		return err
 	}

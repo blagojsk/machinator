@@ -143,7 +143,7 @@ func (t *toolset) createTunnelCredential(ctx context.Context, _ *mcp.CallToolReq
 	cred, err := t.svc.AddTunnelCredential(ctx, t.caller(ctx),
 		model.TunnelProvider(in.Provider), in.Name, in.AccountID, in.ZoneID, in.Token)
 	if err != nil {
-		return nil, model.TunnelCredential{}, t.requestErr(err, fmt.Sprintf("tunnel credential %q", in.Name))
+		return nil, model.TunnelCredential{}, t.toolErr(err, fmt.Sprintf("tunnel credential %q", in.Name))
 	}
 	return nil, cred, nil
 }
@@ -162,7 +162,7 @@ func (t *toolset) deleteTunnelCredential(ctx context.Context, _ *mcp.CallToolReq
 		return nil, struct{}{}, err
 	}
 	if err := t.svc.DeleteTunnelCredential(ctx, t.caller(ctx), in.Credential); err != nil {
-		return nil, struct{}{}, t.requestErr(err, fmt.Sprintf("tunnel credential %q", in.Credential))
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("tunnel credential %q", in.Credential))
 	}
 	return nil, struct{}{}, nil
 }

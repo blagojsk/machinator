@@ -23,10 +23,9 @@ func (s *Service) Releases(ctx context.Context) ([]model.Release, error) {
 	}
 	out := make([]model.Release, 0, len(versions))
 	for _, v := range versions {
-		// s.version is stamped from goreleaser's bare {{.Version}} in a
-		// released binary and carries no "v"; v is a GitHub tag and always
-		// does. Normalized on both sides, or a hub running the very release
-		// it lists would never mark it Current.
+		// s.version carries no "v" and v, a GitHub tag, always does.
+		// Normalized on both sides, or a hub running the very release it
+		// lists would never mark it Current.
 		current := s.version != "" && model.NormalizeVersion(v) == model.NormalizeVersion(s.version)
 		out = append(out, model.Release{Version: v, Current: current})
 	}

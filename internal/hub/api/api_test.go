@@ -1296,9 +1296,8 @@ func TestListReleasesMarksCurrent(t *testing.T) {
 
 // TestListReleasesMarksCurrentAcrossVersionPrefix is TestListReleasesMarksCurrent
 // with the mismatch a real release build actually has: GitHub's tags carry a
-// "v" (fakeReleases.versions, same as above), but goreleaser's bare
-// {{.Version}} is what ends up stamped into the running hub, with no "v" at
-// all. Current has to still find the match.
+// "v" (fakeReleases.versions, same as above), but the running hub's own
+// version has no "v" at all. Current has to still find the match.
 func TestListReleasesMarksCurrentAcrossVersionPrefix(t *testing.T) {
 	fake := &fakeReleases{versions: []string{"v0.3.1", "v0.2.0"}}
 	h := newTestHub(t, func(c *hub.Config) { c.Releases = fake; c.Version = "0.2.0" })
@@ -1312,6 +1311,28 @@ func TestListReleasesMarksCurrentAcrossVersionPrefix(t *testing.T) {
 	}
 	if releases[1].Version != "v0.2.0" || !releases[1].Current {
 		t.Errorf("releases[1] = %+v, want v0.2.0 marked current despite the hub's own bare version", releases[1])
+	}
+}
+
+// TestListReleasesMarksNothingCurrentOffATag is a hub built from something other than a clean tag: its version is
+// close to a release's but is not it.
+func TestListReleasesMarksNothingCurrentOffATag(t *testing.T) {
+	for _, version := range []string{"0.3.1+dirty", "0.3.2-0.20261222101500-0123456789ab",
+		"0.3.2-0.20261222101500-0123456789ab+dirty"} {
+		t.Run(version, func(t *testing.T) {
+			fake := &fakeReleases{versions: []string{"v0.3.1", "v0.2.0"}}
+			h := newTestHub(t, func(c *hub.Config) { c.Releases = fake; c.Version = version })
+
+			releases := decode[[]model.Release](t, h.do("GET", "/api/releases", h.readToken, nil))
+			if len(releases) != 2 {
+				t.Fatalf("releases = %+v, want 2", releases)
+			}
+			for _, r := range releases {
+				if r.Current {
+					t.Errorf("%s is marked current on a hub running %s", r.Version, version)
+				}
+			}
+		})
 	}
 }
 

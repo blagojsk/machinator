@@ -38,7 +38,7 @@ func (o *OrgStore) AddApplicationTask(ctx context.Context, t model.ApplicationTa
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("task %q already exists on this application", t.Name)
+			return model.Refused(fmt.Errorf("task %q already exists on this application", t.Name))
 		}
 		const q = `INSERT INTO application_tasks
 			(id, org_id, application_id, name, service, argv, schedule, enabled, last_status, created_at)

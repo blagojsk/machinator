@@ -91,14 +91,16 @@ func (s *Service) getGitHub(ctx context.Context, token, path string, out any) (i
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	res, err := s.httpClient().Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%w: the request failed", ErrGitHubApp)
+		return 0, fmt.Errorf("%w: the request failed: %w", ErrGitHubApp, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return res.StatusCode, fmt.Errorf("%w: github answered %s", ErrGitHubApp, res.Status)
+		return res.StatusCode, githubAnswered(res.StatusCode,
+			fmt.Errorf("%w: github answered %s", ErrGitHubApp, res.Status))
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxPullBody)).Decode(out); err != nil {
-		return res.StatusCode, fmt.Errorf("%w: the answer is not what the API documents", ErrGitHubApp)
+		return res.StatusCode, fmt.Errorf("%w: the answer is not what the API documents: %w",
+			ErrGitHubApp, undecoded{err})
 	}
 	return res.StatusCode, nil
 }
@@ -107,7 +109,7 @@ func (s *Service) getGitHub(ctx context.Context, token, path string, out any) (i
 // the last page read was full, so the listing may be cut.
 func (s *Service) listOpenPullRequests(ctx context.Context, token, repository string) ([]pullRequest, bool, error) {
 	if !repositoryPattern.MatchString(repository) {
-		return nil, false, fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp)
+		return nil, false, model.Refused(fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp))
 	}
 	var out []pullRequest
 	for page := 1; page <= pollMaxPages; page++ {
@@ -131,7 +133,7 @@ func (s *Service) listOpenPullRequests(ctx context.Context, token, repository st
 func (s *Service) readPullRequestWith(ctx context.Context, token, repository string,
 	number int) (pr pullRequest, gone bool, err error) {
 	if !repositoryPattern.MatchString(repository) || number < 1 {
-		return pullRequest{}, false, fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp)
+		return pullRequest{}, false, model.Refused(fmt.Errorf("%w: the repository name is not usable", ErrGitHubApp))
 	}
 	var got githubPull
 	status, err := s.getGitHub(ctx, token, fmt.Sprintf("/repos/%s/pulls/%d", repository, number), &got)
@@ -268,21 +270,31 @@ func (s *Service) pollOrganization(ctx context.Context, org *store.OrgStore, app
 	}
 }
 
-// recordPoll writes the outcome of one repository's poll on the settings it covered. The text is the error's own,
-// which carries a status and never GitHub's body or a token.
+// recordPoll writes the outcome of one repository's poll on the settings it covered, where a member reads it. Only a
+// refusal or an outage keeps its own text; the cause of any other failure goes to the log.
 func (s *Service) recordPoll(ctx context.Context, org *store.OrgStore, bases []model.Application, pollErr error) {
-	text := ""
-	if pollErr != nil {
-		text = pollErr.Error()
-		if errors.Is(pollErr, store.ErrNotFound) {
-			text = "the git source cannot be read"
-		}
-	}
+	text := s.pollErrorText(pollErr)
 	for _, base := range bases {
 		if err := org.SetPreviewPoll(ctx, base.ID, s.now(), text); err != nil {
 			s.log.Error("hub: record a preview poll", "application", base.ID, "error", err)
 		}
 	}
+}
+
+func (s *Service) pollErrorText(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, store.ErrNotFound):
+		return "the git source cannot be read"
+	case IsRefusal(err), IsProviderOutage(err), IsPreviewInvalid(err):
+		return err.Error()
+	}
+	s.log.Error("hub: poll previews", "error", err)
+	if errors.Is(err, ErrGitHubApp) {
+		return "github app: github could not be reached or its answer could not be read"
+	}
+	return "the poll failed; the hub's log has the cause"
 }
 
 // pollRepository lists one repository and reconciles what it finds. It returns the error that is written to the

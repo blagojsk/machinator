@@ -3,8 +3,6 @@ package hubbackup
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -119,7 +117,7 @@ func spoolName(key string) string { return key[strings.LastIndex(key, "/")+1:] +
 type staged struct {
 	key, path string
 	size      int64
-	sum       string
+	sums      backup.Sums
 }
 
 // stage encrypts what write produces into a new spool file, sizing and hashing the ciphertext as it goes.
@@ -129,7 +127,7 @@ func (s *session) stage(key string, write func(w io.Writer) error) (staged, erro
 		return staged{}, err
 	}
 	defer f.Close()
-	h := sha256.New()
+	h := backup.NewHasher()
 	var n int64
 	counted := countingWriter{n: &n}
 	enc, err := NewEncrypter(io.MultiWriter(f, h, counted), s.pass, s.Random)
@@ -145,7 +143,7 @@ func (s *session) stage(key string, write func(w io.Writer) error) (staged, erro
 	if err := f.Sync(); err != nil {
 		return staged{}, fmt.Errorf("write the spool file: %w", err)
 	}
-	return staged{key: key, path: path, size: n, sum: hex.EncodeToString(h.Sum(nil))}, nil
+	return staged{key: key, path: path, size: n, sums: h.Sums()}, nil
 }
 
 type countingWriter struct{ n *int64 }
@@ -204,7 +202,7 @@ func (s *session) upload(ctx context.Context, st staged) error {
 		return err
 	}
 	defer f.Close()
-	return s.Client.Put(ctx, s.Config.Storage(), st.key, f, st.size, st.sum)
+	return s.Client.Put(ctx, s.Config.Storage(), st.key, f, st.size, st.sums)
 }
 
 // Backup dumps the hub's database, encrypts and checks it, uploads it with the named files and prunes old

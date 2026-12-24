@@ -32,15 +32,15 @@ func (o *OrgStore) AddCheck(ctx context.Context, c model.Check) (model.Check, er
 	c.URL = strings.TrimSpace(c.URL)
 	switch {
 	case c.Name == "":
-		return model.Check{}, errors.New("store: check name is required")
+		return model.Check{}, model.Refused(errors.New("store: check name is required"))
 	case c.URL == "":
-		return model.Check{}, errors.New("store: check url is required")
+		return model.Check{}, model.Refused(errors.New("store: check url is required"))
 	case c.IntervalSeconds < minCheckInterval:
-		return model.Check{}, fmt.Errorf("store: check interval must be at least %d seconds", minCheckInterval)
+		return model.Check{}, model.Refused(fmt.Errorf("store: check interval must be at least %d seconds", minCheckInterval))
 	case c.TimeoutSeconds < minCheckTimeout:
-		return model.Check{}, fmt.Errorf("store: check timeout must be at least %d second", minCheckTimeout)
+		return model.Check{}, model.Refused(fmt.Errorf("store: check timeout must be at least %d second", minCheckTimeout))
 	case c.TimeoutSeconds >= c.IntervalSeconds:
-		return model.Check{}, errors.New("store: check timeout must be shorter than its interval")
+		return model.Check{}, model.Refused(errors.New("store: check timeout must be shorter than its interval"))
 	}
 	c.OrgID = o.orgID
 	err := o.within(ctx, func(tx pgx.Tx) error {
@@ -53,7 +53,7 @@ func (o *OrgStore) AddCheck(ctx context.Context, c model.Check) (model.Check, er
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("check %q already exists", c.Name)
+			return model.Refused(fmt.Errorf("check %q already exists", c.Name))
 		}
 		const q = `INSERT INTO checks
 			(org_id, name, url, interval_seconds, timeout_seconds, expect_status, enabled, application_id)

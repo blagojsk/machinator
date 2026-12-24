@@ -37,7 +37,8 @@ func (o *OrgStore) AddRegistry(ctx context.Context, name string, cred model.Regi
 		return model.Registry{}, err
 	}
 	if !cred.Valid() {
-		return model.Registry{}, fmt.Errorf("store: %q is not a registry server, username and password", cred.Server)
+		return model.Registry{}, model.Refused(
+			fmt.Errorf("store: %q is not a registry server, username and password", cred.Server))
 	}
 	sealed, err := sealValue(o.st.secretsKey, o.orgID, cred.Password)
 	if err != nil {
@@ -60,7 +61,7 @@ func (o *OrgStore) AddRegistry(ctx context.Context, name string, cred model.Regi
 			return err
 		}
 		if taken > 0 {
-			return fmt.Errorf("registry %q already exists", reg.Name)
+			return model.Refused(fmt.Errorf("registry %q already exists", reg.Name))
 		}
 		const q = `INSERT INTO registries (id, org_id, name, server, username, secret_ciphertext, created_at)
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`
@@ -195,7 +196,7 @@ func (o *OrgStore) DeleteRegistry(ctx context.Context, id string) error {
 			return 0, err
 		}
 		if len(users) > 0 {
-			return 0, fmt.Errorf("it is still used by %s", strings.Join(users, ", "))
+			return 0, model.Refused(fmt.Errorf("it is still used by %s", strings.Join(users, ", ")))
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM registries WHERE org_id = $1 AND id = $2`, o.orgID, id)
 		return tag.RowsAffected(), err

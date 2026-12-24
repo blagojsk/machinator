@@ -55,11 +55,7 @@ func (a *api) createCleanupSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	created, err := a.svc.AddCleanupSchedule(r.Context(), principalFrom(r.Context()), host, sched)
 	if err != nil {
-		// AddCleanupSchedule's failures are all about the body the caller
-		// sent -- no kinds, an unknown one, an hours floor missed -- and none
-		// of them is one of Service's sentinels; see createCheck for the same
-		// reasoning.
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.writeRequestError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created)

@@ -68,8 +68,9 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 # Versioning
 
-- Never hand-edit `version` in `internal/cli`; the Makefile stamps it from the tag, and so will the release
-  workflow.
+- The version is Go's VCS stamp, read in `internal/cli` with `debug.ReadBuildInfo`: never set it with `-X` or by
+  hand. A release answers its tag without the `v`, and fails unless `go version -m` shows the tag, its commit, a
+  clean tree and `-trimpath` (`.github/scripts/check-build-info.sh`).
 
 # Style
 

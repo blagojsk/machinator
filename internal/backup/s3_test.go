@@ -227,7 +227,7 @@ func TestClientRoundTrip(t *testing.T) {
 	const key = "machinator/0a1b2c3d/4e5f6a7b/20250101T000000Z.dump.gz"
 	const body = "a dump"
 
-	if err := client.Put(ctx, storage, key, strings.NewReader(body), int64(len(body)), hashHex([]byte(body))); err != nil {
+	if err := client.Put(ctx, storage, key, strings.NewReader(body), int64(len(body)), sumsOf(body)); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if got := string(objects["/dumps/"+key]); got != body {
@@ -252,6 +252,43 @@ func TestClientRoundTrip(t *testing.T) {
 		if !strings.HasPrefix(a, "AWS4-HMAC-SHA256 Credential="+exampleKeyID+"/") {
 			t.Errorf("request %d (%s) was not signed: %q", i, methods[i], a)
 		}
+	}
+}
+
+// sumsOf is the digests of body as a caller takes them while it spools.
+func sumsOf(body string) Sums {
+	h := NewHasher()
+	_, _ = h.Write([]byte(body))
+	return h.Sums()
+}
+
+// TestPutSendsTheContentMD5 reads the request a store receives: a bucket with object lock refuses a PUT without
+// Content-MD5, and the value is checked against digests of the received bytes, not against the Hasher's.
+func TestPutSendsTheContentMD5(t *testing.T) {
+	t.Parallel()
+	var header http.Header
+	var received []byte
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		header = r.Header.Clone()
+		received, _ = io.ReadAll(r.Body)
+	}))
+	t.Cleanup(server.Close)
+
+	storage := model.BackupStorage{Endpoint: server.URL, Bucket: "dumps", PathStyle: true}
+	const body = "a dump"
+	err := NewClient(server.Client(), nil).Put(context.Background(), storage, "x", strings.NewReader(body),
+		int64(len(body)), sumsOf(body))
+	if err != nil {
+		t.Fatalf("Put: %v", err)
+	}
+	if got, want := header.Get("Content-Md5"), contentMD5(received); got != want {
+		t.Errorf("Content-MD5 = %q, want %q", got, want)
+	}
+	if got, want := header.Get("X-Amz-Content-Sha256"), hashHex(received); got != want {
+		t.Errorf("x-amz-content-sha256 = %q, want %q", got, want)
+	}
+	if auth := header.Get("Authorization"); !strings.Contains(auth, "SignedHeaders=content-md5;host;") {
+		t.Errorf("content-md5 is not signed: %q", auth)
 	}
 }
 

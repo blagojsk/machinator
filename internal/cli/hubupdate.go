@@ -87,10 +87,8 @@ func runHubUpdate(ctx context.Context, e env, args []string) error {
 	if !model.ValidVersion(resolved) {
 		return fmt.Errorf("hub update: %q is not a valid version", resolved)
 	}
-	// Normalized: resolved is a GitHub tag ("v0.3.1") and version is this
-	// binary's own goreleaser-stamped, "v"-less version when it was built
-	// as a release rather than with `make`, so the raw strings only agree
-	// by accident.
+	// Normalized: resolved is a GitHub tag ("v0.3.1") and version carries no
+	// "v". A pseudo-version or +dirty build equals no tag, so it updates.
 	if model.NormalizeVersion(resolved) == model.NormalizeVersion(version) {
 		fmt.Fprintf(e.stdout, "already running %s\n", version)
 		return nil

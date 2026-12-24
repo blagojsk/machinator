@@ -122,13 +122,22 @@ a second with `org add`. Management commands run the same way against a hand-run
 with the container's port published to the host.
 
 By hand instead of the installer: copy `deploy/compose.yml` and `deploy/compose.env.example` (as `.env`, edited —
-it needs at least a `POSTGRES_PASSWORD`) to `/opt/machinator`, then `docker compose up -d`; or run `machinator hub`
+it needs at least a `POSTGRES_PASSWORD` and a `POSTGRES_HUB_PASSWORD`, the second of letters, digits and `. _ ~ -`
+only) to `/opt/machinator`, then `docker compose up -d`; or run `machinator hub`
 directly as systemd unit `machinator-hub` (`deploy/machinator-hub.service`) against an `/etc/machinator/hub.env`
 made from `deploy/hub.env.example` (`MACHINATOR_DATABASE_URL` required) — either way, give the hub an ordinary
 PostgreSQL role rather than a superuser: PostgreSQL puts superusers outside row-level security, the second of
 the two things that keep one organization's rows away from another's. The hub checks this itself at startup and
 refuses to run as a superuser or a role with `BYPASSRLS`; `MACHINATOR_HUB_ALLOW_BYPASSRLS=1` overrides it, for a
 development database only.
+
+The Compose file does this itself. `POSTGRES_USER` is the image's superuser, which the backup dumps as; the
+`db-role` service runs on every `up`, creates `machinator_hub` (neither a superuser nor `BYPASSRLS`), makes it the
+database's owner and hands it whatever the superuser owns in the schema, and the hub connects as that role. A
+Compose install from before `db-role` is repaired by running the installer again with the flags it was first given,
+which adds `POSTGRES_HUB_PASSWORD` to its `.env` and keeps every line you added; by hand, copy the new
+`compose.yml`, add that line and run `docker compose up -d`. Until the line is there compose refuses every command
+on the file, the backup's included.
 
 ### Project access
 
@@ -357,7 +366,8 @@ or as `postgres` on the host (`local`). Each dump is encrypted as it is written,
 `<prefix>hub-<UTC stamp>-<version>.dump.enc`, and objects of that shape older than `MACHINATOR_HUB_BACKUP_KEEP` are
 pruned. No copy stays on the host. A credential that can write and list but not delete works: a failed prune is
 reported and does not fail the run, and the bucket's own lifecycle rule can expire the dumps. A bucket with object
-lock is not supported yet.
+lock works, every upload carrying `Content-MD5`; such a bucket is versioned, so a prune only hides a dump, and a
+lifecycle rule that expires noncurrent versions is what removes it once its retention has passed.
 
 **What is backed up, and what is not.** The database, and every file listed in `MACHINATOR_HUB_BACKUP_FILES`, each
 under the dump's own stamp as `...file-<base name>.enc`. List the file that holds `MACHINATOR_SECRETS_KEY`: the
@@ -397,8 +407,11 @@ docker compose -f /opt/machinator/compose.yml exec -T db createdb -U machinator 
 machinator hub restore | docker compose -f /opt/machinator/compose.yml exec -T db \
   pg_restore -U machinator --no-owner --no-privileges -d machinator
 machinator hub restore --file .env > /opt/machinator/.env    # on a new host; chmod 0600 it
-docker compose -f /opt/machinator/compose.yml start hub
+docker compose -f /opt/machinator/compose.yml up -d
 ```
+
+The restore leaves the superuser owning every table; `up -d` runs `db-role` before the hub, which hands them back
+to the hub's role.
 
 **Restoring, local.** The dump names the role that owns the tables, and it has to exist on the new server first:
 
@@ -1170,7 +1183,7 @@ it before it holds a token — no generated client ships with machinator itself.
 
 ```bash
 make test           # go vet, then go test -race; starts a PostgreSQL 18 container for the tests on first run
-make build          # ./machinator with the version stamped from git
+make build          # ./machinator, versioned by Go from the checkout
 make install-check  # deploy/install.sh still matches the unit file and the compose file it copies
 make specs-check    # every openspec spec and change validates, and no line is over 120 columns
 ```

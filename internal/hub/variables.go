@@ -206,7 +206,7 @@ func (s *Service) checkVariableScope(ctx context.Context, p model.Principal, sco
 	case model.ApplicationScope:
 		return s.mayOperateApplication(ctx, p, scopeID)
 	}
-	return fmt.Errorf("%q is not a variable scope", scope)
+	return model.Refused(fmt.Errorf("%q is not a variable scope", scope))
 }
 
 // kindOfVariable is the word an event uses for one, so a reader of the log

@@ -277,9 +277,17 @@ PUT-Object vectors, because a signature is either exactly right or useless and n
 A target SHALL be addressed path-style or virtual-host, and a key SHALL be escaped to S3's rule rather than
 `net/url`'s — `$` has to reach the signature as `%24`.
 
+Every PUT SHALL carry `Content-MD5`, the base64 MD5 of the object's bytes, among its signed headers: a bucket with
+object lock refuses an upload without a digest. The digest SHALL be taken as the object is spooled, not by reading it
+a second time.
+
 #### Scenario: A key containing a dollar sign is signed
 - **WHEN** an object key containing `$` is signed for a PUT or GET
 - **THEN** it SHALL be escaped as `%24`, per S3's own escaping rule and not `net/url`'s
+
+#### Scenario: An upload carries its digest
+- **WHEN** an object is PUT
+- **THEN** the request SHALL carry `Content-MD5` of the bytes it sends, named in `SignedHeaders`
 
 ### Requirement: A minute ticker queues due schedules and prunes backups past their keep count
 

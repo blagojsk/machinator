@@ -101,7 +101,7 @@ The dump SHALL be PUT with `internal/backup.Client`, under
 `<prefix>hub-<UTC yyyymmddTHHMMSSZ>-<version>.dump.enc`
 
 where the prefix is `MACHINATOR_HUB_BACKUP_PREFIX` and the version is that of the binary taking the dump, the
-`v1.9.0` of `machinator version`'s `machinator v1.9.0`, with every byte outside `[A-Za-z0-9._-]` written as
+`1.9.0` of `machinator version`'s `machinator 1.9.0`, with every byte outside `[A-Za-z0-9._-]` written as
 `_`. The stamp is the time the run started. Under Compose the binary on the host may be older than the hub's
 image; the release that wrote the schema is then the `MACHINATOR_VERSION` of the `.env` uploaded beside the
 dump, and the README says so. The storage is
@@ -113,9 +113,9 @@ On success the command SHALL print one line on standard output,
 
 #### Scenario: A backup completes
 
-- **WHEN** a run started at 2026-12-14 03:30:07 UTC by version `v1.9.0` with the default prefix succeeds
-- **THEN** the object `machinator-hub/hub-20261214T033007Z-v1.9.0.dump.enc` exists
-- **AND** standard output is `hub backup: machinator-hub/hub-20261214T033007Z-v1.9.0.dump.enc (<size> bytes)
+- **WHEN** a run started at 2026-12-14 03:30:07 UTC by version `1.9.0` with the default prefix succeeds
+- **THEN** the object `machinator-hub/hub-20261214T033007Z-1.9.0.dump.enc` exists
+- **AND** standard output is `hub backup: machinator-hub/hub-20261214T033007Z-1.9.0.dump.enc (<size> bytes)
   uploaded`
 
 #### Scenario: A failed upload fails the run
@@ -208,7 +208,7 @@ no `MACHINATOR_SECRETS_KEY` is set, as the `variables` spec already has it.
 
 #### Scenario: A key outside the prefix is refused
 
-- **WHEN** `machinator hub restore --key other/hub-20261214T033007Z-v1.9.0.dump.enc` runs with the default
+- **WHEN** `machinator hub restore --key other/hub-20261214T033007Z-1.9.0.dump.enc` runs with the default
   prefix
 - **THEN** the command exits non-zero and the object store receives no request
 
@@ -323,3 +323,15 @@ this.
 - **WHEN** `deploy/install.sh hub --with-backup` runs on a host that already has
   `/etc/machinator/hub-backup.key`
 - **THEN** the file is unchanged
+
+### Requirement: A dump can be written to a bucket with object lock
+
+Every object the hub's backup uploads SHALL carry `Content-MD5` (`databases` spec), so a bucket with object lock
+accepts it. Pruning SHALL stay a DELETE that names no version: on such a bucket, which is versioned, it hides the
+object and removes no locked version, and the README SHALL say that expiring old versions is the bucket's own
+lifecycle rule.
+
+#### Scenario: A backup to a locked bucket
+
+- **WHEN** `machinator hub backup` runs against a store that refuses a PUT without a digest
+- **THEN** every object is uploaded and the command exits zero
