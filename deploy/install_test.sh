@@ -220,7 +220,8 @@ undo_install
 base="sh $REMOTE_REPO/deploy/install.sh agent --source http://127.0.0.1:$PORT --version $REL_VERSION --hub http://x"
 env_file=/etc/machinator/agent.env
 unit=/etc/systemd/system/machinator-agent.service
-nothing_written="! id $WATCHER >/dev/null 2>&1 && ! test -e /etc/machinator && ! test -e /usr/local/bin/machinator && ! test -e $unit"
+nothing_written="! id $WATCHER >/dev/null 2>&1 && ! test -e /etc/machinator &&
+	! test -e /usr/local/bin/machinator && ! test -e $unit"
 # refused STATUS MESSAGE ARGS: an install that exits STATUS saying MESSAGE, on a machine with nothing installed.
 refused() {
 	check "refused: $3" bash -c "
