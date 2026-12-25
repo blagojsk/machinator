@@ -61,6 +61,9 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	}
 	monitorOnly := fs.Bool("monitor-only", monitorOnlyDefault,
 		"refuse every command but the log kinds (MACHINATOR_AGENT_MONITOR_ONLY)")
+	actUnits := fs.String("act-units", envOr("MACHINATOR_AGENT_ACT_UNITS", ""),
+		"comma-separated exact unit names a monitor-only agent may start, stop and restart "+
+			"(MACHINATOR_AGENT_ACT_UNITS)")
 
 	rest, err := parseArgs(fs, args)
 	if err != nil {
@@ -88,6 +91,15 @@ func runAgent(ctx context.Context, e env, args []string) error {
 		return usagef(fs.Usage, "--timers: %v", err)
 	}
 
+	actSpecs, err := collect.ParseActUnits(*actUnits)
+	if err != nil {
+		return usagef(fs.Usage, "--act-units (MACHINATOR_AGENT_ACT_UNITS): %v", err)
+	}
+	if len(actSpecs) > 0 && !*monitorOnly {
+		return usagef(fs.Usage, "--act-units (MACHINATOR_AGENT_ACT_UNITS) %q needs --monitor-only "+
+			"(MACHINATOR_AGENT_MONITOR_ONLY=true)", *actUnits)
+	}
+
 	certSpecs, err := collect.ParseCerts(*certs)
 	if err != nil {
 		return usagef(fs.Usage, "--certs: %v", err)
@@ -110,6 +122,7 @@ func runAgent(ctx context.Context, e env, args []string) error {
 		Systemd: systemdAdapter{collect.NewSystemdWith(collect.ExecRunner{},
 			collect.SystemdOptions{Units: globs, Timers: timerSpecs, Logger: logger, CgroupPath: ownCgroup})},
 		MonitorOnly: *monitorOnly,
+		ActUnits:    actSpecs,
 		Certs:       collect.NewCertificates(certSpecs, nil, nil, nil),
 		// The same ExecRunner the systemd collector uses: git and docker
 		// compose are external commands like systemctl, and one os/exec

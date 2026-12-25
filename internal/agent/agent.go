@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -235,6 +236,8 @@ type Collectors struct {
 	Engines EnginesCollector
 	// MonitorOnly makes Execute and the streaming path refuse every command kind except the four log kinds.
 	MonitorOnly bool
+	// ActUnits are the exact units a monitor-only agent may still start, stop and restart.
+	ActUnits []string
 }
 
 // Tunables below are overridden by tests through package variables rather
@@ -1170,6 +1173,10 @@ func refuseMonitorOnly(c Collectors, cmd model.Command) *model.CommandResult {
 	switch cmd.Kind {
 	case model.UnitLogs, model.ContainerLogs, model.StreamUnitLogs, model.StreamContainerLogs:
 		return nil
+	case model.RestartUnit, model.StartUnit, model.StopUnit:
+		if slices.Contains(c.ActUnits, cmd.Target) {
+			return nil
+		}
 	}
 	return &model.CommandResult{ID: cmd.ID, Error: errMonitorOnly, FinishedAt: time.Now()}
 }

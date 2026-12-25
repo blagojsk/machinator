@@ -74,6 +74,23 @@ func ParseUnitGlobs(list string) ([]string, error) {
 	return globs, nil
 }
 
+// ParseActUnits splits a comma-separated list of the exact unit names a monitor-only agent may act on. A name that
+// model.ValidName refuses, a glob among them, or one that is not a service is an error naming it.
+func ParseActUnits(list string) ([]string, error) {
+	var units []string
+	for _, u := range strings.Split(list, ",") {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			continue
+		}
+		if !model.ValidName(u) || !strings.HasSuffix(u, ".service") {
+			return nil, fmt.Errorf("%q is not an exact unit name ending in .service", u)
+		}
+		units = append(units, u)
+	}
+	return units, nil
+}
+
 // ParseTimers splits a comma-separated list of name.timer=maxage entries. A bare name means DefaultTimerMaxAge.
 func ParseTimers(list string) ([]TimerSpec, error) {
 	var specs []TimerSpec
