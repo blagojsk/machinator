@@ -27,7 +27,7 @@ sparing. Nothing in section 1 connects to a host.
       actor and holds neither the token nor its hash, a failed rotation leaving none; an unknown host, another
       organization's host and an SSH host; and by an `internal/hub` `httptest` case in which a report with the old token
       is answered 401 and one with the new token is accepted, the host's id unchanged.
-- [ ] 1.3 `deploy/install.sh agent`: `--no-start`, and the agent token optional in `--token` and `--env-file` as the
+- [x] 1.3 `deploy/install.sh agent`: `--no-start`, and the agent token optional in `--token` and `--env-file` as the
       `agent` delta says, with the token choice in one function, `resolve_agent_token CONFIG_DIR TOKEN NO_START`; the
       usage text names both. Verified by a new `deploy/install_token_test.sh`, run by `make install-check` the way
       `install_binary_test.sh` is: the function extracted and run under `set -eu` over a table (a token given, a token
@@ -36,7 +36,7 @@ sparing. Nothing in section 1 connects to a host.
       `no agent token: give --token or MACHINATOR_AGENT_TOKEN in --env-file; <dir>/agent.env holds none`, and that no
       case prints the token; the function replaces the `--token or --env-file is required` check of `install.sh`; and by
       `shellcheck` in `make ops`.
-- [ ] 1.4 `deploy/install.sh agent`: `--user NAME` and `--act-units LIST`, as the `agent` delta says: the user, the unit
+- [x] 1.4 `deploy/install.sh agent`: `--user NAME` and `--act-units LIST`, as the `agent` delta says: the user, the unit
       lines rewritten by `write_agent_unit`, `MACHINATOR_AGENT_STATE_DIR`, `agent.env` `0640 root:NAME`, the polkit rule
       file written or removed; `deploy/agent.env.example` gains the two variables. Verified by a new
       `deploy/install_unit_test.sh` in `make install-check`: `write_agent_unit` and the rule writer extracted and run
@@ -125,7 +125,7 @@ sparing. Nothing in section 1 connects to a host.
       `--upstream`, each a usage error. And by a test in `internal/dockerproxy` that reads the package's own imports and
       source and fails if it names `docker.sock` or calls a dial, which keeps the rule that only `internal/collect`
       reaches the socket.
-- [ ] 1.11 `deploy/install.sh agent --docker-proxy`, as the `agent` delta says: the user `machinator-docker-proxy`, the
+- [x] 1.11 `deploy/install.sh agent --docker-proxy`, as the `agent` delta says: the user `machinator-docker-proxy`, the
       two unit files, the two `agent.env` lines, the agent unit's `ReadWritePaths` and `After=` lines, nothing enabled
       or started, and their removal by an install without the flag; the usage text names the flag. Verified in
       `deploy/install_unit_test.sh`: the two unit writers extracted and run into a scratch directory, the files compared
