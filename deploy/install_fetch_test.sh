@@ -184,4 +184,27 @@ status=0
 	>"$work/out" 2>"$work/err" || status=$?
 [ "$status" -eq 2 ] && grep -q 'cannot be used together' "$work/err" || fail "--env-file with --token was not refused"
 
+# A hub that refuses or drops the first connections is waited for: curl's failure must not end the installer.
+starting="$work/starting"
+mkdir -p "$starting"
+cat >"$starting/curl" <<'STUB'
+#!/bin/sh
+echo x >>"$STUB_LOG"
+case $(grep -c x "$STUB_LOG") in
+1) printf 000; exit 7 ;;
+2) printf 000; exit 52 ;;
+*) printf 200 ;;
+esac
+STUB
+printf '#!/bin/sh\n' >"$starting/sleep"
+chmod +x "$starting/curl" "$starting/sleep"
+{
+	echo 'set -eu'
+	sed -n '/^die() {/,/^}/p; /^have() {/p; /^http_status() {/,/^}/p; /^wait_for_hub() {/,/^}/p' "$here/install.sh"
+	echo 'wait_for_hub 127.0.0.1:8080'
+	echo 'echo up'
+} >"$work/wait.sh"
+got=$(STUB_LOG="$work/polls" PATH="$starting:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || true
+[ "$got" = up ] || fail "waiting for a hub that is still starting ended the installer: $got"
+
 echo "install_fetch: ok"
