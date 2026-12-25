@@ -132,6 +132,8 @@ func dispatch(ctx context.Context, e env, args []string) error {
 		return runHub(ctx, e, args[1:])
 	case "agent":
 		return runAgent(ctx, e, args[1:])
+	case "docker-proxy":
+		return runDockerProxy(ctx, e, args[1:])
 	case "org":
 		return runOrg(ctx, e, args[1:])
 	case "user":
@@ -344,6 +346,8 @@ func printUsage(w io.Writer) {
 		Program)
 	fmt.Fprintf(w, "  %s hub restore-drill             prove the newest dump restores into a scratch database\n", Program)
 	fmt.Fprintf(w, "  %s agent --hub URL [flags]      report this host to a hub\n", Program)
+	fmt.Fprintf(w, "  %s docker-proxy                 the read-only Docker proxy a watched host's agent reads through\n",
+		Program)
 	fmt.Fprintf(w, "  %s org add NAME                 create an organization\n", Program)
 	fmt.Fprintf(w, "  %s org list\n", Program)
 	fmt.Fprintf(w, "  %s org plan ORG PLAN            move an organization onto a plan\n", Program)
