@@ -221,4 +221,13 @@ got=$(STUB_LOG="$work/looks" PATH="$silent:$tools" PROG=t "$tools/sh" "$work/wai
 	fail "a hub that never answers: exit $status, $got"
 [ "$(grep -c x "$work/looks")" -eq 3 ] || fail "a hub that never answers was not given up on after 60 seconds"
 
+# Without curl one look is one try: wget by itself tries a silent address 20 times.
+once="$work/once"
+mkdir -p "$once"
+printf '#!/bin/sh\necho "$*" >"$STUB_LOG"\necho "  HTTP/1.1 200 OK"\n' >"$once/wget"
+chmod +x "$once/wget"
+got=$(STUB_LOG="$work/look" PATH="$once:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || true
+[ "$got" = up ] || fail "waiting for the hub with wget: $got"
+grep -q -- '^-t 1 -T 3 ' "$work/look" || fail "one look with wget is not one try of 3 seconds: $(cat "$work/look")"
+
 echo "install_fetch: ok"
