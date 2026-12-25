@@ -1145,6 +1145,9 @@ func Execute(ctx context.Context, c Collectors, cmd model.Command, updater *self
 	}
 
 	result.Output = output
+	if errors.Is(err, model.ErrDockerUnavailable) {
+		err = model.ErrDockerUnavailable
+	}
 	if err != nil {
 		result.Error = err.Error()
 		return result

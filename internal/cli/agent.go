@@ -64,6 +64,12 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	actUnits := fs.String("act-units", envOr("MACHINATOR_AGENT_ACT_UNITS", ""),
 		"comma-separated exact unit names a monitor-only agent may start, stop and restart "+
 			"(MACHINATOR_AGENT_ACT_UNITS)")
+	readOnlyDefault, err := envBool("MACHINATOR_AGENT_DOCKER_READ_ONLY")
+	if err != nil {
+		return err
+	}
+	readOnly := fs.Bool("docker-read-only", readOnlyDefault,
+		"use the Docker socket only when it answers as machinator docker-proxy (MACHINATOR_AGENT_DOCKER_READ_ONLY)")
 
 	rest, err := parseArgs(fs, args)
 	if err != nil {
@@ -98,6 +104,11 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	if len(actSpecs) > 0 && !*monitorOnly {
 		return usagef(fs.Usage, "--act-units (MACHINATOR_AGENT_ACT_UNITS) %q needs --monitor-only "+
 			"(MACHINATOR_AGENT_MONITOR_ONLY=true)", *actUnits)
+	}
+
+	if *readOnly && !*monitorOnly {
+		return usagef(fs.Usage, "--docker-read-only (MACHINATOR_AGENT_DOCKER_READ_ONLY) needs --monitor-only "+
+			"(MACHINATOR_AGENT_MONITOR_ONLY=true)")
 	}
 
 	certSpecs, err := collect.ParseCerts(*certs)
@@ -146,17 +157,16 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	})
 	// Engines reads the databases and web servers the hub names. Its Docker route is the same socket, and what it
 	// opens beyond that it opens from this host, never listening on anything.
-	var engineDocker collect.Dial
-	if *socket != "" {
-		engineDocker = collect.UnixSocket(*socket)
-	}
-	collectors.Engines = collect.NewEngines(engineDocker, (&net.Dialer{}).DialContext)
+	collectors.Engines = collect.NewEngines(engineDial(*socket, *readOnly), (&net.Dialer{}).DialContext)
 	// Left as a nil interface when the socket is empty, never as a Docker with
 	// no path: the agent asks `Docker != nil && Available`, and a typed nil
 	// would answer the first half yes.
 	var docker *collect.Docker
 	if *socket != "" {
 		docker = collect.NewDocker(collect.UnixSocket(*socket)).RefuseOwnContainer(ownMountinfo)
+		if *readOnly {
+			docker.RequireReadOnlyProxy(*socket, logger)
+		}
 		collectors.Docker = dockerAdapter{docker}
 	}
 	// One seam for both shapes a terminal takes: a pty on the host through the
@@ -196,6 +206,15 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	}
 	logger.Info("agent stopped")
 	return nil
+}
+
+// engineDial is how the engine collector reaches Docker: not at all behind the read-only proxy, which passes no exec,
+// and which its own requests would not be held to.
+func engineDial(socket string, readOnly bool) collect.Dial {
+	if readOnly {
+		return nil
+	}
+	return collect.UnixSocket(socket)
 }
 
 // startOSUpdates builds the update collector and starts its background runs; a variable so a test can see the

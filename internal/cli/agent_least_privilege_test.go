@@ -3,9 +3,12 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,5 +128,84 @@ func TestAgentActUnitsWired(t *testing.T) {
 	}
 	if res := got["other"]; res.Error != model.ErrTextMonitorOnly {
 		t.Errorf("another unit = %+v, want the monitor-only refusal", res)
+	}
+}
+
+func TestAgentDockerReadOnlyNeedsMonitorOnly(t *testing.T) {
+	tests := []struct {
+		name    string
+		monitor string
+		args    []string
+		env     string
+	}{
+		{"variable, switch unset", "", nil, "true"},
+		{"variable, switch off", "false", nil, "true"},
+		{"flag, switch unset", "", []string{"--docker-read-only"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MACHINATOR_AGENT_MONITOR_ONLY", tt.monitor)
+			t.Setenv("MACHINATOR_AGENT_DOCKER_READ_ONLY", tt.env)
+			args := append([]string{"agent", "--hub", "http://127.0.0.1:8080", "--token", "t"}, tt.args...)
+			code, _, stderr := runCLI(t, args...)
+			if code != exitUsage || !strings.Contains(stderr, "MACHINATOR_AGENT_DOCKER_READ_ONLY") {
+				t.Errorf("exit %d, stderr: %s", code, stderr)
+			}
+		})
+	}
+}
+
+// TestAgentDockerReadOnlyWired proves the switch reaches the collector: a daemon on a real socket that answers like
+// Docker's own is sent nothing but pings.
+func TestAgentDockerReadOnlyWired(t *testing.T) {
+	// A relative path: a Unix socket's name is capped near 100 bytes, which t.TempDir alone can pass.
+	t.Chdir(t.TempDir())
+	listener, err := net.Listen("unix", "d.sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var seen []string
+	daemon := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.URL.Path)
+		mu.Unlock()
+		_, _ = w.Write([]byte("[]"))
+	})}
+	go daemon.Serve(listener) //nolint:errcheck // Close below ends it
+	defer daemon.Close()
+
+	got, report := commandingHub(t, []model.Command{{ID: "logs", Kind: model.ContainerLogs, Target: "web"}},
+		"--docker", "d.sock", "--monitor-only", "--docker-read-only")
+	if report.Docker || len(report.Containers) != 0 {
+		t.Errorf("report docker = %v with %d containers", report.Docker, len(report.Containers))
+	}
+	if res := got["logs"]; res.Error != "docker not available" {
+		t.Errorf("container_logs = %+v", res)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) == 0 || slices.ContainsFunc(seen, func(p string) bool { return p != "/_ping" }) {
+		t.Errorf("the socket was sent %q, want pings alone", seen)
+	}
+}
+
+func TestEngineDial(t *testing.T) {
+	tests := []struct {
+		name     string
+		socket   string
+		readOnly bool
+		dials    bool
+	}{
+		{"a socket", "/run/d.sock", false, true},
+		{"behind the proxy", "/run/d.sock", true, false},
+		{"no socket", "", false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := engineDial(tt.socket, tt.readOnly) != nil; got != tt.dials {
+				t.Errorf("dials = %v, want %v", got, tt.dials)
+			}
+		})
 	}
 }
