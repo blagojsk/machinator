@@ -57,3 +57,35 @@ func IsProviderOutage(err error) bool {
 func outageStatus(status int) bool {
 	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
+
+// told are the hub's named states: no refusal of an input, and still the reader's to know. refusals is not widened
+// by them, since it decides the API's statuses. None of them is wrapped with a cause.
+var told = []error{
+	store.ErrNotFound, store.ErrNoHosts, ErrHostUnreachable, ErrCommandTimeout, ErrNoHosts, ErrNothingToRollBackTo,
+	ErrNoOnlineHost, ErrForbidden, ErrOrganizationDisabled, ErrRestoreInFlight, ErrDatabaseRemoving,
+	ErrDatabaseCreating, ErrStackReapplying,
+}
+
+// isTold reports whether err's own text may be written where a member reads it.
+func isTold(err error) bool {
+	return IsRefusal(err) || IsProviderOutage(err) ||
+		slices.ContainsFunc(told, func(target error) bool { return errors.Is(err, target) })
+}
+
+// storedText is what may be written for err where a member reads it: its own text when it is told, and otherwise
+// fixed words about what failed, with the cause logged. attrs name the row in that log line.
+func (s *Service) storedText(err error, what string, attrs ...any) string {
+	if isTold(err) {
+		return err.Error()
+	}
+	s.log.Error("hub: stored a failure without its cause", append([]any{"what", what, "error", err}, attrs...)...)
+	switch {
+	case errors.Is(err, store.ErrNoSecretsKey):
+		return "no secrets key configured"
+	case errors.Is(err, store.ErrDecrypt):
+		return "could not decrypt a stored value"
+	case errors.Is(err, ErrGitHubApp):
+		return "github app: github could not be reached or its answer could not be read"
+	}
+	return what + " failed; the hub's log has the cause"
+}

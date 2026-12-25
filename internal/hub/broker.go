@@ -193,7 +193,8 @@ var errWithdrawn = errors.New("withdrawn before any agent took it")
 
 // runCommand queues cmd for host and waits for the agent to answer. When the wait ends without an answer, the
 // command is withdrawn from the queue if no agent has taken it, so an agent that comes back does not run what
-// nobody is waiting for; the error then also matches errWithdrawn.
+// nobody is waiting for; the error then also matches errWithdrawn. Its errors are stored where members read them,
+// so none may carry a cause.
 //
 // The unreachable check comes first and reads the host record the caller
 // resolved a moment ago: a host that is not polling would take the command and

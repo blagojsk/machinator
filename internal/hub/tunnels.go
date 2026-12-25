@@ -405,7 +405,7 @@ func (s *Service) reconfigureTunnel(ctx context.Context, p model.Principal, host
 			return
 		}
 		if err := s.setCloudflareRoutes(ctx, p, cred, host.TunnelProviderID, hostnames); err != nil {
-			s.emitTunnelEvent(ctx, host, false, err.Error())
+			s.emitTunnelEvent(ctx, host, false, s.storedText(err, "the tunnel configuration", "host", host.Name))
 		}
 	}
 }
@@ -511,7 +511,7 @@ func (s *Service) runTunnelConfiguration(ctx context.Context, orgID, hostID stri
 	}
 	spec, err := s.tunnelSpec(ctx, orgID, host)
 	if err != nil {
-		s.emitTunnelEvent(ctx, host, false, err.Error())
+		s.emitTunnelEvent(ctx, host, false, s.storedText(err, "the tunnel configuration", "host", host.Name))
 		return tunnelOutcome{}
 	}
 	cmd, err := s.newCommand(model.ConfigureTunnel, model.TunnelTarget, 0, "", "")
@@ -583,7 +583,7 @@ func (s *Service) tunnelSpec(ctx context.Context, orgID string, host model.Host)
 		spec.PrivateKey = config.PrivateKey
 	case model.CloudflareTunnel:
 		if host.TunnelProviderID == "" {
-			return model.TunnelSpec{}, fmt.Errorf("%s has no tunnel at the provider", host.Name)
+			return model.TunnelSpec{}, model.Refused(fmt.Errorf("%s has no tunnel at the provider", host.Name))
 		}
 		provider, err := s.tunnelProviders(cred.Provider, config)
 		if err != nil {

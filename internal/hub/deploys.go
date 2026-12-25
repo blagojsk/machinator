@@ -405,7 +405,8 @@ func (s *Service) runDeployment(ctx context.Context, queued model.Deployment) {
 
 	host, cmd, err := s.deployCommand(ctx, org, d)
 	if err != nil {
-		s.finishDeployment(ctx, d, model.DeploymentFailed, err.Error(), "", nil)
+		s.finishDeployment(ctx, d, model.DeploymentFailed,
+			s.storedText(err, "the deploy", "deployment", d.ID), "", nil)
 		return
 	}
 	// The build log arrives twice: line by line on this stream while the
@@ -451,8 +452,11 @@ func (s *Service) deployCommand(ctx context.Context, org *store.OrgStore, d mode
 	// A preview that is being removed is not brought up again: a stack must never appear after it was taken down.
 	if app.PreviewOf != "" {
 		pv, err := org.PreviewByApplication(ctx, app.ID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return model.Host{}, model.Command{}, err
+		}
 		if err != nil || pv.Status != model.PreviewActive {
-			return model.Host{}, model.Command{}, errors.New("the preview is being removed")
+			return model.Host{}, model.Command{}, model.Refused(errors.New("the preview is being removed"))
 		}
 	}
 	project, err := org.ProjectByID(ctx, app.ProjectID)
@@ -499,8 +503,8 @@ func (s *Service) deployCommand(ctx context.Context, org *store.OrgStore, d mode
 	if app.BuildHostID != "" && d.HostID != app.BuildHostID {
 		image := d.ImageSet[app.Name]
 		if image == "" {
-			return model.Host{}, model.Command{}, fmt.Errorf(
-				"deployment %s records no image for %s: the build it belongs to did not push one", d.ID, app.Name)
+			return model.Host{}, model.Command{}, model.Refused(fmt.Errorf(
+				"deployment %s records no image for %s: the build it belongs to did not push one", d.ID, app.Name))
 		}
 		appKind, source = model.KindImage, model.DeploySource{Image: image}
 	}
