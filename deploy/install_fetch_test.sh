@@ -16,7 +16,7 @@ fail() {
 # tools links the programs the script under test needs, and nothing else, into a directory used as the whole PATH.
 tools="$work/tools"
 mkdir -p "$tools"
-for t in sh mktemp rm grep sed head awk cat cp cut ls dirname basename tr uname mkdir chmod; do
+for t in sh mktemp rm grep sed head awk cat cp cut ls dirname basename tr uname mkdir chmod date; do
 	p=$(command -v "$t") || fail "the host has no $t"
 	ln -s "$p" "$tools/$t"
 done
@@ -206,5 +206,19 @@ chmod +x "$starting/curl" "$starting/sleep"
 } >"$work/wait.sh"
 got=$(STUB_LOG="$work/polls" PATH="$starting:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || true
 [ "$got" = up ] || fail "waiting for a hub that is still starting ended the installer: $got"
+
+# One that never answers ends the wait after 60 seconds by the clock, which each look here moves on by 20.
+silent="$work/silent"
+mkdir -p "$silent"
+printf '#!/bin/sh\necho x >>"$STUB_LOG"\nprintf 000\nexit 28\n' >"$silent/curl"
+printf '#!/bin/sh\necho $(($(grep -c x "$STUB_LOG") * 20))\n' >"$silent/date"
+cp "$starting/sleep" "$silent/sleep"
+chmod +x "$silent/curl" "$silent/date"
+: >"$work/looks"
+status=0
+got=$(STUB_LOG="$work/looks" PATH="$silent:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || status=$?
+[ "$status" -eq 1 ] && [ "$got" = "t: hub did not answer http://127.0.0.1:8080/version within 60s" ] ||
+	fail "a hub that never answers: exit $status, $got"
+[ "$(grep -c x "$work/looks")" -eq 3 ] || fail "a hub that never answers was not given up on after 60 seconds"
 
 echo "install_fetch: ok"

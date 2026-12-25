@@ -445,8 +445,8 @@ wait_for_hub() {
 	esac
 	url="http://${host_port}/version"
 
-	i=0
-	while [ "$i" -lt 60 ]; do
+	deadline=$(($(date +%s) + 60))
+	while [ "$(date +%s)" -lt "$deadline" ]; do
 		code=$(http_status "$url")
 		case "$code" in
 		200) return 0 ;;
@@ -456,7 +456,6 @@ wait_for_hub() {
 			return 0
 			;;
 		esac
-		i=$((i + 1))
 		sleep 1
 	done
 	die "hub did not answer $url within 60s"
