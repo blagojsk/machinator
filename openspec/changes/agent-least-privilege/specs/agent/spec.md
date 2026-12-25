@@ -94,9 +94,10 @@ without them, naming what is missing; `--docker` with any other value, Docker's 
 `--user takes --docker none or --docker-proxy`. It SHALL create `NAME` when it does not exist, as a system user with its
 own group, no home and the shell `/usr/sbin/nologin` (or `/sbin/nologin`), and SHALL add it to no other group. It SHALL
 exit 1, before anything is written, when `/var/lib/NAME` exists and is not NAME's, since systemd would give it and all
-that is in it to the agent. It SHALL write the unit with `User=NAME`, `Group=NAME` and `SupplementaryGroups=systemd-journal` in place of the line that says
-the unit runs as root, SHALL leave out the `After=docker.service` line in every `--user` install, with `--docker none`
-and with `--docker-proxy` alike, `ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
+that is in it to the agent. It SHALL write the unit with `User=NAME`, `Group=NAME` and
+`SupplementaryGroups=systemd-journal` in place of the line that says the unit runs as root, SHALL leave out the
+`After=docker.service` line in every `--user` install, with `--docker none` and with `--docker-proxy` alike,
+`ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
 `MACHINATOR_AGENT_STATE_DIR=/var/lib/NAME` into `agent.env`, and SHALL leave `agent.env` `0640 root:NAME` and the binary
 `0755 root:root`. Without `--user` the unit and `agent.env` SHALL be exactly as before, `0600 root:root`.
 
