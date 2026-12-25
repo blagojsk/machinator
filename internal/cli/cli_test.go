@@ -89,6 +89,29 @@ func TestVersionAndHelp(t *testing.T) {
 	}
 }
 
+func TestUsageNamesTheHostAndProxyCommands(t *testing.T) {
+	tests := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"help"}, []string{
+			"docker-proxy                 the read-only Docker proxy a watched host's agent reads through",
+			"host add NAME --org ORG --check", "host rotate HOST --org ORG",
+		}},
+		{[]string{"host", "-h"}, []string{"host add NAME --org ORG --check", "host rotate HOST --org ORG"}},
+	}
+	for _, tt := range tests {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
+			_, stdout, _ := runCLI(t, tt.args...)
+			for _, want := range tt.want {
+				if !strings.Contains(stdout, want) {
+					t.Errorf("usage does not say %q:\n%s", want, stdout)
+				}
+			}
+		})
+	}
+}
+
 // TestProgramName is what makes the `mach` symlink work: usage and the
 // version line follow whatever main set Program to, not a literal
 // "machinator" baked into the messages.

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/blagojsk/machinator/internal/collect"
@@ -41,10 +42,14 @@ func (nopCloser) Close() error { return nil }
 func TestDockerWithoutTheProxyHeader(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
+	var header atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		seen = append(seen, r.URL.Path)
 		mu.Unlock()
+		if header.Load() {
+			w.Header().Set(collect.ProxyHeader, collect.ProxyHeaderValue)
+		}
 		_, _ = io.WriteString(w, "[]")
 	}))
 	defer srv.Close()
@@ -70,11 +75,25 @@ func TestDockerWithoutTheProxyHeader(t *testing.T) {
 		})
 	}
 	mu.Lock()
-	defer mu.Unlock()
 	if len(seen) == 0 || slices.ContainsFunc(seen, func(p string) bool { return p != "/_ping" }) {
 		t.Errorf("the socket was sent %q, want pings alone", seen)
 	}
-	if got := strings.Count(log.String(), "level=WARN"); got != 1 {
-		t.Errorf("%d warnings, want 1:\n%s", got, log.String())
+	mu.Unlock()
+	warnings := func(want int) {
+		t.Helper()
+		got := strings.Count(log.String(), "level=WARN")
+		if got != want || strings.Count(log.String(), "socket=/run/the.sock") != want {
+			t.Errorf("%d warnings, want %d naming the socket:\n%s", got, want, log.String())
+		}
+	}
+	warnings(1)
+
+	header.Store(true)
+	for range 2 {
+		rep := BuildReport(context.Background(), "v", c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if !rep.Docker {
+			t.Fatal("docker = false with the header back")
+		}
+		warnings(2)
 	}
 }

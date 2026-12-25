@@ -792,6 +792,27 @@ func (s *Service) afterEvent(ctx context.Context, orgID string, stored model.Eve
 	}
 }
 
+// RotateHostToken replaces an agent host's token, records who did it and returns the new token. The management CLI
+// is the only caller, which is why it takes an actor rather than a principal.
+func (s *Service) RotateHostToken(ctx context.Context, host model.Host, actor string) (string, error) {
+	secret, err := s.st.Org(host.OrgID).RotateHostToken(ctx, host.ID)
+	if err != nil {
+		return "", err
+	}
+	err = s.Emit(ctx, host.OrgID, model.Event{
+		HostID:   host.ID,
+		Kind:     model.EventAction,
+		Subject:  host.Name,
+		Message:  fmt.Sprintf("rotated the token of host %s", host.Name),
+		Severity: model.Info,
+		Actor:    actor,
+	})
+	if err != nil {
+		return "", fmt.Errorf("the old token is ended but no event was written; run host rotate again: %w", err)
+	}
+	return secret, nil
+}
+
 // emit is Emit for the paths that have nothing to do with a failure. Ingest has
 // already written the report by the time it diffs; abandoning the rest of the
 // diff because the event log refused one row would lose the others too.
