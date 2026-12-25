@@ -220,7 +220,7 @@ undo_install
 base="sh $REMOTE_REPO/deploy/install.sh agent --source http://127.0.0.1:$PORT --version $REL_VERSION --hub http://x"
 env_file=/etc/machinator/agent.env
 unit=/etc/systemd/system/machinator-agent.service
-nothing_written="! test -e /etc/machinator && ! test -e /usr/local/bin/machinator && ! test -e $unit"
+nothing_written="! id $WATCHER >/dev/null 2>&1 && ! test -e /etc/machinator && ! test -e /usr/local/bin/machinator && ! test -e $unit"
 # refused STATUS MESSAGE ARGS: an install that exits STATUS saying MESSAGE, on a machine with nothing installed.
 refused() {
 	check "refused: $3" bash -c "
@@ -305,7 +305,8 @@ else
 	log "SKIP: $MACHINE has no Docker, so the --docker-proxy install cases did not run"
 fi
 
-polkit=$(orb run -m "$MACHINE" pkaction --version 2>/dev/null | awk '{ print $NF }')
+# A machine without pkaction is one of the cases, not a failure of this script.
+polkit=$(orb run -m "$MACHINE" pkaction --version 2>/dev/null | awk '{ print $NF }' || true)
 acting="$watch --docker none --act-units cron.service"
 rule=/etc/polkit-1/rules.d/49-$WATCHER.rules
 case $polkit in
