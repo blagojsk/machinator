@@ -172,7 +172,68 @@ curl -fsSL https://github.com/blagojsk/machinator/releases/latest/download/insta
 ```
 
 The token comes from `machinator host add <name> --org <org>`, run on the hub. The host appears on the dashboard
-within one report interval.
+within one report interval. `host add <name> --org <org> --check` says whether the host can be added (the name is
+free, and the plan allows one more where plans are enforced) and adds nothing. A token that has leaked is replaced
+with `machinator host rotate <name> --org <org>`: it prints the new token once, the old one is refused from then on,
+and the host keeps its history. An SSH host has no token to rotate.
+
+The installer keeps the token `agent.env` already holds when it is given none, so an upgrade or a changed setting
+needs no secret. Every other setting is written from the flags of that run, so repeat them all:
+
+```bash
+curl -fsSL https://github.com/blagojsk/machinator/releases/latest/download/install.sh \
+  | sh -s -- agent --hub https://hub.example.com
+```
+
+`--no-start` writes the binary, `agent.env` and the unit and reloads systemd, and neither enables, starts nor
+restarts `machinator-agent`; a running agent keeps the old binary until it is restarted. It is also the one case in
+which there may be no token at all: `agent.env` then holds an empty one.
+
+### A watched host, under its own user
+
+A host that is only watched needs no root. `--user NAME` runs the agent as a system user of its own, created when it
+does not exist, in its own group only and never in the `docker` group, with `agent.env` `0640 root:NAME`. It needs
+`--monitor-only` and one of `--docker none` and `--docker-proxy`. To keep the token off every command line, download
+the script, run it, and paste the token when it waits for it:
+
+```bash
+curl -fsSLO https://github.com/blagojsk/machinator/releases/latest/download/install.sh
+sudo sh install.sh agent --hub https://hub.example.com --token - \
+  --monitor-only --docker none --user machinator-agent
+```
+
+To upgrade it, run the same command without `--token -`: the token is kept. A monitor-only agent refuses
+`self_update`, so this is how it is upgraded.
+
+Such an agent reports unit states, timers, journals, host metrics, OS updates and certificates. It reports the
+process behind a listening port only for its own processes; every other listener has PID 0.
+
+**Containers, read-only.** `--docker-proxy` in place of `--docker none` lets the agent read containers through
+`machinator docker-proxy`, never through Docker's own socket. The installer writes the proxy's user and its socket
+and service units, and starts neither:
+
+```bash
+sudo sh install.sh agent --hub https://hub.example.com --monitor-only --user machinator-agent --docker-proxy
+sudo systemctl enable --now machinator-docker-proxy.socket
+sudo systemctl restart machinator-agent
+```
+
+The proxy runs as `machinator-docker-proxy`, with the `docker` group given by its unit, no network and one socket,
+`/run/machinator-docker-proxy.sock`, which only root and the agent's group can open. It passes on five `GET`
+requests (ping, the container list, inspect, one stats sample and logs), cuts a list and an inspect answer to the
+fields the agent reads, so no container's environment or command line reaches the agent, and answers 403 to
+everything else. Logs are passed on as they are, so anyone in the organization can read the log of every container
+on that host. After an upgrade, `sudo systemctl restart machinator-docker-proxy.service` moves a running proxy to
+the new binary. `machinator docker-proxy [--upstream PATH]` is started by systemd only; run by hand it exits 2.
+
+**Acting on named units.** `--act-units shop.service,shop-worker.service` lets the hub start, stop and restart those
+units on this host and no other, through `MACHINATOR_AGENT_ACT_UNITS` in the agent and one polkit rule,
+`/etc/polkit-1/rules.d/49-NAME.rules`, on the host. Names are exact, end in `.service`, and take no glob; `enable`
+and `disable` stay refused. It needs polkit 0.106 or later (Ubuntu 24.04 has it, 22.04 does not).
+
+A later `--user` install without `--act-units` removes the rule, and one without `--docker-proxy` stops and removes
+the proxy's units. An install without `--user` returns the agent to root and removes neither: delete the rule file
+and disable both proxy units by hand.
 
 By hand instead: build the Linux binaries from a checkout (Go 1.27) with `make linux`
 (`dist/machinator-linux-amd64` and `dist/machinator-linux-arm64`), then copy the binary,
@@ -1098,7 +1159,13 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 | `MACHINATOR_AGENT_PROC_ROOT` | `/proc` | procfs root; the agent image sets it to `/host/proc` |
 | `MACHINATOR_AGENT_ETC_ROOT` | `/etc` | root for `os-release`; the agent image sets it to `/host/etc` |
 | `MACHINATOR_AGENT_ROOT` | `/` | filesystem root, for disk usage; the agent image sets it to `/host` |
+| `MACHINATOR_AGENT_ACT_UNITS` | empty | comma-separated exact `.service` names a monitor-only agent may start, stop and restart; a glob, another suffix or an invalid name, or the list without `MACHINATOR_AGENT_MONITOR_ONLY=true`, stops the agent at start |
+| `MACHINATOR_AGENT_DOCKER_READ_ONLY` | `false` | use the Docker socket only when it answers as `machinator docker-proxy`; needs `MACHINATOR_AGENT_MONITOR_ONLY=true` |
 | `MACHINATOR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
+
+| Docker proxy | Default | Meaning |
+|---|---|---|
+| `MACHINATOR_DOCKER_PROXY_UPSTREAM` | `/var/run/docker.sock` | the Docker daemon's Unix socket, an absolute path; the flag is `--upstream` |
 
 ### Two-factor sign-in: letting a locked-out person back in
 
