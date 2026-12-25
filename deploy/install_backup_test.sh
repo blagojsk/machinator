@@ -104,7 +104,7 @@ for name in POSTGRES_PASSWORD POSTGRES_HUB_PASSWORD; do
 	value "$name" | grep -qxE '[0-9a-f]{32}' || fail "a fresh .env has no $name of 32 hex characters"
 done
 [ "$(value MACHINATOR_VERSION)" = 1.2.3 ] || fail "MACHINATOR_VERSION is not the image's tag, which has no v"
-grep -qF '"ghcr.io/blagojsk/machinator:{{ .Version }}-amd64"' "$here/../.goreleaser.yaml" ||
+grep -qF 'name_template: "ghcr.io/blagojsk/machinator:{{ .Version }}"' "$here/../.goreleaser.yaml" ||
 	fail "the hub's image is no longer tagged with the version without its v, which write_hub_env relies on"
 [ "$(value POSTGRES_PASSWORD)" != "$(value POSTGRES_HUB_PASSWORD)" ] || fail "the two database passwords are one"
 before=$(cat "$env")

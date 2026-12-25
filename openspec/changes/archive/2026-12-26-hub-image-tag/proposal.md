@@ -22,6 +22,7 @@ at the first look. Both were found by installing v0.34.2 on a fresh machine.
 ### Modified Capabilities
 
 - `configuration`: what `MACHINATOR_VERSION` holds.
+- `release`: `install.sh hub` waits for a hub that is still starting.
 
 ## Impact
 
