@@ -93,9 +93,11 @@ enable and start an inactive one, as before.
 without them, naming what is missing; `--docker` with any other value, Docker's own socket among them, SHALL exit 2 with
 `--user takes --docker none or --docker-proxy`. It SHALL create `NAME` when it does not exist, as a system user with its
 own group, no home and the shell `/usr/sbin/nologin` (or `/sbin/nologin`), and SHALL add it to no other group. It SHALL
-write the unit with `User=NAME`, `Group=NAME` and `SupplementaryGroups=systemd-journal` in place of the line that says
-the unit runs as root, SHALL leave out the `After=docker.service` line in every `--user` install, with `--docker none`
-and with `--docker-proxy` alike, `ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
+exit 1, before anything is written, when `/var/lib/NAME` exists and is not NAME's, since systemd would give it and all
+that is in it to the agent. It SHALL write the unit with `User=NAME`, `Group=NAME` and
+`SupplementaryGroups=systemd-journal` in place of the line that says the unit runs as root, SHALL leave out the
+`After=docker.service` line in every `--user` install, with `--docker none` and with `--docker-proxy` alike,
+`ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
 `MACHINATOR_AGENT_STATE_DIR=/var/lib/NAME` into `agent.env`, and SHALL leave `agent.env` `0640 root:NAME` and the binary
 `0755 root:root`. Without `--user` the unit and `agent.env` SHALL be exactly as before, `0600 root:root`.
 
@@ -161,6 +163,11 @@ than 0.106 or has no `/etc/polkit-1/rules.d`, with `--act-units needs polkit 0.1
 - **THEN** the user `machinator-agent` exists with no home and a nologin shell, in its own group only
 - **AND** `agent.env` is `0640 root:machinator-agent` and the unit carries `User=machinator-agent`
 - **AND** no file under `/etc/polkit-1/rules.d` names that user
+
+#### Scenario: A state directory that is someone else's
+- **WHEN** `install.sh agent --hub URL --no-start --monitor-only --docker none --user machinator` runs on a host where
+  root's agent left `/var/lib/machinator`
+- **THEN** it exits 1 saying the directory is not that user's, and writes nothing
 
 #### Scenario: A dedicated user pointed at Docker's own socket
 - **WHEN** `install.sh agent --user machinator-agent --monitor-only --docker /var/run/docker.sock` runs
