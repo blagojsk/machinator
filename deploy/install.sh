@@ -570,6 +570,12 @@ preflight_watched() {
 	if id "$1" >/dev/null 2>&1 && id -nG "$1" | tr ' ' '\n' | grep -qx docker; then
 		die "user $1 is in the group docker, which is root; take it out or give another user"
 	fi
+	# systemd gives an existing StateDirectory, and all that is in it, to the unit's user.
+	state_dir=$4/var/lib/$1
+	if [ -e "$state_dir" ] || [ -L "$state_dir" ]; then
+		[ "$(ls -ld "$state_dir" | awk '{ print $3 }')" = "$1" ] ||
+			die "/var/lib/$1 exists and is not $1's; give another user or remove it"
+	fi
 	if [ -n "$2" ]; then
 		getent group docker >/dev/null 2>&1 || die "--docker-proxy needs Docker: no group docker"
 		[ -S "$4/var/run/docker.sock" ] || die "--docker-proxy needs Docker: no socket /var/run/docker.sock"

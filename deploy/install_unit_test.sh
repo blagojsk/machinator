@@ -16,7 +16,7 @@ fail() {
 tools="$work/tools"
 stubs="$work/stubs"
 mkdir -p "$tools" "$stubs"
-for t in sh sed grep awk cat tr rm chmod; do
+for t in sh sed grep awk cat tr rm chmod ls; do
 	p=$(command -v "$t") || fail "the host has no $t"
 	ln -s "$p" "$tools/$t"
 done
@@ -342,6 +342,14 @@ STUB_USERS=watcher preflight 'user watcher exists without a group watcher' watch
 STUB_GROUPS="docker watcher" preflight 'a group watcher exists without a user watcher' watcher "" "" "$root"
 STUB_GROUPS="docker machinator-docker-proxy" \
 	preflight 'a group machinator-docker-proxy exists without a user machinator-docker-proxy' watcher 1 "" "$root"
+# An existing state directory is the unit's own, or refused: systemd would hand it over with all that is in it.
+owner=$(id -un)
+mkdir -p "$work/state/var/lib/$owner" "$work/state/var/lib/watcher"
+ln -s /nonexistent "$work/state/var/lib/linked"
+STUB_USERS=$owner STUB_GROUPS=$owner preflight "" "$owner" "" "" "$work/state"
+for n in watcher linked; do
+	preflight "/var/lib/$n exists and is not $n's; give another user or remove it" "$n" "" "" "$work/state"
+done
 mv "$stubs/useradd" "$work/useradd"
 preflight 'useradd is needed to create the user watcher' watcher "" "" "$root"
 mv "$work/useradd" "$stubs/useradd"
