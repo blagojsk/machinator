@@ -138,7 +138,7 @@ MACHINATOR_AGENT_MONITOR_ONLY=true
 MACHINATOR_AGENT_ACT_UNITS=shop.service
 MACHINATOR_AGENT_STATE_DIR=/var/lib/watcher"
 
-write_env watcher 1 /run/machinator-docker-proxy.sock "" "" "" 1 ""
+write_env watcher 1 /var/run/docker.sock "" "" "" 1 ""
 check_env 640 root:watcher "$common
 MACHINATOR_AGENT_DOCKER=/run/machinator-docker-proxy.sock
 MACHINATOR_AGENT_DOCKER_READ_ONLY=true
@@ -253,6 +253,7 @@ refuse '--docker-proxy needs --user' --docker-proxy --docker /var/run/docker.soc
 refuse '--act-units needs --user' --act-units shop.service --monitor-only
 refuse '--user requires a value' --user "" --monitor-only --docker none
 refuse '--user must not be root' --user root --monitor-only --docker none
+refuse '--user must not be docker' --user docker --monitor-only --docker none
 refuse '--user must not be machinator-docker-proxy' --user machinator-docker-proxy --monitor-only --docker-proxy
 for bad in 'a b' 'A' '-x' '1x' 'a|b' 'a"b' "a'b" '../x' 'abcdefghijklmnopqrstuvwxyz0123456'; do
 	refuse "$name_refusal" --user "$bad" --monitor-only --docker none
@@ -351,6 +352,22 @@ checked=$(line '^	\[ -z "\$run_user" \] || preflight_watched "\$run_user" "\$doc
 installed=$(line '^	install_binary "\$version" ')
 [ -n "$checked" ] && [ -n "$installed" ] && [ "$checked" -lt "$installed" ] ||
 	fail "cmd_agent must run preflight_watched before it installs anything"
+
+# cmd_agent runs only as root, so the calls that hand its flags to the functions above are held to their text,
+# each after the refusals and in this order.
+after=$checked
+for call in '^		create_service_user "\$run_user"$' \
+	'^		\[ -z "\$docker_proxy" \] || create_service_user machinator-docker-proxy$' \
+	'^	write_agent_env "\$config_dir" "\$run_user"$' \
+	'^	write_agent_unit "\$bin_dir" "\$config_dir" "\$monitor_only" "\$run_user" "\$docker_proxy" /etc/systemd/system$' \
+	'^		write_watched_files "\$bin_dir" "\$run_user" "\$docker_proxy" "\$act_units" \\$' \
+	'^			/etc/systemd/system /etc/polkit-1/rules\.d$' \
+	'^	systemctl daemon-reload$' \
+	'^	start_agent "\$no_start"$'; do
+	at=$(grep -n "$call" "$here/install.sh" | awk -F: -v after="$after" '$1 > after { print $1; exit }')
+	[ -n "$at" ] || fail "cmd_agent lacks, or has out of order: $call"
+	after=$at
+done
 
 # ------------------------------------------ the users, never in docker --
 

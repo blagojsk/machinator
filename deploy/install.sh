@@ -595,13 +595,15 @@ create_service_user() {
 # USER 0640 root:USER.
 write_agent_env() {
 	env_file_out=$1/agent.env
+	env_docker=$docker_sock
+	[ -z "$docker_proxy" ] || env_docker=/run/machinator-docker-proxy.sock
 	(
 		umask 077
 		{
 			printf 'MACHINATOR_HUB_URL=%s\n' "$hub_url"
 			printf 'MACHINATOR_AGENT_TOKEN=%s\n' "$token"
 			printf 'MACHINATOR_AGENT_INTERVAL=%s\n' "$interval"
-			printf 'MACHINATOR_AGENT_DOCKER=%s\n' "$docker_sock"
+			printf 'MACHINATOR_AGENT_DOCKER=%s\n' "$env_docker"
 			[ -z "$docker_proxy" ] || printf 'MACHINATOR_AGENT_DOCKER_READ_ONLY=true\n'
 			[ -z "$units" ] || printf 'MACHINATOR_AGENT_UNITS=%s\n' "$units"
 			[ -z "$timers" ] || printf 'MACHINATOR_AGENT_TIMERS=%s\n' "$timers"
@@ -871,7 +873,7 @@ cmd_agent() {
 		valid_user_name "$run_user" ||
 			usage_die "--user must be a user name of a-z, 0-9, _ and -, at most 32 characters"
 		case $run_user in
-		root | machinator-docker-proxy) usage_die "--user must not be $run_user" ;;
+		root | docker | machinator-docker-proxy) usage_die "--user must not be $run_user" ;;
 		esac
 		if [ -n "$docker_given" ] && [ "$docker_sock" != "none" ]; then
 			usage_die "--user takes --docker none or --docker-proxy"
@@ -888,7 +890,6 @@ cmd_agent() {
 	[ -z "$act_units" ] || valid_unit_list "$act_units" ||
 		usage_die "--act-units takes comma-separated unit names ending in .service, with no glob"
 	[ "$docker_sock" = "none" ] && docker_sock=""
-	[ -z "$docker_proxy" ] || docker_sock=/run/machinator-docker-proxy.sock
 
 	require_root
 	require_linux
