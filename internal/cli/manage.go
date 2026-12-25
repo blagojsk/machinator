@@ -47,6 +47,8 @@ func runHost(ctx context.Context, e env, args []string) error {
 		return runHostList(ctx, e, args[1:])
 	case "remove":
 		return runHostRemove(ctx, e, args[1:])
+	case "rotate":
+		return runHostRotate(ctx, e, args[1:])
 	case "proxy":
 		return runHostProxy(ctx, e, args[1:])
 	case "tunnel":
@@ -89,11 +91,13 @@ func runToken(ctx context.Context, e env, args []string) error {
 // own function rather than filtered out of printUsage because host's usage
 // error path needs it independently of the top-level one.
 func printHostUsage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: %s host <add|list|remove|proxy|tunnel|wildcard|ssh-trust|update> ...\n", Program)
+	fmt.Fprintf(w, "Usage: %s host <add|list|remove|rotate|proxy|tunnel|wildcard|ssh-trust|update> ...\n", Program)
 	fmt.Fprintf(w, "  %s host add NAME --org ORG      register an agent host and print its token\n", Program)
 	fmt.Fprintf(w, "  %s host add NAME --ssh user@host[:port] --key PATH   register an SSH host\n", Program)
+	fmt.Fprintf(w, "  %s host add NAME --org ORG --check   say whether it can be added, and add nothing\n", Program)
 	fmt.Fprintf(w, "  %s host list\n", Program)
 	fmt.Fprintf(w, "  %s host remove HOST             by id or by name\n", Program)
+	fmt.Fprintf(w, "  %s host rotate HOST --org ORG   replace an agent host's token and print it\n", Program)
 	fmt.Fprintf(w, "  %s host proxy enable|disable HOST ...   the proxy on that host, over a running hub\n", Program)
 	fmt.Fprintf(w, "  %s host tunnel attach|detach HOST ...   reach a host with no public address\n", Program)
 	fmt.Fprintf(w, "  %s host wildcard HOST <DOMAIN|->        instant addresses' wildcard, over a running hub\n", Program)
@@ -116,6 +120,7 @@ func runHostAdd(ctx context.Context, e env, args []string) error {
 	orgName := orgFlag(fs)
 	target := fs.String("ssh", "", "reach this host over SSH instead of with an agent: user@host[:port]")
 	keyPath := fs.String("key", "", "private key the hub authenticates with, read from the hub's filesystem at connect time")
+	check := fs.Bool("check", false, "say whether an agent host can be added, and add nothing")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
 		return err
@@ -125,6 +130,12 @@ func runHostAdd(ctx context.Context, e env, args []string) error {
 	}
 	if *target == "" && *keyPath != "" {
 		return usagef(fs.Usage, "--key is for an SSH host; --ssh is missing")
+	}
+	if *check {
+		if *target != "" {
+			return usagef(fs.Usage, "--check is for an agent host; it cannot be given with --ssh")
+		}
+		return checkAgentHost(ctx, e, *dsn, *orgName, rest[0], fs.Usage)
 	}
 	if *target == "" {
 		return addAgentHost(ctx, e, *dsn, *orgName, rest[0], fs.Usage)
@@ -147,6 +158,63 @@ func addAgentHost(ctx context.Context, e env, dsn, orgName, name string, usage f
 		// The secret is printed here and nowhere again: the database keeps only
 		// its SHA-256, so a host that loses it gets a new one.
 		fmt.Fprintf(e.stdout, "host %s added to %s (id %s)\n", host.Name, org.Name, host.ID)
+		fmt.Fprintf(e.stdout, "token: %s\n", secret)
+		return nil
+	})
+}
+
+// checkAgentHost says whether addAgentHost would succeed. It issues no token, so a script can ask before the step
+// that shows one.
+func checkAgentHost(ctx context.Context, e env, dsn, orgName, name string, usage func()) error {
+	return withStore(ctx, dsn, usage, func(ctx context.Context, st *store.Store) error {
+		org, err := organization(ctx, st, orgName, usage)
+		if err != nil {
+			return err
+		}
+		name, err := st.Org(org.ID).CheckHost(ctx, name)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(e.stdout, "host %s can be added to %s\n", name, org.Name)
+		return nil
+	})
+}
+
+// runHostRotate gives an agent host a new token and ends the old one; the host, its history and alerts stay.
+func runHostRotate(ctx context.Context, e env, args []string) error {
+	fs := newFlagSet(e.stderr, "host rotate", "HOST [flags]")
+	dsn := databaseFlag(fs)
+	orgName := orgFlag(fs)
+	rest, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 1 {
+		return usagef(fs.Usage, "host rotate takes exactly one host id or name")
+	}
+	return withStore(ctx, *dsn, fs.Usage, func(ctx context.Context, st *store.Store) error {
+		org, err := organization(ctx, st, *orgName, fs.Usage)
+		if err != nil {
+			return err
+		}
+		host, err := st.Org(org.ID).HostByID(ctx, rest[0])
+		if errors.Is(err, store.ErrNotFound) {
+			host, err = st.Org(org.ID).HostByName(ctx, rest[0])
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("host %q not found", rest[0])
+		}
+		if err != nil {
+			return err
+		}
+		if host.Mode == model.ModeSSH {
+			return fmt.Errorf("host %q is reached over SSH and has no token", rest[0])
+		}
+		secret, err := hub.New(st, hub.Config{}, nil).RotateHostToken(ctx, host, operatorActor())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(e.stdout, "host %s rotated in %s (id %s)\n", host.Name, org.Name, host.ID)
 		fmt.Fprintf(e.stdout, "token: %s\n", secret)
 		return nil
 	})
