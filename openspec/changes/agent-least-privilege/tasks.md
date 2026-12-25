@@ -12,13 +12,13 @@ sparing. Nothing in section 1 connects to a host.
 
 ## 1. Repository tasks
 
-- [ ] 1.1 `internal/agent` and `internal/cli/agent.go`: `--act-units` / `MACHINATOR_AGENT_ACT_UNITS`, parsed and refused
+- [x] 1.1 `internal/agent` and `internal/cli/agent.go`: `--act-units` / `MACHINATOR_AGENT_ACT_UNITS`, parsed and refused
       as the `agent` and `configuration` deltas say; `refuseMonitorOnly` lets `restart_unit`, `start_unit` and
       `stop_unit` through for a named unit and nothing else. Verified by an `internal/agent` table test that walks every
       `model.CommandKind` constant through the queued and the streaming path with a list set, asserting one result each
       and that only the three kinds on a named unit reach the collector; and by `internal/cli` `Run` tests for a glob, a
       name without `.service`, an invalid name and the list without the switch, each a usage error naming the value.
-- [ ] 1.2 `internal/cli/manage.go`, `internal/hub/hub.go` and `internal/hub/store/hosts.go`: `host add --check` and
+- [x] 1.2 `internal/cli/manage.go`, `internal/hub/hub.go` and `internal/hub/store/hosts.go`: `host add --check` and
       `host rotate`, as the `cli` delta says, the rotation one `UPDATE` of `hosts.token_hash` scoped by organization,
       made through a `hub.Service` method that writes the `action` event with `operatorActor()`, as
       `SetOrganizationPlan` does. Verified by `internal/cli` `Run` tests on `storetest.Open`: `--check` on a free name,
