@@ -86,7 +86,7 @@ sparing. Nothing in section 1 connects to a host.
 - [ ] 1.8 The review of the code branch at its milestone (`.claude/rules/gates.md`); the plan's own round is recorded on
       pull request #187 and folded in. Verified by the rounds recorded on the pull requests.
 
-- [ ] 1.9 `internal/collect/docker.go`, `internal/cli/agent.go` and `deploy/agent.env.example`: `--docker-read-only` /
+- [x] 1.9 `internal/collect/docker.go`, `internal/cli/agent.go` and `deploy/agent.env.example`: `--docker-read-only` /
       `MACHINATOR_AGENT_DOCKER_READ_ONLY`, as the `configuration` delta says: the header
       `Machinator-Docker-Proxy: read-only` is asked of the ping inside `collect.Docker`'s one request function when the
       switch is set, so `Available`, `Containers`, `Stats`, `Exit`, `Logs` and `Tail` are all held by it, and the switch
@@ -100,7 +100,7 @@ sparing. Nothing in section 1 connects to a host.
       pings, and one warning naming the socket logged when the header goes missing, none on the reports after it, and
       one more when it returns; and by an `internal/cli` `Run` test for the switch without
       `MACHINATOR_AGENT_MONITOR_ONLY`, a usage error naming it.
-- [ ] 1.10 A new `internal/dockerproxy` and `machinator docker-proxy` in `internal/cli`, as the `agent`, `cli` and
+- [x] 1.10 A new `internal/dockerproxy` and `machinator docker-proxy` in `internal/cli`, as the `agent`, `cli` and
       `configuration` deltas say: the allowlist as one table, the listener taken from systemd's passed socket, standard
       library only; in `internal/collect`, the one function that sends the proxy's request to Docker's socket over
       `collect.UnixSocket`, and the two that cut a list and an inspect answer to `dockerContainer` and `dockerInspect`,
