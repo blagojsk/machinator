@@ -229,7 +229,7 @@ the new binary. `machinator docker-proxy [--upstream PATH]` is started by system
 **Acting on named units.** `--act-units shop.service,shop-worker.service` lets the hub start, stop and restart those
 units on this host and no other, through `MACHINATOR_AGENT_ACT_UNITS` in the agent and one polkit rule,
 `/etc/polkit-1/rules.d/49-NAME.rules`, on the host. Names are exact, end in `.service`, and take no glob; `enable`
-and `disable` stay refused. It needs polkit 0.106 or later (Ubuntu 24.04 has it, 22.04 does not).
+and `disable` stay refused. It needs polkit 0.106 or later.
 
 A later `--user` install without `--act-units` removes the rule, and one without `--docker-proxy` stops and removes
 the proxy's units. An install without `--user` returns the agent to root and removes neither: delete the rule file
