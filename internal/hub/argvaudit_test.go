@@ -285,6 +285,7 @@ var noSecret = map[string]string{
 	"collect.OSUpdates.readReboot":        "reads a file",
 	"collect.OSUpdates.reconcileReboot":   "reads a file",
 	"collect.ParseUnitGlobs":              "unit patterns, a list and not an argv",
+	"collect.ParseActUnits":               "unit names, a list and not an argv",
 	"collect.Systemd.Logs":                "journalctl for a unit",
 	"collect.Systemd.Restarts":            "systemctl show",
 	"collect.Systemd.Units":               "systemctl list-units",
