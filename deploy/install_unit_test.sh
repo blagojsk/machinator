@@ -38,7 +38,8 @@ done
 	echo 'set -eu'
 	echo 'PROG=install.sh'
 	for f in die have polkit_at_least_106 check_service_user preflight_watched create_service_user write_agent_env \
-		write_polkit_rule write_proxy_units remove_proxy_units write_watched_files start_agent write_agent_unit; do
+		write_polkit_rule write_proxy_units remove_proxy_units remove_polkit_rules write_watched_files settle_proxy \
+		warn_deploy_tools start_agent write_agent_unit; do
 		sed -n "/^$f() {/,/^}/p" "$here/install.sh"
 	done
 	echo '"$@"'
@@ -168,9 +169,8 @@ RULE
 [ "$(cat "$rule")" = "$(cat "$work/rule.want")" ] || fail "the polkit rule is: $(cat "$rule")"
 [ "$(mode "$rule")" = 644 ] || fail "the polkit rule is not mode 644"
 
-# The proxy units are the text of the agent delta, NAME and BIN filled in; after the change is archived, of the spec.
+# The proxy units are the text of the agent spec, NAME and BIN filled in.
 spec="$here/../openspec/specs/agent/spec.md"
-[ -f "$spec" ] || spec="$here/../openspec/specs/agent/spec.md"
 for kind in socket service; do
 	awk -v first="# machinator-docker-proxy.$kind" '
 		/^```ini$/ { fence = 1; take = 0; next }
@@ -199,6 +199,46 @@ systemctl disable --now machinator-docker-proxy.service" ] || fail "the proxy wa
 : >"$calls"
 fn write_watched_files /opt/m watcher "" "" "$units_dir" "$rules_dir"
 [ ! -s "$calls" ] || fail "with no proxy units there was still a call: $(cat "$calls")"
+
+# A rule of another user goes with every later install, one without --user among them; a rule somebody else wrote stays.
+for now in "watcher:shop.service" "watcher:" ":"; do
+	fn write_polkit_rule former shop.service "$rules_dir"
+	echo '// ours' >"$rules_dir/49-ours.rules"
+	fn write_watched_files /opt/m "${now%%:*}" "" "${now#*:}" "$units_dir" "$rules_dir"
+	left=$(cd "$rules_dir" && echo *)
+	want="49-ours.rules"
+	[ -z "${now#*:}" ] || want="49-ours.rules 49-watcher.rules"
+	[ "$left" = "$want" ] || fail "an install as '$now' left the rules $left, want $want"
+done
+rm -f "$rules_dir/49-ours.rules"
+
+# A proxy that is on is restarted when its units changed, since its socket keeps the group it was opened for.
+settle() {
+	: >"$calls"
+	STUB_ACTIVE=$1
+	export STUB_ACTIVE
+	fn settle_proxy "$2" >"$work/out"
+	unset STUB_ACTIVE
+	[ "$(sed 1d "$calls")" = "$3" ] || fail "settle_proxy '$2', socket $1, called: $(cat "$calls")"
+	grep -q "$4" "$work/out" || fail "settle_proxy '$2', socket $1, said: $(cat "$work/out")"
+}
+settle 3 1 "" 'was not enabled or started'
+settle 0 1 "systemctl restart machinator-docker-proxy.socket" 'was restarted with its new units'
+settle 0 "" "" 'was left running'
+changed() {
+	{ sed '$d' "$work/fn.sh"; echo 'write_proxy_units "$@"; echo "changed:$proxy_changed"'; } >"$work/changed.sh"
+	PATH="$stubs:$tools" "$tools/sh" "$work/changed.sh" "$@"
+}
+[ "$(changed /opt/m watcher "$units_dir")" = changed:1 ] || fail "new proxy units are not taken as changed"
+[ "$(changed /opt/m watcher "$units_dir")" = changed: ] || fail "the same proxy units are taken as changed"
+[ "$(changed /opt/m other "$units_dir")" = changed:1 ] || fail "a proxy for another user is not taken as changed"
+rm -f "$units_dir"/machinator-docker-proxy.*
+
+# This host has neither git nor docker: a deploying agent is told, one that only monitors is not.
+[ "$(fn warn_deploy_tools "" | grep -c '^warning: .*deploys will fail')" -eq 2 ] ||
+	fail "missing deploy tools went unsaid"
+[ -z "$(fn warn_deploy_tools 1)" ] || fail "a monitor-only install warned about deploy tools"
+grep -q '^	warn_deploy_tools "\$monitor_only"$' "$here/install.sh" || fail "cmd_agent must pass --monitor-only on"
 
 # ------------------------------------------------------------ --no-start --
 
@@ -292,7 +332,7 @@ done
 # for id -nG.
 stub id 'case $1 in
 -u) case " ${STUB_ROOT_USER:-} " in *" $2 "*) echo 0 ;; *) echo 998 ;; esac ;;
--nG) echo "$2 ${STUB_MEMBERSHIP:-}" ;;
+-nG) echo "$2${STUB_MEMBERSHIP:+ $STUB_MEMBERSHIP}" ;;
 *) case " ${STUB_USERS:-} " in *" $1 "*) ;; *) exit 1 ;; esac ;;
 esac'
 stub getent 'case " ${STUB_GROUPS-docker} " in *" $2 "*) echo "$2:x:998:" ;; *) exit 2 ;; esac'
@@ -333,9 +373,13 @@ preflight "$old" watcher "" shop.service "$root"
 mv "$work/pkaction" "$stubs/pkaction"
 
 STUB_USERS=watcher STUB_GROUPS="docker watcher" preflight "" watcher 1 "" "$root"
-STUB_USERS=watcher STUB_GROUPS="docker watcher" STUB_MEMBERSHIP=docker \
-	preflight 'user watcher is in the group docker, which is root; take it out or give another user' \
-	watcher "" "" "$root"
+for g in docker sudo "lxd adm"; do
+	STUB_USERS=watcher STUB_GROUPS="docker watcher" STUB_MEMBERSHIP=$g \
+		preflight "user watcher must be in its own group only, and is in: watcher $g" watcher "" "" "$root"
+done
+STUB_USERS=machinator-docker-proxy STUB_GROUPS="docker machinator-docker-proxy" STUB_MEMBERSHIP=docker preflight \
+	'user machinator-docker-proxy must be in its own group only, and is in: machinator-docker-proxy docker' \
+	watcher 1 "" "$root"
 STUB_USERS=toor STUB_ROOT_USER=toor STUB_GROUPS=toor \
 	preflight 'user toor has uid 0; give a user that is not root' toor "" "" "$root"
 STUB_USERS=watcher preflight 'user watcher exists without a group watcher' watcher "" "" "$root"
@@ -368,9 +412,10 @@ for call in '^		create_service_user "\$run_user"$' \
 	'^		\[ -z "\$docker_proxy" \] || create_service_user machinator-docker-proxy$' \
 	'^	write_agent_env "\$config_dir" "\$run_user"$' \
 	'^	write_agent_unit "\$bin_dir" "\$config_dir" "\$monitor_only" "\$run_user" "\$docker_proxy" /etc/systemd/system$' \
-	'^		write_watched_files "\$bin_dir" "\$run_user" "\$docker_proxy" "\$act_units" \\$' \
-	'^			/etc/systemd/system /etc/polkit-1/rules\.d$' \
+	'^	write_watched_files "\$bin_dir" "\$run_user" "\$docker_proxy" "\$act_units" \\$' \
+	'^		/etc/systemd/system /etc/polkit-1/rules\.d$' \
 	'^	systemctl daemon-reload$' \
+	'^	\[ -z "\$docker_proxy" \] || settle_proxy "\$proxy_changed"$' \
 	'^	start_agent "\$no_start"$'; do
 	at=$(grep -n "$call" "$here/install.sh" | awk -F: -v after="$after" '$1 > after { print $1; exit }')
 	[ -n "$at" ] || fail "cmd_agent lacks, or has out of order: $call"

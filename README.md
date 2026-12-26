@@ -234,9 +234,9 @@ units on this host and no other, through `MACHINATOR_AGENT_ACT_UNITS` in the age
 `/etc/polkit-1/rules.d/49-NAME.rules`, on the host. Names are exact, end in `.service`, and take no glob; `enable`
 and `disable` stay refused. It needs polkit 0.106 or later.
 
-A later `--user` install without `--act-units` removes the rule, and one without `--docker-proxy` stops and removes
-the proxy's units. An install without `--user` returns the agent to root and removes neither: delete the rule file
-and disable both proxy units by hand.
+A later install without `--act-units` removes the rule, one for another user removes the former user's, and one without
+`--docker-proxy` stops and removes the proxy's units. An install without `--user` returns the agent to root and removes
+both. A user that exists already must be in its own group only.
 
 By hand instead: build the Linux binaries from a checkout (Go 1.27) with `make linux`
 (`dist/machinator-linux-amd64` and `dist/machinator-linux-arm64`), then copy the binary,

@@ -557,6 +557,9 @@ check_service_user() {
 	if id "$1" >/dev/null 2>&1; then
 		[ "$(id -u "$1")" -ne 0 ] || die "user $1 has uid 0; give a user that is not root"
 		getent group "$1" >/dev/null 2>&1 || die "user $1 exists without a group $1"
+		# The unit's User= brings every group of the account along, and docker, sudo, disk or lxd is as good as root.
+		user_groups=$(id -nG "$1")
+		[ "$user_groups" = "$1" ] || die "user $1 must be in its own group only, and is in: $user_groups"
 	else
 		have useradd || die "useradd is needed to create the user $1"
 		! getent group "$1" >/dev/null 2>&1 || die "a group $1 exists without a user $1"
@@ -567,9 +570,6 @@ check_service_user() {
 # host; ROOT is empty outside the tests.
 preflight_watched() {
 	check_service_user "$1"
-	if id "$1" >/dev/null 2>&1 && id -nG "$1" | tr ' ' '\n' | grep -qx docker; then
-		die "user $1 is in the group docker, which is root; take it out or give another user"
-	fi
 	# systemd gives an existing StateDirectory, and all that is in it, to the unit's user.
 	state_dir=$4/var/lib/$1
 	if [ -e "$state_dir" ] || [ -L "$state_dir" ]; then
@@ -648,8 +648,9 @@ write_polkit_rule() {
 }
 
 # write_proxy_units BIN_DIR NAME UNIT_DIR writes the read-only Docker proxy's socket, which only root and NAME's
-# group can open, and its service. Neither is enabled or started here.
+# group can open, and its service. Neither is enabled or started here. proxy_changed says whether either is new.
 write_proxy_units() {
+	proxy_before=$(cat "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service" 2>/dev/null) || true
 	cat >"$3/machinator-docker-proxy.socket" <<PROXY_SOCKET_EOF
 # machinator-docker-proxy.socket
 [Unit]
@@ -692,6 +693,24 @@ RestartSec=5
 PROXY_SERVICE_EOF
 	chown root:root "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service"
 	chmod 0644 "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service"
+	proxy_changed=""
+	[ "$proxy_before" = "$(cat "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service")" ] ||
+		proxy_changed=1
+}
+
+# settle_proxy CHANGED says how the proxy stands, once systemd has read its units. One that is already on is
+# restarted when they changed: its socket would otherwise stay the group's it was opened for.
+settle_proxy() {
+	if ! systemctl is-active --quiet machinator-docker-proxy.socket; then
+		echo "the Docker proxy was not enabled or started; switch it on with:"
+		echo "  systemctl enable --now machinator-docker-proxy.socket"
+	elif [ -n "$1" ]; then
+		systemctl restart machinator-docker-proxy.socket
+		echo "the Docker proxy was on and was restarted with its new units"
+	else
+		echo "the Docker proxy was on and was left running; move it to this version with:"
+		echo "  systemctl restart machinator-docker-proxy.service"
+	fi
 }
 
 # remove_proxy_units UNIT_DIR stops, disables and removes the proxy's units; the socket goes first, so that
@@ -705,8 +724,20 @@ remove_proxy_units() {
 	done
 }
 
+# remove_polkit_rules KEEP RULES_DIR removes every rule this script wrote but the user KEEP's, so that no user of an
+# earlier install keeps a right this one did not give.
+remove_polkit_rules() {
+	for old_rule in "$2"/49-*.rules; do
+		[ "$old_rule" != "$2/49-$1.rules" ] || continue
+		if [ -f "$old_rule" ] && grep -q '^// Written by machinator install\.sh: ' "$old_rule"; then
+			rm -f "$old_rule"
+		fi
+	done
+}
+
 # write_watched_files BIN_DIR NAME DOCKER_PROXY ACT_UNITS UNIT_DIR RULES_DIR writes what a --user install was
-# asked for and removes what an earlier one left that was not asked for this time.
+# asked for and removes what an earlier one left that was not asked for this time. An install without --user, NAME
+# empty, only removes.
 write_watched_files() {
 	if [ -n "$3" ]; then
 		write_proxy_units "$1" "$2" "$5"
@@ -715,8 +746,9 @@ write_watched_files() {
 	fi
 	if [ -n "$4" ]; then
 		write_polkit_rule "$2" "$4" "$6"
+		remove_polkit_rules "$2" "$6"
 	else
-		rm -f "$6/49-$2.rules"
+		remove_polkit_rules "" "$6"
 	fi
 }
 
@@ -730,6 +762,16 @@ start_agent() {
 	else
 		systemctl enable --now machinator-agent
 	fi
+}
+
+# warn_deploy_tools MONITOR_ONLY names the tools of a deploy, which the agent does not ship, that this host lacks.
+# None is fatal, since monitoring works without them, but a deploy would fail with nothing to say why. An agent that
+# only monitors refuses a deploy anyway.
+warn_deploy_tools() {
+	[ -z "$1" ] || return 0
+	have git || echo "warning: git not found; deploys will fail until it is installed"
+	docker compose version >/dev/null 2>&1 ||
+		echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
 }
 
 cmd_agent() {
@@ -904,15 +946,7 @@ cmd_agent() {
 	have systemctl || die "agent mode requires systemd (systemctl not found)"
 	[ -z "$run_user" ] || preflight_watched "$run_user" "$docker_proxy" "$act_units" ""
 	resolve_agent_token "$config_dir" "$token" "$no_start"
-	# Deploys are the one thing the agent does with tools it does not ship:
-	# a missing one is not fatal here, since monitoring works without either,
-	# but a deploy would fail on the host with nothing to say why. An agent
-	# that only monitors refuses a deploy anyway.
-	if [ -z "$monitor_only" ]; then
-		have git || echo "warning: git not found; deploys will fail until it is installed"
-		docker compose version >/dev/null 2>&1 ||
-			echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
-	fi
+	warn_deploy_tools "$monitor_only"
 
 	arch=$(detect_arch)
 	version=$(resolve_version "$version" "$source" "$github_token")
@@ -934,10 +968,10 @@ cmd_agent() {
 	write_agent_env "$config_dir" "$run_user"
 
 	write_agent_unit "$bin_dir" "$config_dir" "$monitor_only" "$run_user" "$docker_proxy" /etc/systemd/system
-	[ -z "$run_user" ] ||
-		write_watched_files "$bin_dir" "$run_user" "$docker_proxy" "$act_units" \
-			/etc/systemd/system /etc/polkit-1/rules.d
+	write_watched_files "$bin_dir" "$run_user" "$docker_proxy" "$act_units" \
+		/etc/systemd/system /etc/polkit-1/rules.d
 	systemctl daemon-reload
+	[ -z "$docker_proxy" ] || settle_proxy "$proxy_changed"
 	start_agent "$no_start"
 
 	if [ -n "$relay" ]; then
@@ -945,10 +979,6 @@ cmd_agent() {
 	fi
 
 	echo
-	if [ -n "$docker_proxy" ]; then
-		echo "the Docker proxy was not enabled or started; switch it on with:"
-		echo "  systemctl enable --now machinator-docker-proxy.socket"
-	fi
 	if [ -n "$no_start" ]; then
 		echo "machinator-agent is installed and was not started"
 		return 0

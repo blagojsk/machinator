@@ -93,11 +93,12 @@ enable and start an inactive one, as before.
 without them, naming what is missing; `--docker` with any other value, Docker's own socket among them, SHALL exit 2 with
 `--user takes --docker none or --docker-proxy`. It SHALL create `NAME` when it does not exist, as a system user with its
 own group, no home and the shell `/usr/sbin/nologin` (or `/sbin/nologin`), and SHALL add it to no other group. It SHALL
-exit 1, before anything is written, when `/var/lib/NAME` exists and is not NAME's, since systemd would give it and all
-that is in it to the agent. It SHALL write the unit with `User=NAME`, `Group=NAME` and
-`SupplementaryGroups=systemd-journal` in place of the line that says the unit runs as root, SHALL leave out the
-`After=docker.service` line in every `--user` install, with `--docker none` and with `--docker-proxy` alike,
-`ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
+exit 1, before anything is written, when `NAME` or `machinator-docker-proxy` exists and is in any group but its own,
+since the unit would run with every group of the account. It SHALL exit 1, before anything is written, when
+`/var/lib/NAME` exists and is not NAME's, since systemd would give it and all that is in it to the agent. It SHALL write
+the unit with `User=NAME`, `Group=NAME` and `SupplementaryGroups=systemd-journal` in place of the line that says the
+unit runs as root, SHALL leave out the `After=docker.service` line in every `--user` install, with `--docker none` and
+with `--docker-proxy` alike, `ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
 `MACHINATOR_AGENT_STATE_DIR=/var/lib/NAME` into `agent.env`, and SHALL leave `agent.env` `0640 root:NAME` and the binary
 `0755 root:root`. Without `--user` the unit and `agent.env` SHALL be exactly as before, `0600 root:root`.
 
@@ -112,17 +113,20 @@ It SHALL write `MACHINATOR_AGENT_DOCKER=/run/machinator-docker-proxy.sock` and `
 into `agent.env`, and SHALL give the agent's unit
 `ReadWritePaths=/run/dbus/system_bus_socket -/run/machinator-docker-proxy.sock` and
 `After=machinator-docker-proxy.socket` in place of its `ReadWritePaths` line and of the `After=docker.service` line a
-`--user` install leaves out. It SHALL enable, start and restart neither proxy unit, with or without `--no-start`: the
-proxy is switched on in a step of its own. An install with `--user` and no `--docker-proxy` SHALL stop and disable both
-proxy units when they exist and remove their two files, and SHALL leave the user `machinator-docker-proxy`.
+`--user` install leaves out. It SHALL enable and start neither proxy unit, with or without `--no-start`: the proxy is
+switched on in a step of its own. When the proxy's socket is already active and either unit's text changed, it SHALL
+restart the socket, whose group is otherwise the one it was opened for; it SHALL say whether the proxy is off, was
+restarted or was left running. Any other install, one without `--user` among them, SHALL stop and disable both proxy
+units when they exist and remove their two files, and SHALL leave the user `machinator-docker-proxy`.
 
 `--act-units LIST` SHALL require `--user`, and SHALL take comma-separated unit names, each one `model.ValidName`
 accepts, ending in `.service`, with no glob. It SHALL write `/etc/polkit-1/rules.d/49-NAME.rules`, `0644 root:root`,
 holding one rule: `polkit.Result.YES` when `action.id` is `org.freedesktop.systemd1.manage-units`, `subject.user` is
 `NAME`, `action.lookup("unit")` is one of the listed names and `action.lookup("verb")` is `start`, `stop` or
 `restart`, and no answer otherwise. It SHALL exit 1, before anything is written, on a host whose polkit is older
-than 0.106 or has no `/etc/polkit-1/rules.d`, with `--act-units needs polkit 0.106 or later`. An install with
-`--user` and no `--act-units` SHALL remove that file when it exists.
+than 0.106 or has no `/etc/polkit-1/rules.d`, with `--act-units needs polkit 0.106 or later`. Every install, one
+without `--user` among them, SHALL remove each `49-*.rules` file there that this script wrote and this install did not,
+so that no user of an earlier install keeps a right, and SHALL touch no other rule.
 
 #### Scenario: A monitor-only install beside a hub
 - **WHEN** `install.sh agent --hub URL --token - --bin-dir /opt/machinator-agent --config-dir /etc/machinator-agent
@@ -163,6 +167,15 @@ than 0.106 or has no `/etc/polkit-1/rules.d`, with `--act-units needs polkit 0.1
 - **THEN** the user `machinator-agent` exists with no home and a nologin shell, in its own group only
 - **AND** `agent.env` is `0640 root:machinator-agent` and the unit carries `User=machinator-agent`
 - **AND** no file under `/etc/polkit-1/rules.d` names that user
+
+#### Scenario: An existing user in another group
+- **WHEN** `install.sh agent --user deploy --monitor-only --docker none` runs on a host where `deploy` is in `sudo`
+- **THEN** it exits 1 naming the groups, and writes nothing
+
+#### Scenario: Another user than last time
+- **WHEN** a host installed with `--user a --docker-proxy --act-units shop.service`, its proxy switched on, is installed
+  again with `--user b --docker-proxy`
+- **THEN** no polkit rule names `a`, and `/run/machinator-docker-proxy.sock` belongs to the group `b`
 
 #### Scenario: A state directory that is someone else's
 - **WHEN** `install.sh agent --hub URL --no-start --monitor-only --docker none --user machinator` runs on a host where
