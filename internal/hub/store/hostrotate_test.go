@@ -7,6 +7,7 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 func TestRotateHostTokenIsScoped(t *testing.T) {
@@ -38,7 +39,7 @@ func TestRotateHostTokenIsScoped(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			secret, err := org.RotateHostToken(ctx, tt.id)
+			secret, _, err := org.RotateHostToken(ctx, tt.id, model.Event{Kind: model.EventAction})
 			if tt.ok != (err == nil) || tt.ok != (secret != "") || (!tt.ok && !errors.Is(err, store.ErrNotFound)) {
 				t.Fatalf("a token = %v, error = %v", secret != "", err)
 			}
@@ -49,5 +50,24 @@ func TestRotateHostTokenIsScoped(t *testing.T) {
 	}
 	if _, err := st.HostByToken(ctx, mineToken); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the rotated token still resolves: %v", err)
+	}
+}
+
+// A rotation whose event cannot be stored must not happen: the host would be cut off with nothing saying by whom.
+func TestRotateHostTokenNeedsItsEvent(t *testing.T) {
+	st, _, org := storetest.OrgFixture(t)
+	ctx := context.Background()
+	host, token, err := org.AddHost(ctx, "web-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// PostgreSQL stores no zero byte in a text.
+	refused := model.Event{Kind: model.EventAction, HostID: host.ID, Message: "\x00"}
+	secret, _, err := org.RotateHostToken(ctx, host.ID, refused)
+	if err == nil || secret != "" {
+		t.Fatalf("a token = %v, error = %v; want neither a token nor success", secret != "", err)
+	}
+	if _, err := st.HostByToken(ctx, token); err != nil {
+		t.Errorf("the old token stopped working: %v", err)
 	}
 }

@@ -95,23 +95,29 @@ func (o *OrgStore) CheckHost(ctx context.Context, name string) (string, error) {
 	return name, nil
 }
 
-// RotateHostToken replaces an agent host's token and returns the new one, once; the old one is refused from then on.
-// A host reached over SSH has none and is not found.
-func (o *OrgStore) RotateHostToken(ctx context.Context, id string) (string, error) {
+// RotateHostToken replaces an agent host's token and writes e, both or neither, and returns the new token, once; the
+// old one is refused from then on. A host reached over SSH has none and is not found.
+func (o *OrgStore) RotateHostToken(ctx context.Context, id string, e model.Event) (string, model.Event, error) {
 	secret, err := randomHex(16)
 	if err != nil {
-		return "", err
+		return "", model.Event{}, err
 	}
-	subject := fmt.Sprintf("store: rotate the token of host %q", id)
-	err = o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
+	e = o.prepareEvent(e)
+	err = o.within(ctx, func(tx pgx.Tx) error {
 		const q = `UPDATE hosts SET token_hash = $1 WHERE org_id = $2 AND id = $3 AND mode = 'agent'`
 		tag, err := tx.Exec(ctx, q, hashSecret(secret), o.orgID, id)
-		return tag.RowsAffected(), err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return o.insertEvent(ctx, tx, &e)
 	})
 	if err != nil {
-		return "", err
+		return "", model.Event{}, fmt.Errorf("store: rotate the token of host %q: %w", id, err)
 	}
-	return secret, nil
+	return secret, e, nil
 }
 
 // AddSSHHost registers a machine the hub reaches over SSH. It returns no
