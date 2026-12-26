@@ -212,27 +212,18 @@ for now in "watcher:shop.service" "watcher:" ":"; do
 done
 rm -f "$rules_dir/49-ours.rules"
 
-# A proxy that is on is restarted when its units changed, since its socket keeps the group it was opened for.
+# A proxy that is on is restarted every time, since its socket keeps the group it was opened for; one that is off stays.
 settle() {
 	: >"$calls"
 	STUB_ACTIVE=$1
 	export STUB_ACTIVE
-	fn settle_proxy "$2" >"$work/out"
+	fn settle_proxy >"$work/out"
 	unset STUB_ACTIVE
-	[ "$(sed 1d "$calls")" = "$3" ] || fail "settle_proxy '$2', socket $1, called: $(cat "$calls")"
-	grep -q "$4" "$work/out" || fail "settle_proxy '$2', socket $1, said: $(cat "$work/out")"
+	[ "$(sed 1d "$calls")" = "$2" ] || fail "settle_proxy, socket $1, called: $(cat "$calls")"
+	grep -q "$3" "$work/out" || fail "settle_proxy, socket $1, said: $(cat "$work/out")"
 }
-settle 3 1 "" 'was not enabled or started'
-settle 0 1 "systemctl restart machinator-docker-proxy.socket" 'was restarted with its new units'
-settle 0 "" "" 'was left running'
-changed() {
-	{ sed '$d' "$work/fn.sh"; echo 'write_proxy_units "$@"; echo "changed:$proxy_changed"'; } >"$work/changed.sh"
-	PATH="$stubs:$tools" "$tools/sh" "$work/changed.sh" "$@"
-}
-[ "$(changed /opt/m watcher "$units_dir")" = changed:1 ] || fail "new proxy units are not taken as changed"
-[ "$(changed /opt/m watcher "$units_dir")" = changed: ] || fail "the same proxy units are taken as changed"
-[ "$(changed /opt/m other "$units_dir")" = changed:1 ] || fail "a proxy for another user is not taken as changed"
-rm -f "$units_dir"/machinator-docker-proxy.*
+settle 3 "" 'was not enabled or started'
+settle 0 "systemctl restart machinator-docker-proxy.socket" 'was on and was restarted'
 
 # This host has neither git nor docker: a deploying agent is told, one that only monitors is not.
 [ "$(fn warn_deploy_tools "" | grep -c '^warning: .*deploys will fail')" -eq 2 ] ||
@@ -415,7 +406,7 @@ for call in '^		create_service_user "\$run_user"$' \
 	'^	write_watched_files "\$bin_dir" "\$run_user" "\$docker_proxy" "\$act_units" \\$' \
 	'^		/etc/systemd/system /etc/polkit-1/rules\.d$' \
 	'^	systemctl daemon-reload$' \
-	'^	\[ -z "\$docker_proxy" \] || settle_proxy "\$proxy_changed"$' \
+	'^	\[ -z "\$docker_proxy" \] || settle_proxy$' \
 	'^	start_agent "\$no_start"$'; do
 	at=$(grep -n "$call" "$here/install.sh" | awk -F: -v after="$after" '$1 > after { print $1; exit }')
 	[ -n "$at" ] || fail "cmd_agent lacks, or has out of order: $call"

@@ -648,9 +648,8 @@ write_polkit_rule() {
 }
 
 # write_proxy_units BIN_DIR NAME UNIT_DIR writes the read-only Docker proxy's socket, which only root and NAME's
-# group can open, and its service. Neither is enabled or started here. proxy_changed says whether either is new.
+# group can open, and its service. Neither is enabled or started here.
 write_proxy_units() {
-	proxy_before=$(cat "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service" 2>/dev/null) || true
 	cat >"$3/machinator-docker-proxy.socket" <<PROXY_SOCKET_EOF
 # machinator-docker-proxy.socket
 [Unit]
@@ -693,23 +692,17 @@ RestartSec=5
 PROXY_SERVICE_EOF
 	chown root:root "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service"
 	chmod 0644 "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service"
-	proxy_changed=""
-	[ "$proxy_before" = "$(cat "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service")" ] ||
-		proxy_changed=1
 }
 
-# settle_proxy CHANGED says how the proxy stands, once systemd has read its units. One that is already on is
-# restarted when they changed: its socket would otherwise stay the group's it was opened for.
+# settle_proxy says how the proxy stands, once systemd has read its units. One that is already on is restarted every
+# time: its socket would otherwise stay the group's it was opened for, and its process the version before.
 settle_proxy() {
-	if ! systemctl is-active --quiet machinator-docker-proxy.socket; then
+	if systemctl is-active --quiet machinator-docker-proxy.socket; then
+		systemctl restart machinator-docker-proxy.socket
+		echo "the Docker proxy was on and was restarted"
+	else
 		echo "the Docker proxy was not enabled or started; switch it on with:"
 		echo "  systemctl enable --now machinator-docker-proxy.socket"
-	elif [ -n "$1" ]; then
-		systemctl restart machinator-docker-proxy.socket
-		echo "the Docker proxy was on and was restarted with its new units"
-	else
-		echo "the Docker proxy was on and was left running; move it to this version with:"
-		echo "  systemctl restart machinator-docker-proxy.service"
 	fi
 }
 
@@ -971,7 +964,7 @@ cmd_agent() {
 	write_watched_files "$bin_dir" "$run_user" "$docker_proxy" "$act_units" \
 		/etc/systemd/system /etc/polkit-1/rules.d
 	systemctl daemon-reload
-	[ -z "$docker_proxy" ] || settle_proxy "$proxy_changed"
+	[ -z "$docker_proxy" ] || settle_proxy
 	start_agent "$no_start"
 
 	if [ -n "$relay" ]; then

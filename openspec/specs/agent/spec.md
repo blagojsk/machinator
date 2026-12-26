@@ -558,10 +558,10 @@ into `agent.env`, and SHALL give the agent's unit
 `ReadWritePaths=/run/dbus/system_bus_socket -/run/machinator-docker-proxy.sock` and
 `After=machinator-docker-proxy.socket` in place of its `ReadWritePaths` line and of the `After=docker.service` line a
 `--user` install leaves out. It SHALL enable and start neither proxy unit, with or without `--no-start`: the proxy is
-switched on in a step of its own. When the proxy's socket is already active and either unit's text changed, it SHALL
-restart the socket, whose group is otherwise the one it was opened for; it SHALL say whether the proxy is off, was
-restarted or was left running. Any other install, one without `--user` among them, SHALL stop and disable both proxy
-units when they exist and remove their two files, and SHALL leave the user `machinator-docker-proxy`.
+switched on in a step of its own. When the proxy's socket is already active it SHALL restart it, and with it the
+service, since the socket otherwise keeps the group it was opened for; it SHALL say whether the proxy is off or was
+restarted. Any other install, one without `--user` among them, SHALL stop and disable both proxy units when they exist
+and remove their two files, and SHALL leave the user `machinator-docker-proxy`.
 
 `--act-units LIST` SHALL require `--user`, and SHALL take comma-separated unit names, each one `model.ValidName`
 accepts, ending in `.service`, with no glob. It SHALL write `/etc/polkit-1/rules.d/49-NAME.rules`, `0644 root:root`,
