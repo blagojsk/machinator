@@ -137,6 +137,8 @@ install-check:
 	@sh deploy/install_binary_test.sh
 	@sh deploy/install_backup_test.sh
 	@sh deploy/install_fetch_test.sh
+	@sh deploy/install_token_test.sh
+	@sh deploy/install_unit_test.sh
 	@echo "install-check: deploy/install.sh matches deploy/machinator-agent.service and deploy/compose.yml"
 
 # openspec/ is the record. Validation is what keeps a spec a contract rather

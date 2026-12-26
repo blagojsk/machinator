@@ -20,11 +20,12 @@ limit is reached. `--check` with `--ssh` SHALL be a usage error.
 
 `machinator host rotate HOST --org ORG` SHALL replace the stored SHA-256 of an agent host's token with that of a new
 16-byte random token, in one statement, and SHALL print `host NAME rotated in ORG (id ID)` and then `token: <secret>`,
-once, as `host add` does. It SHALL write an `action` event in that organization, on that host, whose message is
-`rotated the token of host NAME` and whose actor is the one `org plan` names, the program and the account it ran under;
-the event SHALL NOT carry the token or its hash. The old token SHALL be refused from that moment, and the host's id,
-history and alerts SHALL be kept. A host in another organization or one that does not exist SHALL exit 1 with
-`host "HOST" not found`, and an SSH host SHALL exit 1 with `host "HOST" is reached over SSH and has no token`.
+once, as `host add` does. It SHALL write an `action` event in that organization, on that host, whose message is `rotated
+the token of host NAME` and whose actor is the one `org plan` names, the program and the account it ran under; the token
+and the event SHALL be stored together or not at all, and the event SHALL NOT carry the token or its hash. The old token
+SHALL be refused from that moment, and the host's id, history and alerts SHALL be kept. A host in another organization
+or one that does not exist SHALL exit 1 with `host "HOST" not found`, and an SSH host SHALL exit 1 with `host "HOST" is
+reached over SSH and has no token`.
 
 #### Scenario: A leaked token is replaced
 - **WHEN** `host rotate web-1 --org acme` runs

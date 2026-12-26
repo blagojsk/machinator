@@ -53,18 +53,7 @@ func (o *OrgStore) AddHost(ctx context.Context, name string) (model.Host, string
 		return model.Host{}, "", err
 	}
 	err = o.within(ctx, func(tx pgx.Tx) error {
-		// The unique constraint on (org_id, name) is the guarantee. This read
-		// exists only so that the common mistake reads as a sentence instead
-		// of as a constraint.
-		var taken int
-		const count = `SELECT COUNT(*) FROM hosts WHERE org_id = $1 AND name = $2`
-		if err := tx.QueryRow(ctx, count, o.orgID, name).Scan(&taken); err != nil {
-			return err
-		}
-		if taken > 0 {
-			return model.Refused(fmt.Errorf("host %q already exists", name))
-		}
-		if err := o.withinPlanLimit(ctx, tx); err != nil {
+		if err := o.hostRoom(ctx, tx, name); err != nil {
 			return err
 		}
 		const q = `INSERT INTO hosts (id, org_id, name, mode, token_hash) VALUES ($1, $2, $3, 'agent', $4)`
@@ -76,6 +65,59 @@ func (o *OrgStore) AddHost(ctx context.Context, name string) (model.Host, string
 	}
 	// Everything else about the host arrives with its first report.
 	return model.Host{ID: id, OrgID: o.orgID, Name: name, Mode: model.ModeAgent}, secret, nil
+}
+
+// hostRoom refuses a host this organization cannot take under name: the name is held, or the plan is full.
+func (o *OrgStore) hostRoom(ctx context.Context, tx pgx.Tx, name string) error {
+	// The unique constraint on (org_id, name) is the guarantee. This read
+	// exists only so that the common mistake reads as a sentence instead
+	// of as a constraint.
+	var taken int
+	const count = `SELECT COUNT(*) FROM hosts WHERE org_id = $1 AND name = $2`
+	if err := tx.QueryRow(ctx, count, o.orgID, name).Scan(&taken); err != nil {
+		return err
+	}
+	if taken > 0 {
+		return model.Refused(fmt.Errorf("host %q already exists", name))
+	}
+	return o.withinPlanLimit(ctx, tx)
+}
+
+// CheckHost returns name as AddHost would store it, or the error AddHost would answer with, and adds nothing.
+func (o *OrgStore) CheckHost(ctx context.Context, name string) (string, error) {
+	name, err := requiredName(name, "host name")
+	if err != nil {
+		return "", err
+	}
+	if err := o.within(ctx, func(tx pgx.Tx) error { return o.hostRoom(ctx, tx, name) }); err != nil {
+		return "", fmt.Errorf("store: add host %q: %w", name, err)
+	}
+	return name, nil
+}
+
+// RotateHostToken replaces an agent host's token and writes e, both or neither, and returns the new token, once; the
+// old one is refused from then on. A host reached over SSH has none and is not found.
+func (o *OrgStore) RotateHostToken(ctx context.Context, id string, e model.Event) (string, model.Event, error) {
+	secret, err := randomHex(16)
+	if err != nil {
+		return "", model.Event{}, err
+	}
+	e = o.prepareEvent(e)
+	err = o.within(ctx, func(tx pgx.Tx) error {
+		const q = `UPDATE hosts SET token_hash = $1 WHERE org_id = $2 AND id = $3 AND mode = 'agent'`
+		tag, err := tx.Exec(ctx, q, hashSecret(secret), o.orgID, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return o.insertEvent(ctx, tx, &e)
+	})
+	if err != nil {
+		return "", model.Event{}, fmt.Errorf("store: rotate the token of host %q: %w", id, err)
+	}
+	return secret, e, nil
 }
 
 // AddSSHHost registers a machine the hub reaches over SSH. It returns no
@@ -98,15 +140,7 @@ func (o *OrgStore) AddSSHHost(ctx context.Context, name, user, address string, p
 		return model.Host{}, err
 	}
 	err = o.within(ctx, func(tx pgx.Tx) error {
-		var taken int
-		const count = `SELECT COUNT(*) FROM hosts WHERE org_id = $1 AND name = $2`
-		if err := tx.QueryRow(ctx, count, o.orgID, name).Scan(&taken); err != nil {
-			return err
-		}
-		if taken > 0 {
-			return model.Refused(fmt.Errorf("host %q already exists", name))
-		}
-		if err := o.withinPlanLimit(ctx, tx); err != nil {
+		if err := o.hostRoom(ctx, tx, name); err != nil {
 			return err
 		}
 		const q = `INSERT INTO hosts (id, org_id, name, mode, ssh_user, ssh_address, ssh_port, ssh_key_path)

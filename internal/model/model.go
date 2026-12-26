@@ -598,6 +598,10 @@ const (
 // writes it and the hub matches it, so it is spelled here and nowhere else.
 const ErrTextMonitorOnly = "refused: this agent is monitor-only"
 
+// ErrDockerUnavailable is what a collector answers when it will not use the socket it has; a command's result then
+// reads as on a host with no Docker.
+var ErrDockerUnavailable = errors.New("docker not available")
+
 // UnknownKindText is the error of the result an agent answers a command kind it was not built with.
 func UnknownKindText(kind CommandKind) string { return unknownKindPrefix + string(kind) }
 

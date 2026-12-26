@@ -87,7 +87,7 @@ func (d *Docker) startExec(ctx context.Context, execID string) (stdout, stderr s
 		return "", "", fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := d.client.Do(req)
+	resp, err := d.send(req)
 	if err != nil {
 		return "", "", fmt.Errorf("request: %w", err)
 	}

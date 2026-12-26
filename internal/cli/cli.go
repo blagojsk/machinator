@@ -132,6 +132,8 @@ func dispatch(ctx context.Context, e env, args []string) error {
 		return runHub(ctx, e, args[1:])
 	case "agent":
 		return runAgent(ctx, e, args[1:])
+	case "docker-proxy":
+		return runDockerProxy(ctx, e, args[1:])
 	case "org":
 		return runOrg(ctx, e, args[1:])
 	case "user":
@@ -344,6 +346,8 @@ func printUsage(w io.Writer) {
 		Program)
 	fmt.Fprintf(w, "  %s hub restore-drill             prove the newest dump restores into a scratch database\n", Program)
 	fmt.Fprintf(w, "  %s agent --hub URL [flags]      report this host to a hub\n", Program)
+	fmt.Fprintf(w, "  %s docker-proxy                 the read-only Docker proxy a watched host's agent reads through\n",
+		Program)
 	fmt.Fprintf(w, "  %s org add NAME                 create an organization\n", Program)
 	fmt.Fprintf(w, "  %s org list\n", Program)
 	fmt.Fprintf(w, "  %s org plan ORG PLAN            move an organization onto a plan\n", Program)
@@ -351,8 +355,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s user add --org ORG --email E  create a member and print their password\n", Program)
 	fmt.Fprintf(w, "  %s admin add --email E           create the platform operator\n", Program)
 	fmt.Fprintf(w, "  %s host add NAME --org ORG       register a host and print its token\n", Program)
+	fmt.Fprintf(w, "  %s host add NAME --org ORG --check   say whether it can be added, adding nothing\n", Program)
 	fmt.Fprintf(w, "  %s host list\n", Program)
 	fmt.Fprintf(w, "  %s host remove HOST              by id or by name\n", Program)
+	fmt.Fprintf(w, "  %s host rotate HOST --org ORG    give an agent host a new token\n", Program)
 	fmt.Fprintf(w, "  %s host update HOST --version V --hub URL --token T   update one host's agent\n", Program)
 	fmt.Fprintf(w, "  %s fleet update --version V --hub URL --token T       update every online host's agent\n", Program)
 	fmt.Fprintf(w, "  %s token create --name N --org ORG   create an API token and print it\n", Program)

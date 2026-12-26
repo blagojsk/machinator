@@ -7,8 +7,9 @@
 #
 # `agent` also takes --bin-dir and --config-dir to install an agent beside a
 # hub on the same host, --units, --timers and --monitor-only for a host that is
-# only watched, and --token - to read the token from standard input instead of
-# argv.
+# only watched, --user, --docker-proxy and --act-units to run that agent without
+# root, --no-start to leave the agent as it is, stopped or running, and --token -
+# to read the token from standard input instead of argv.
 #
 # POSIX sh on purpose: this runs on whatever /bin/sh a fresh VPS has, before
 # anything else is installed.
@@ -40,12 +41,13 @@ have() { command -v "$1" >/dev/null 2>&1; }
 usage() {
 	cat <<EOF
 Usage:
-  $PROG agent --hub <url> --token <token|-> | --env-file <path> [--version <v>] [--interval 10s]
+  $PROG agent --hub <url> [--token <token|-> | --env-file <path>] [--version <v>] [--interval 10s]
               [--docker /var/run/docker.sock|none] [--source <url-or-path>]
               [--github-token <token>] [--with-pack] [--relay]
               [--bin-dir /usr/local/bin] [--config-dir /etc/machinator]
               [--units <globs>] [--timers <name.timer=maxage,...>]
-              [--certs <name[@host:port],...>] [--monitor-only]
+              [--certs <name[@host:port],...>] [--monitor-only] [--no-start]
+              [--user <name> [--docker-proxy] [--act-units <name.service,...>]]
   $PROG hub [--version <v>] [--listen 127.0.0.1:8080] [--dir /opt/machinator]
             [--install-docker] [--source <url-or-path>] [--github-token <token>] [--with-backup]
   $PROG --help
@@ -83,6 +85,17 @@ MACHINATOR_AGENT_TIMERS and MACHINATOR_AGENT_CERTS. --monitor-only makes the
 agent refuse every command but the log kinds and drops the bin dir from the
 unit's writable paths. A path or list holding whitespace, a quote, a
 backslash or \$ is refused, since systemd reads agent.env literally.
+The agent token is optional: without one in --token or in --env-file, the one <config-dir>/agent.env already
+holds is kept. With no such token the install exits 2, unless --no-start is given, which writes it empty.
+--no-start writes the binary, agent.env and the unit and reloads systemd, and does not enable, start or restart
+machinator-agent. A Docker proxy that is on is still restarted.
+--user runs the agent as its own system user instead of root, created when it does not exist, in its own group
+only; it needs --monitor-only and one of --docker none and --docker-proxy. agent.env is then 0640 root:<name>.
+--docker-proxy lets that agent read containers through "machinator docker-proxy", a read-only proxy of Docker's
+socket: it writes the proxy's user, socket and service units, and enables and starts neither. A proxy that is
+already on is restarted at every install, with --no-start too.
+--act-units (exact unit names ending in .service) writes the polkit rule that lets the --user user start, stop
+and restart those units, and the agent the same list; it needs polkit 0.106 or later.
 EOF
 }
 
@@ -481,6 +494,279 @@ read_env_file() {
 	done <"$path"
 }
 
+# resolve_agent_token CONFIG_DIR TOKEN NO_START sets token: TOKEN when given, else the one CONFIG_DIR/agent.env
+# holds, else empty when NO_START is set. The value is never printed.
+resolve_agent_token() {
+	token=$2
+	[ -z "$token" ] || return 0
+	if [ -f "$1/agent.env" ]; then
+		# systemd takes the last assignment of a name.
+		token=$(sed -n 's/^MACHINATOR_AGENT_TOKEN=//p' "$1/agent.env" | sed -n '$p' | tr -d '\r')
+	fi
+	[ -n "$token" ] || [ -n "$3" ] ||
+		usage_die "no agent token: give --token or MACHINATOR_AGENT_TOKEN in --env-file; $1/agent.env holds none"
+}
+
+# valid_user_name NAME: the name reaches a sed program, a polkit rule, file paths and unit files.
+valid_user_name() (
+	LC_ALL=C
+	case $1 in
+	'' | [!a-z_]* | *[!a-z0-9_-]*) exit 1 ;;
+	esac
+	[ "${#1}" -le 32 ]
+)
+
+# valid_unit_list LIST: comma-separated exact unit names, each one model.ValidName accepts, ending in .service.
+valid_unit_list() (
+	LC_ALL=C
+	case $1 in
+	'' | ,* | *, | *,,*) exit 1 ;;
+	esac
+	IFS=,
+	set -f
+	for u in $1; do
+		case $u in
+		[!A-Za-z0-9]* | *[!A-Za-z0-9._@:-]*) exit 1 ;;
+		*.service) ;;
+		*) exit 1 ;;
+		esac
+		[ "${#u}" -le 256 ] || exit 1
+	done
+)
+
+# polkit_at_least_106: polkit answers "0.105" up to the release it renumbered, and a bare "121" or later after it.
+polkit_at_least_106() {
+	have pkaction || return 1
+	polkit_version=$(pkaction --version 2>/dev/null | awk '{ print $NF; exit }')
+	polkit_major=${polkit_version%%.*}
+	polkit_minor=0
+	case $polkit_version in
+	*.*)
+		polkit_minor=${polkit_version#*.}
+		polkit_minor=${polkit_minor%%.*}
+		;;
+	esac
+	case $polkit_major in '' | *[!0-9]*) return 1 ;; esac
+	case $polkit_minor in '' | *[!0-9]*) return 1 ;; esac
+	[ "$polkit_major" -gt 0 ] || [ "$polkit_minor" -ge 106 ]
+}
+
+# check_service_user NAME refuses, before anything is written, a user the installer could not create or must not
+# run a service as.
+check_service_user() {
+	if id "$1" >/dev/null 2>&1; then
+		[ "$(id -u "$1")" -ne 0 ] || die "user $1 has uid 0; give a user that is not root"
+		getent group "$1" >/dev/null 2>&1 || die "user $1 exists without a group $1"
+		# The unit's User= brings every group of the account along, and docker, sudo, disk or lxd is as good as root.
+		user_groups=$(id -nG "$1")
+		[ "$user_groups" = "$1" ] || die "user $1 must be in its own group only, and is in: $user_groups"
+	else
+		have useradd || die "useradd is needed to create the user $1"
+		! getent group "$1" >/dev/null 2>&1 || die "a group $1 exists without a user $1"
+	fi
+}
+
+# preflight_watched USER DOCKER_PROXY ACT_UNITS ROOT holds every refusal of a --user install that depends on the
+# host; ROOT is empty outside the tests.
+preflight_watched() {
+	check_service_user "$1"
+	# systemd gives an existing StateDirectory, and all that is in it, to the unit's user.
+	state_dir=$4/var/lib/$1
+	if [ -e "$state_dir" ] || [ -L "$state_dir" ]; then
+		[ "$(ls -ld "$state_dir" | awk '{ print $3 }')" = "$1" ] ||
+			die "/var/lib/$1 exists and is not $1's; give another user or remove it"
+	fi
+	if [ -n "$2" ]; then
+		getent group docker >/dev/null 2>&1 || die "--docker-proxy needs Docker: no group docker"
+		[ -S "$4/var/run/docker.sock" ] || die "--docker-proxy needs Docker: no socket /var/run/docker.sock"
+		check_service_user machinator-docker-proxy
+	fi
+	if [ -n "$3" ]; then
+		polkit_at_least_106 && [ -d "$4/etc/polkit-1/rules.d" ] || die "--act-units needs polkit 0.106 or later"
+	fi
+}
+
+# create_service_user NAME creates a system user with its own group, no home and no login shell, in no other group.
+create_service_user() {
+	if id "$1" >/dev/null 2>&1; then
+		return 0
+	fi
+	user_shell=/usr/sbin/nologin
+	[ -x "$user_shell" ] || user_shell=/sbin/nologin
+	useradd --system --user-group --no-create-home --home-dir /nonexistent --shell "$user_shell" "$1"
+	echo "created user $1"
+}
+
+# write_agent_env CONFIG_DIR USER writes CONFIG_DIR/agent.env from cmd_agent's settings: 0600 root:root, or with
+# USER 0640 root:USER.
+write_agent_env() {
+	env_file_out=$1/agent.env
+	env_docker=$docker_sock
+	[ -z "$docker_proxy" ] || env_docker=/run/machinator-docker-proxy.sock
+	(
+		umask 077
+		{
+			printf 'MACHINATOR_HUB_URL=%s\n' "$hub_url"
+			printf 'MACHINATOR_AGENT_TOKEN=%s\n' "$token"
+			printf 'MACHINATOR_AGENT_INTERVAL=%s\n' "$interval"
+			printf 'MACHINATOR_AGENT_DOCKER=%s\n' "$env_docker"
+			[ -z "$docker_proxy" ] || printf 'MACHINATOR_AGENT_DOCKER_READ_ONLY=true\n'
+			[ -z "$units" ] || printf 'MACHINATOR_AGENT_UNITS=%s\n' "$units"
+			[ -z "$timers" ] || printf 'MACHINATOR_AGENT_TIMERS=%s\n' "$timers"
+			[ -z "$certs" ] || printf 'MACHINATOR_AGENT_CERTS=%s\n' "$certs"
+			[ -z "$monitor_only" ] || printf 'MACHINATOR_AGENT_MONITOR_ONLY=true\n'
+			[ -z "$act_units" ] || printf 'MACHINATOR_AGENT_ACT_UNITS=%s\n' "$act_units"
+			[ -z "$2" ] || printf 'MACHINATOR_AGENT_STATE_DIR=/var/lib/%s\n' "$2"
+		} >"$env_file_out"
+	)
+	if [ -n "$2" ]; then
+		chown "root:$2" "$env_file_out"
+		chmod 0640 "$env_file_out"
+	else
+		chown root:root "$env_file_out"
+		chmod 0600 "$env_file_out"
+	fi
+}
+
+# write_polkit_rule NAME LIST RULES_DIR lets NAME start, stop and restart the units of LIST, which passed
+# valid_unit_list, and answers nothing else.
+write_polkit_rule() {
+	rule_file=$3/49-$1.rules
+	rule_units=$(printf '%s' "$2" | sed 's/,/", "/g')
+	{
+		printf '// Written by machinator install.sh: %s may start, stop and restart these units.\n' "$1"
+		printf 'polkit.addRule(function(action, subject) {\n'
+		printf '\tif (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "%s" &&\n' "$1"
+		printf '\t\t["%s"].indexOf(action.lookup("unit")) >= 0 &&\n' "$rule_units"
+		printf '\t\t["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {\n'
+		printf '\t\treturn polkit.Result.YES;\n'
+		printf '\t}\n'
+		printf '});\n'
+	} >"$rule_file"
+	chown root:root "$rule_file"
+	chmod 0644 "$rule_file"
+}
+
+# write_proxy_units BIN_DIR NAME UNIT_DIR writes the read-only Docker proxy's socket, which only root and NAME's
+# group can open, and its service. Neither is enabled or started here.
+write_proxy_units() {
+	cat >"$3/machinator-docker-proxy.socket" <<PROXY_SOCKET_EOF
+# machinator-docker-proxy.socket
+[Unit]
+Description=machinator read-only Docker proxy (socket)
+
+[Socket]
+ListenStream=/run/machinator-docker-proxy.sock
+SocketUser=root
+SocketGroup=$2
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+PROXY_SOCKET_EOF
+	cat >"$3/machinator-docker-proxy.service" <<PROXY_SERVICE_EOF
+# machinator-docker-proxy.service
+[Unit]
+Description=machinator read-only Docker proxy
+Requires=machinator-docker-proxy.socket
+After=machinator-docker-proxy.socket docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=$1/machinator docker-proxy
+User=machinator-docker-proxy
+Group=machinator-docker-proxy
+SupplementaryGroups=docker
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+ReadWritePaths=-/run/docker.sock
+Restart=on-failure
+RestartSec=5
+PROXY_SERVICE_EOF
+	chown root:root "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service"
+	chmod 0644 "$3/machinator-docker-proxy.socket" "$3/machinator-docker-proxy.service"
+}
+
+# settle_proxy says how the proxy stands, once systemd has read its units. One that is already on is restarted every
+# time: its socket would otherwise stay the group's it was opened for, and its process the version before.
+settle_proxy() {
+	if systemctl is-active --quiet machinator-docker-proxy.socket; then
+		systemctl restart machinator-docker-proxy.socket
+		echo "the Docker proxy was on and was restarted"
+	else
+		echo "the Docker proxy was not enabled or started; switch it on with:"
+		echo "  systemctl enable --now machinator-docker-proxy.socket"
+	fi
+}
+
+# remove_proxy_units UNIT_DIR stops, disables and removes the proxy's units; the socket goes first, so that
+# nothing starts the service again. Its user is left.
+remove_proxy_units() {
+	for proxy_unit in machinator-docker-proxy.socket machinator-docker-proxy.service; do
+		if [ -f "$1/$proxy_unit" ]; then
+			systemctl disable --now "$proxy_unit"
+			rm -f "$1/$proxy_unit"
+		fi
+	done
+}
+
+# remove_polkit_rules KEEP RULES_DIR removes every rule this script wrote but the user KEEP's, so that no user of an
+# earlier install keeps a right this one did not give.
+remove_polkit_rules() {
+	for old_rule in "$2"/49-*.rules; do
+		[ "$old_rule" != "$2/49-$1.rules" ] || continue
+		if [ -f "$old_rule" ] && grep -q '^// Written by machinator install\.sh: ' "$old_rule"; then
+			rm -f "$old_rule"
+		fi
+	done
+}
+
+# write_watched_files BIN_DIR NAME DOCKER_PROXY ACT_UNITS UNIT_DIR RULES_DIR writes what a --user install was
+# asked for and removes what an earlier one left that was not asked for this time. An install without --user, NAME
+# empty, only removes.
+write_watched_files() {
+	if [ -n "$3" ]; then
+		write_proxy_units "$1" "$2" "$5"
+	else
+		remove_proxy_units "$5"
+	fi
+	if [ -n "$4" ]; then
+		write_polkit_rule "$2" "$4" "$6"
+		remove_polkit_rules "$2" "$6"
+	else
+		remove_polkit_rules "" "$6"
+	fi
+}
+
+# start_agent NO_START restarts an active agent and enables and starts an inactive one; with NO_START, neither.
+start_agent() {
+	[ -z "$1" ] || return 0
+	# is-active on a unit that was never enabled exits non-zero, which set -e
+	# would otherwise treat as this script's own failure.
+	if systemctl is-active --quiet machinator-agent; then
+		systemctl restart machinator-agent
+	else
+		systemctl enable --now machinator-agent
+	fi
+}
+
+# warn_deploy_tools MONITOR_ONLY names the tools of a deploy, which the agent does not ship, that this host lacks.
+# None is fatal, since monitoring works without them, but a deploy would fail with nothing to say why. An agent that
+# only monitors refuses a deploy anyway.
+warn_deploy_tools() {
+	[ -z "$1" ] || return 0
+	have git || echo "warning: git not found; deploys will fail until it is installed"
+	docker compose version >/dev/null 2>&1 ||
+		echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
+}
+
 cmd_agent() {
 	hub_url=""
 	token=""
@@ -498,6 +784,11 @@ cmd_agent() {
 	timers=""
 	certs=""
 	monitor_only=""
+	no_start=""
+	run_user=""
+	docker_proxy=""
+	docker_given=""
+	act_units=""
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -524,6 +815,7 @@ cmd_agent() {
 		--docker)
 			[ $# -ge 2 ] || usage_die "--docker requires a value"
 			docker_sock=$2
+			docker_given=1
 			shift 2
 			;;
 		--source)
@@ -578,6 +870,24 @@ cmd_agent() {
 			monitor_only=1
 			shift
 			;;
+		--no-start)
+			no_start=1
+			shift
+			;;
+		--user)
+			[ $# -ge 2 ] && [ -n "$2" ] || usage_die "--user requires a value"
+			run_user=$2
+			shift 2
+			;;
+		--docker-proxy)
+			docker_proxy=1
+			shift
+			;;
+		--act-units)
+			[ $# -ge 2 ] || usage_die "--act-units requires a value"
+			act_units=$2
+			shift 2
+			;;
 		--help | -h)
 			usage
 			exit 0
@@ -591,7 +901,6 @@ cmd_agent() {
 		[ -z "$token" ] || usage_die "--env-file and --token cannot be used together"
 		read_env_file "$env_file"
 	fi
-	[ -n "$token" ] || usage_die "--token or --env-file is required"
 	if [ "$token" = "-" ]; then
 		IFS= read -r token || true
 		token=${token%"$(printf '\r')"}
@@ -602,17 +911,35 @@ cmd_agent() {
 	refuse_unsafe --units "$units"
 	refuse_unsafe --timers "$timers"
 	refuse_unsafe --certs "$certs"
+	refuse_unsafe --act-units "$act_units"
+	if [ -n "$run_user" ]; then
+		valid_user_name "$run_user" ||
+			usage_die "--user must be a user name of a-z, 0-9, _ and -, at most 32 characters"
+		case $run_user in
+		root | docker | machinator-docker-proxy) usage_die "--user must not be $run_user" ;;
+		esac
+		if [ -n "$docker_given" ] && [ "$docker_sock" != "none" ]; then
+			usage_die "--user takes --docker none or --docker-proxy"
+		fi
+		missing=""
+		[ -n "$monitor_only" ] || missing="--monitor-only"
+		[ -n "$docker_given$docker_proxy" ] || missing="${missing:+$missing and }--docker none or --docker-proxy"
+		[ -z "$missing" ] || usage_die "--user needs $missing"
+		[ -z "$docker_proxy" ] || [ -z "$docker_given" ] || usage_die "--docker-proxy cannot be given with --docker"
+	else
+		[ -z "$docker_proxy" ] || usage_die "--docker-proxy needs --user"
+		[ -z "$act_units" ] || usage_die "--act-units needs --user"
+	fi
+	[ -z "$act_units" ] || valid_unit_list "$act_units" ||
+		usage_die "--act-units takes comma-separated unit names ending in .service, with no glob"
 	[ "$docker_sock" = "none" ] && docker_sock=""
 
 	require_root
 	require_linux
 	have systemctl || die "agent mode requires systemd (systemctl not found)"
-	# Deploys are the one thing the agent does with tools it does not ship:
-	# a missing one is not fatal here, since monitoring works without either,
-	# but a deploy would fail on the host with nothing to say why.
-	have git || echo "warning: git not found; deploys will fail until it is installed"
-	docker compose version >/dev/null 2>&1 ||
-		echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
+	[ -z "$run_user" ] || preflight_watched "$run_user" "$docker_proxy" "$act_units" ""
+	resolve_agent_token "$config_dir" "$token" "$no_start"
+	warn_deploy_tools "$monitor_only"
 
 	arch=$(detect_arch)
 	version=$(resolve_version "$version" "$source" "$github_token")
@@ -624,39 +951,31 @@ cmd_agent() {
 		install_pack "$arch"
 	fi
 
+	if [ -n "$run_user" ]; then
+		create_service_user "$run_user"
+		[ -z "$docker_proxy" ] || create_service_user machinator-docker-proxy
+	fi
+
 	mkdir -p "$config_dir"
 	chmod 0755 "$config_dir"
-	(
-		umask 077
-		{
-			printf 'MACHINATOR_HUB_URL=%s\n' "$hub_url"
-			printf 'MACHINATOR_AGENT_TOKEN=%s\n' "$token"
-			printf 'MACHINATOR_AGENT_INTERVAL=%s\n' "$interval"
-			printf 'MACHINATOR_AGENT_DOCKER=%s\n' "$docker_sock"
-			[ -z "$units" ] || printf 'MACHINATOR_AGENT_UNITS=%s\n' "$units"
-			[ -z "$timers" ] || printf 'MACHINATOR_AGENT_TIMERS=%s\n' "$timers"
-			[ -z "$certs" ] || printf 'MACHINATOR_AGENT_CERTS=%s\n' "$certs"
-			[ -z "$monitor_only" ] || printf 'MACHINATOR_AGENT_MONITOR_ONLY=true\n'
-		} >"$config_dir/agent.env"
-	)
-	chmod 0600 "$config_dir/agent.env"
+	write_agent_env "$config_dir" "$run_user"
 
-	write_agent_unit "$bin_dir" "$config_dir" "$monitor_only"
+	write_agent_unit "$bin_dir" "$config_dir" "$monitor_only" "$run_user" "$docker_proxy" /etc/systemd/system
+	write_watched_files "$bin_dir" "$run_user" "$docker_proxy" "$act_units" \
+		/etc/systemd/system /etc/polkit-1/rules.d
 	systemctl daemon-reload
-
-	# is-active on a unit that was never enabled exits non-zero, which set -e
-	# would otherwise treat as this script's own failure.
-	if systemctl is-active --quiet machinator-agent; then
-		systemctl restart machinator-agent
-	else
-		systemctl enable --now machinator-agent
-	fi
+	[ -z "$docker_proxy" ] || settle_proxy
+	start_agent "$no_start"
 
 	if [ -n "$relay" ]; then
 		install_relay
 	fi
 
 	echo
+	if [ -n "$no_start" ]; then
+		echo "machinator-agent is installed and was not started"
+		return 0
+	fi
 	echo "machinator-agent is running; last 5 journal lines:"
 	journalctl -u machinator-agent -n 5 --no-pager || true
 	echo
@@ -749,16 +1068,20 @@ RELAY_SSHD_EOF
 	echo "this host can now relay; attach one with: mach host tunnel attach HOST --relay $(hostname)"
 }
 
-# write_agent_unit BIN_DIR CONFIG_DIR MONITOR_ONLY installs the systemd unit.
+# write_agent_unit BIN_DIR CONFIG_DIR MONITOR_ONLY USER DOCKER_PROXY UNIT_DIR installs the systemd unit.
 # This heredoc is kept byte-for-byte identical to
 # deploy/machinator-agent.service — `make install-check` diffs the two —
 # because the unit shipped in the repository is the one people read to
 # understand what the agent is allowed to touch. Only the lines naming the
-# default paths are rewritten, after the paths passed require_abs_dir.
+# default paths are rewritten, after the paths passed require_abs_dir, and with
+# USER the lines that make the agent root and give it Docker's socket.
 write_agent_unit() {
 	unit_bin=$1
 	unit_config=$2
 	unit_monitor=$3
+	unit_user=$4
+	unit_proxy=$5
+	unit_dir=$6
 	if [ -n "$unit_monitor" ]; then
 		unit_rw='\1'
 	else
@@ -768,7 +1091,24 @@ write_agent_unit() {
 s|^EnvironmentFile=/etc/machinator/agent.env\$|EnvironmentFile=$unit_config/agent.env|;
 s|^# Put \(.*\) in /etc/machinator/agent.env,|# Put \1 in $unit_config/agent.env,|;
 s|^ReadWritePaths=\(.*\) /usr/local/bin\$|ReadWritePaths=$unit_rw|"
-	sed "$unit_sed" >/etc/systemd/system/machinator-agent.service <<'AGENT_UNIT_EOF'
+	if [ -n "$unit_user" ]; then
+		unit_after=d
+		unit_paths=/run/dbus/system_bus_socket
+		if [ -n "$unit_proxy" ]; then
+			unit_after="s|.*|After=machinator-docker-proxy.socket|"
+			unit_paths="$unit_paths -/run/machinator-docker-proxy.sock"
+		fi
+		unit_sed="s|, mode 0600\\.\$|, mode 0640.|;
+s|^# Runs as root to read systemd and the Docker socket\\.\$|User=$unit_user\\
+Group=$unit_user\\
+SupplementaryGroups=systemd-journal|;
+/^After=docker\\.service\$/$unit_after
+s|^ReadWritePaths=/var/run/docker\\.sock .*\$|ReadWritePaths=$unit_paths|;
+s|^# /var/lib/machinator, |# /var/lib/$unit_user, |;
+s|^StateDirectory=machinator\$|StateDirectory=$unit_user|;
+$unit_sed"
+	fi
+	sed "$unit_sed" >"$unit_dir/machinator-agent.service" <<'AGENT_UNIT_EOF'
 # Put MACHINATOR_HUB_URL and MACHINATOR_AGENT_TOKEN in /etc/machinator/agent.env, mode 0600.
 # The token comes from `machinator host add <name>` run on the hub.
 

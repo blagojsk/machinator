@@ -171,6 +171,9 @@ func (d *Docker) attachExec(ctx context.Context, nameOrID, execID string, in io.
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "tcp")
 
+	if err := d.confirmProxy(ctx); err != nil {
+		return fmt.Errorf("exec %s: %w", nameOrID, err)
+	}
 	conn, err := d.dial(ctx)
 	if err != nil {
 		return fmt.Errorf("exec %s: dial: %w", nameOrID, err)
@@ -236,7 +239,7 @@ func (d *Docker) postJSON(ctx context.Context, path string, v any) ([]byte, erro
 		return nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := d.client.Do(req)
+	resp, err := d.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("request: %w", err)
 	}

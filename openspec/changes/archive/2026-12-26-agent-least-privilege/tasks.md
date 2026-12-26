@@ -12,13 +12,13 @@ sparing. Nothing in section 1 connects to a host.
 
 ## 1. Repository tasks
 
-- [ ] 1.1 `internal/agent` and `internal/cli/agent.go`: `--act-units` / `MACHINATOR_AGENT_ACT_UNITS`, parsed and refused
+- [x] 1.1 `internal/agent` and `internal/cli/agent.go`: `--act-units` / `MACHINATOR_AGENT_ACT_UNITS`, parsed and refused
       as the `agent` and `configuration` deltas say; `refuseMonitorOnly` lets `restart_unit`, `start_unit` and
       `stop_unit` through for a named unit and nothing else. Verified by an `internal/agent` table test that walks every
       `model.CommandKind` constant through the queued and the streaming path with a list set, asserting one result each
       and that only the three kinds on a named unit reach the collector; and by `internal/cli` `Run` tests for a glob, a
       name without `.service`, an invalid name and the list without the switch, each a usage error naming the value.
-- [ ] 1.2 `internal/cli/manage.go`, `internal/hub/hub.go` and `internal/hub/store/hosts.go`: `host add --check` and
+- [x] 1.2 `internal/cli/manage.go`, `internal/hub/hub.go` and `internal/hub/store/hosts.go`: `host add --check` and
       `host rotate`, as the `cli` delta says, the rotation one `UPDATE` of `hosts.token_hash` scoped by organization,
       made through a `hub.Service` method that writes the `action` event with `operatorActor()`, as
       `SetOrganizationPlan` does. Verified by `internal/cli` `Run` tests on `storetest.Open`: `--check` on a free name,
@@ -27,7 +27,7 @@ sparing. Nothing in section 1 connects to a host.
       actor and holds neither the token nor its hash, a failed rotation leaving none; an unknown host, another
       organization's host and an SSH host; and by an `internal/hub` `httptest` case in which a report with the old token
       is answered 401 and one with the new token is accepted, the host's id unchanged.
-- [ ] 1.3 `deploy/install.sh agent`: `--no-start`, and the agent token optional in `--token` and `--env-file` as the
+- [x] 1.3 `deploy/install.sh agent`: `--no-start`, and the agent token optional in `--token` and `--env-file` as the
       `agent` delta says, with the token choice in one function, `resolve_agent_token CONFIG_DIR TOKEN NO_START`; the
       usage text names both. Verified by a new `deploy/install_token_test.sh`, run by `make install-check` the way
       `install_binary_test.sh` is: the function extracted and run under `set -eu` over a table (a token given, a token
@@ -36,7 +36,7 @@ sparing. Nothing in section 1 connects to a host.
       `no agent token: give --token or MACHINATOR_AGENT_TOKEN in --env-file; <dir>/agent.env holds none`, and that no
       case prints the token; the function replaces the `--token or --env-file is required` check of `install.sh`; and by
       `shellcheck` in `make ops`.
-- [ ] 1.4 `deploy/install.sh agent`: `--user NAME` and `--act-units LIST`, as the `agent` delta says: the user, the unit
+- [x] 1.4 `deploy/install.sh agent`: `--user NAME` and `--act-units LIST`, as the `agent` delta says: the user, the unit
       lines rewritten by `write_agent_unit`, `MACHINATOR_AGENT_STATE_DIR`, `agent.env` `0640 root:NAME`, the polkit rule
       file written or removed; `deploy/agent.env.example` gains the two variables. Verified by a new
       `deploy/install_unit_test.sh` in `make install-check`: `write_agent_unit` and the rule writer extracted and run
@@ -49,10 +49,10 @@ sparing. Nothing in section 1 connects to a host.
       each exit 2 with nothing written; `--act-units` with a stub `pkaction` answering 0.105, and with no `rules.d`
       directory, each exit 1 with `--act-units needs polkit 0.106 or later` and nothing written; and a `--user` install
       without `--act-units` over a scratch root that holds the rule file, which removes it.
-- [ ] 1.6 `deploy/install_test.sh` gains the cases of the `agent` delta's new scenarios; `README.md`'s install section
+- [x] 1.6 `deploy/install_test.sh` gains the cases of the `agent` delta's new scenarios; `README.md`'s install section
       says how a watched host is installed under its own user and upgraded without its token. Verified by `shellcheck`
       in `make ops` and by 1.7.
-- [ ] 1.7 On a fresh OrbStack machine made for this branch and deleted afterwards, Ubuntu 24.04, with a scratch
+- [x] 1.7 On a fresh OrbStack machine made for this branch and deleted afterwards, Ubuntu 24.04, with a scratch
       hub on the test fixture's PostgreSQL, `update-notifier-common` installed and `/run/reboot-required` touched
       before the agent starts, so there is an update state to save. `deploy/install_test.sh` passes with the new
       cases. An agent installed with `--user machinator-agent --no-start`, given its token through the script's
@@ -83,10 +83,16 @@ sparing. Nothing in section 1 connects to a host.
       host token nor a `user add` password run through the `hub` verb appears in `journalctl` or in the transient
       unit's status. Verified by reading the scratch hub's events and by a grep of the machine's whole journal for
       both values; the systemd and polkit versions and what was seen are written under this task.
-- [ ] 1.8 The review of the code branch at its milestone (`.claude/rules/gates.md`); the plan's own round is recorded on
-      pull request #187 and folded in. Verified by the rounds recorded on the pull requests.
-
-- [ ] 1.9 `internal/collect/docker.go`, `internal/cli/agent.go` and `deploy/agent.env.example`: `--docker-read-only` /
+      Done 2026-12-26 on Ubuntu 24.04.5 with systemd 255 and polkit 124, driven by the owner's enrolment script over
+      ssh. Every case above was seen, with these differences: the proxy's program was replaced by a drop-in that runs
+      `/bin/false`; the hub's API does not show a report's `docker` value, so that case is the agent's warning and
+      Docker's log of `/_ping` and nothing else; and `deploy/install_test.sh` passed with 56 checks. It found three
+      faults, fixed here: a proxy that ends at once was restarted for ever and never became `failed` (now a start limit,
+      `failed` and reported after 27 seconds), a watched host was warned about tools only a deploy needs, and
+      `install_test.sh` could miss its machine when it was first in the list.
+- [x] 1.8 The review of the code branch at its milestone (`.claude/rules/gates.md`); the plan's own round was folded in
+      before. Verified by the rounds recorded on pull request #9, which cannot merge without them.
+- [x] 1.9 `internal/collect/docker.go`, `internal/cli/agent.go` and `deploy/agent.env.example`: `--docker-read-only` /
       `MACHINATOR_AGENT_DOCKER_READ_ONLY`, as the `configuration` delta says: the header
       `Machinator-Docker-Proxy: read-only` is asked of the ping inside `collect.Docker`'s one request function when the
       switch is set, so `Available`, `Containers`, `Stats`, `Exit`, `Logs` and `Tail` are all held by it, and the switch
@@ -100,7 +106,7 @@ sparing. Nothing in section 1 connects to a host.
       pings, and one warning naming the socket logged when the header goes missing, none on the reports after it, and
       one more when it returns; and by an `internal/cli` `Run` test for the switch without
       `MACHINATOR_AGENT_MONITOR_ONLY`, a usage error naming it.
-- [ ] 1.10 A new `internal/dockerproxy` and `machinator docker-proxy` in `internal/cli`, as the `agent`, `cli` and
+- [x] 1.10 A new `internal/dockerproxy` and `machinator docker-proxy` in `internal/cli`, as the `agent`, `cli` and
       `configuration` deltas say: the allowlist as one table, the listener taken from systemd's passed socket, standard
       library only; in `internal/collect`, the one function that sends the proxy's request to Docker's socket over
       `collect.UnixSocket`, and the two that cut a list and an inspect answer to `dockerContainer` and `dockerInspect`,
@@ -125,7 +131,7 @@ sparing. Nothing in section 1 connects to a host.
       `--upstream`, each a usage error. And by a test in `internal/dockerproxy` that reads the package's own imports and
       source and fails if it names `docker.sock` or calls a dial, which keeps the rule that only `internal/collect`
       reaches the socket.
-- [ ] 1.11 `deploy/install.sh agent --docker-proxy`, as the `agent` delta says: the user `machinator-docker-proxy`, the
+- [x] 1.11 `deploy/install.sh agent --docker-proxy`, as the `agent` delta says: the user `machinator-docker-proxy`, the
       two unit files, the two `agent.env` lines, the agent unit's `ReadWritePaths` and `After=` lines, nothing enabled
       or started, and their removal by an install without the flag; the usage text names the flag. Verified in
       `deploy/install_unit_test.sh`: the two unit writers extracted and run into a scratch directory, the files compared
@@ -143,9 +149,9 @@ sparing. Nothing in section 1 connects to a host.
 
 ## 2. Ritual and archive
 
-- [ ] 2.1 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`,
+- [x] 2.1 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`,
       `openspec validate --all --strict --no-interactive`, through
       `mkdir -p logs && make check > logs/check.log 2>&1`, its exit code read. No tool is added, so there is no
-      tool recount. Verified by the gate record on the pull request.
-- [ ] 2.2 Archive in the commit that ships section 1, and read the merged `agent`, `cli` and `configuration` specs
+      tool recount. Verified by the gate record on pull request #9, which cannot merge without it.
+- [x] 2.2 Archive in the commit that ships section 1, and read the merged `agent`, `cli` and `configuration` specs
       once. Verified by `openspec validate --all --strict --no-interactive`.

@@ -36,6 +36,8 @@ type Docker struct {
 	// mountinfoPath is the file naming the container this process runs in, /proc/self/mountinfo; Stop refuses that
 	// container. Empty means no check.
 	mountinfoPath string
+	// gate is set when the socket must be the read-only proxy; nil lets every request through.
+	gate *proxyGate
 	// stackDeadline overrides the stack verbs' 20 seconds; tests shorten it.
 	stackDeadline time.Duration
 
@@ -952,7 +954,7 @@ func (d *Docker) do(ctx context.Context, method, path string, body io.Reader) (*
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	resp, err := d.client.Do(req)
+	resp, err := d.send(req)
 	if err != nil {
 		return nil, fmt.Errorf("request: %w", err)
 	}
