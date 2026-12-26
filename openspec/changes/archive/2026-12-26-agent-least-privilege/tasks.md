@@ -90,9 +90,8 @@ sparing. Nothing in section 1 connects to a host.
       faults, fixed here: a proxy that ends at once was restarted for ever and never became `failed` (now a start limit,
       `failed` and reported after 27 seconds), a watched host was warned about tools only a deploy needs, and
       `install_test.sh` could miss its machine when it was first in the list.
-- [ ] 1.8 The review of the code branch at its milestone (`.claude/rules/gates.md`); the plan's own round is recorded on
-      pull request #187 and folded in. Verified by the rounds recorded on the pull requests.
-
+- [x] 1.8 The review of the code branch at its milestone (`.claude/rules/gates.md`); the plan's own round was folded in
+      before. Verified by the rounds recorded on pull request #9, which cannot merge without them.
 - [x] 1.9 `internal/collect/docker.go`, `internal/cli/agent.go` and `deploy/agent.env.example`: `--docker-read-only` /
       `MACHINATOR_AGENT_DOCKER_READ_ONLY`, as the `configuration` delta says: the header
       `Machinator-Docker-Proxy: read-only` is asked of the ping inside `collect.Docker`'s one request function when the
@@ -150,9 +149,9 @@ sparing. Nothing in section 1 connects to a host.
 
 ## 2. Ritual and archive
 
-- [ ] 2.1 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`,
+- [x] 2.1 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`,
       `openspec validate --all --strict --no-interactive`, through
       `mkdir -p logs && make check > logs/check.log 2>&1`, its exit code read. No tool is added, so there is no
-      tool recount. Verified by the gate record on the pull request.
-- [ ] 2.2 Archive in the commit that ships section 1, and read the merged `agent`, `cli` and `configuration` specs
+      tool recount. Verified by the gate record on pull request #9, which cannot merge without it.
+- [x] 2.2 Archive in the commit that ships section 1, and read the merged `agent`, `cli` and `configuration` specs
       once. Verified by `openspec validate --all --strict --no-interactive`.

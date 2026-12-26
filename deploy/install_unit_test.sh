@@ -169,7 +169,7 @@ RULE
 [ "$(mode "$rule")" = 644 ] || fail "the polkit rule is not mode 644"
 
 # The proxy units are the text of the agent delta, NAME and BIN filled in; after the change is archived, of the spec.
-spec="$here/../openspec/changes/agent-least-privilege/specs/agent/spec.md"
+spec="$here/../openspec/specs/agent/spec.md"
 [ -f "$spec" ] || spec="$here/../openspec/specs/agent/spec.md"
 for kind in socket service; do
 	awk -v first="# machinator-docker-proxy.$kind" '
