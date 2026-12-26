@@ -298,6 +298,8 @@ WantedBy=sockets.target
 Description=machinator read-only Docker proxy
 Requires=machinator-docker-proxy.socket
 After=machinator-docker-proxy.socket docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=BIN/machinator docker-proxy
@@ -319,7 +321,13 @@ RestartSec=5
 The socket SHALL therefore be `/run/machinator-docker-proxy.sock`, owned by `root`, group `NAME`, mode `0660`: the
 agent's user and root can open it and no other user can. The proxy's own process is the one piece that opens Docker's
 socket; it SHALL run as `machinator-docker-proxy`, never as root, with the `docker` group given by the unit and not by
-membership, and with no network.
+membership, and with no network. A proxy that ends at once five times within a minute SHALL be left `failed` by its
+start limit, since a unit that is restarted for ever never becomes `failed` and so would never be reported.
+
+#### Scenario: A proxy that cannot run is reported
+- **WHEN** the proxy's program ends with an error each time it starts, on a host whose agent lists
+  `machinator-docker-proxy.service` in `--units`
+- **THEN** the unit is `failed` within a minute and the hub records `unit_failed` for it
 
 #### Scenario: The container list is read
 - **WHEN** the agent's user sends `GET /containers/json?all=1` to the proxy's socket

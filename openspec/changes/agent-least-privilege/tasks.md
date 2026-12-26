@@ -49,10 +49,10 @@ sparing. Nothing in section 1 connects to a host.
       each exit 2 with nothing written; `--act-units` with a stub `pkaction` answering 0.105, and with no `rules.d`
       directory, each exit 1 with `--act-units needs polkit 0.106 or later` and nothing written; and a `--user` install
       without `--act-units` over a scratch root that holds the rule file, which removes it.
-- [ ] 1.6 `deploy/install_test.sh` gains the cases of the `agent` delta's new scenarios; `README.md`'s install section
+- [x] 1.6 `deploy/install_test.sh` gains the cases of the `agent` delta's new scenarios; `README.md`'s install section
       says how a watched host is installed under its own user and upgraded without its token. Verified by `shellcheck`
       in `make ops` and by 1.7.
-- [ ] 1.7 On a fresh OrbStack machine made for this branch and deleted afterwards, Ubuntu 24.04, with a scratch
+- [x] 1.7 On a fresh OrbStack machine made for this branch and deleted afterwards, Ubuntu 24.04, with a scratch
       hub on the test fixture's PostgreSQL, `update-notifier-common` installed and `/run/reboot-required` touched
       before the agent starts, so there is an update state to save. `deploy/install_test.sh` passes with the new
       cases. An agent installed with `--user machinator-agent --no-start`, given its token through the script's
@@ -83,6 +83,13 @@ sparing. Nothing in section 1 connects to a host.
       host token nor a `user add` password run through the `hub` verb appears in `journalctl` or in the transient
       unit's status. Verified by reading the scratch hub's events and by a grep of the machine's whole journal for
       both values; the systemd and polkit versions and what was seen are written under this task.
+      Done 2026-12-26 on Ubuntu 24.04.5 with systemd 255 and polkit 124, driven by the owner's enrolment script over
+      ssh. Every case above was seen, with these differences: the proxy's program was replaced by a drop-in that runs
+      `/bin/false`; the hub's API does not show a report's `docker` value, so that case is the agent's warning and
+      Docker's log of `/_ping` and nothing else; and `deploy/install_test.sh` passed with 56 checks. It found three
+      faults, fixed here: a proxy that ends at once was restarted for ever and never became `failed` (now a start limit,
+      `failed` and reported after 27 seconds), a watched host was warned about tools only a deploy needs, and
+      `install_test.sh` could miss its machine when it was first in the list.
 - [ ] 1.8 The review of the code branch at its milestone (`.claude/rules/gates.md`); the plan's own round is recorded on
       pull request #187 and folded in. Verified by the rounds recorded on the pull requests.
 

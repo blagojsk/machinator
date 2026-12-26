@@ -671,6 +671,8 @@ PROXY_SOCKET_EOF
 Description=machinator read-only Docker proxy
 Requires=machinator-docker-proxy.socket
 After=machinator-docker-proxy.socket docker.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=$1/machinator docker-proxy
@@ -904,10 +906,13 @@ cmd_agent() {
 	resolve_agent_token "$config_dir" "$token" "$no_start"
 	# Deploys are the one thing the agent does with tools it does not ship:
 	# a missing one is not fatal here, since monitoring works without either,
-	# but a deploy would fail on the host with nothing to say why.
-	have git || echo "warning: git not found; deploys will fail until it is installed"
-	docker compose version >/dev/null 2>&1 ||
-		echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
+	# but a deploy would fail on the host with nothing to say why. An agent
+	# that only monitors refuses a deploy anyway.
+	if [ -z "$monitor_only" ]; then
+		have git || echo "warning: git not found; deploys will fail until it is installed"
+		docker compose version >/dev/null 2>&1 ||
+			echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
+	fi
 
 	arch=$(detect_arch)
 	version=$(resolve_version "$version" "$source" "$github_token")

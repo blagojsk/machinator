@@ -82,7 +82,8 @@ command -v orb >/dev/null 2>&1 || {
 	log "orb is not installed; this test only runs against an OrbStack machine"
 	exit 1
 }
-orb list 2>/dev/null | grep -q "^${MACHINE} " || {
+# Not grep -q: it stops reading at the match, and pipefail then takes orb's broken pipe for a missing machine.
+orb list 2>/dev/null | grep "^${MACHINE} " >/dev/null || {
 	log "no OrbStack machine named '$MACHINE'; create one with: orb create ubuntu"
 	exit 1
 }

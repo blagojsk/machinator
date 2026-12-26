@@ -225,6 +225,9 @@ fields the agent reads, so no container's environment or command line reaches th
 everything else. Logs are passed on as they are, so anyone in the organization can read the log of every container
 on that host. After an upgrade, `sudo systemctl restart machinator-docker-proxy.service` moves a running proxy to
 the new binary. `machinator docker-proxy [--upstream PATH]` is started by systemd only; run by hand it exits 2.
+List `machinator-docker-proxy.service` in `--units` to hear when it fails: without it the agent only stops showing
+containers. A proxy that ends five times within a minute is left failed; `sudo systemctl reset-failed
+machinator-docker-proxy.service` and a restart of its socket bring it back.
 
 **Acting on named units.** `--act-units shop.service,shop-worker.service` lets the hub start, stop and restart those
 units on this host and no other, through `MACHINATOR_AGENT_ACT_UNITS` in the agent and one polkit rule,
