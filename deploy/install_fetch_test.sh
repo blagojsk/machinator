@@ -16,7 +16,7 @@ fail() {
 # tools links the programs the script under test needs, and nothing else, into a directory used as the whole PATH.
 tools="$work/tools"
 mkdir -p "$tools"
-for t in sh mktemp rm grep sed head awk cat cp cut ls dirname basename tr uname mkdir chmod; do
+for t in sh mktemp rm grep sed head awk cat cp cut ls dirname basename tr uname mkdir chmod date; do
 	p=$(command -v "$t") || fail "the host has no $t"
 	ln -s "$p" "$tools/$t"
 done
@@ -183,5 +183,51 @@ status=0
 "$tools/sh" "$here/install.sh" agent --hub https://hub.example.com --env-file "$envf" --token x \
 	>"$work/out" 2>"$work/err" || status=$?
 [ "$status" -eq 2 ] && grep -q 'cannot be used together' "$work/err" || fail "--env-file with --token was not refused"
+
+# A hub that refuses or drops the first connections is waited for: curl's failure must not end the installer.
+starting="$work/starting"
+mkdir -p "$starting"
+cat >"$starting/curl" <<'STUB'
+#!/bin/sh
+echo x >>"$STUB_LOG"
+case $(grep -c x "$STUB_LOG") in
+1) printf 000; exit 7 ;;
+2) printf 000; exit 52 ;;
+*) printf 200 ;;
+esac
+STUB
+printf '#!/bin/sh\n' >"$starting/sleep"
+chmod +x "$starting/curl" "$starting/sleep"
+{
+	echo 'set -eu'
+	sed -n '/^die() {/,/^}/p; /^have() {/p; /^http_status() {/,/^}/p; /^wait_for_hub() {/,/^}/p' "$here/install.sh"
+	echo 'wait_for_hub 127.0.0.1:8080'
+	echo 'echo up'
+} >"$work/wait.sh"
+got=$(STUB_LOG="$work/polls" PATH="$starting:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || true
+[ "$got" = up ] || fail "waiting for a hub that is still starting ended the installer: $got"
+
+# One that never answers ends the wait after 60 seconds by the clock, which each look here moves on by 20.
+silent="$work/silent"
+mkdir -p "$silent"
+printf '#!/bin/sh\necho x >>"$STUB_LOG"\nprintf 000\nexit 28\n' >"$silent/curl"
+printf '#!/bin/sh\necho $(($(grep -c x "$STUB_LOG") * 20))\n' >"$silent/date"
+cp "$starting/sleep" "$silent/sleep"
+chmod +x "$silent/curl" "$silent/date"
+: >"$work/looks"
+status=0
+got=$(STUB_LOG="$work/looks" PATH="$silent:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || status=$?
+[ "$status" -eq 1 ] && [ "$got" = "t: hub did not answer http://127.0.0.1:8080/version within 60s" ] ||
+	fail "a hub that never answers: exit $status, $got"
+[ "$(grep -c x "$work/looks")" -eq 3 ] || fail "a hub that never answers was not given up on after 60 seconds"
+
+# Without curl one look is one try: wget by itself tries a silent address 20 times.
+once="$work/once"
+mkdir -p "$once"
+printf '#!/bin/sh\necho "$*" >"$STUB_LOG"\necho "  HTTP/1.1 200 OK"\n' >"$once/wget"
+chmod +x "$once/wget"
+got=$(STUB_LOG="$work/look" PATH="$once:$tools" PROG=t "$tools/sh" "$work/wait.sh" 2>&1) || true
+[ "$got" = up ] || fail "waiting for the hub with wget: $got"
+grep -q -- '^-t 1 -T 3 ' "$work/look" || fail "one look with wget is not one try of 3 seconds: $(cat "$work/look")"
 
 echo "install_fetch: ok"

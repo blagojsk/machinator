@@ -60,7 +60,10 @@ func runHubUpdate(ctx context.Context, e env, args []string) error {
 	if inContainer() {
 		fmt.Fprintln(e.stdout, "machinator is running in a container; update it with:")
 		if *ver != "" {
-			fmt.Fprintf(e.stdout, "  MACHINATOR_VERSION=%s docker compose pull && MACHINATOR_VERSION=%s docker compose up -d\n", *ver, *ver)
+			// A release is tagged v1.2.3 and its images 1.2.3.
+			tag := model.NormalizeVersion(*ver)
+			fmt.Fprintf(e.stdout, "  MACHINATOR_VERSION=%s docker compose pull && MACHINATOR_VERSION=%s docker compose up -d\n",
+				tag, tag)
 		} else {
 			fmt.Fprintln(e.stdout, "  docker compose pull && docker compose up -d")
 		}

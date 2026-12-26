@@ -139,8 +139,8 @@ func TestRunHubUpdateInContainerWithVersionPinsIt(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit code = %d, want %d; stderr = %q", code, exitOK, stderr)
 	}
-	if !strings.Contains(stdout, "MACHINATOR_VERSION=v0.3.1") {
-		t.Errorf("stdout = %q, want the pinned version in the printed command", stdout)
+	if strings.Count(stdout, "MACHINATOR_VERSION=0.3.1 ") != 2 {
+		t.Errorf("stdout = %q, want the image's tag, which has no v, in both commands", stdout)
 	}
 }
 

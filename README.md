@@ -252,7 +252,8 @@ For a container-first host, or one already managed by another tool, run the agen
 installing a binary. `--root`, `--proc-root` and `--etc-root` point the collectors at the host filesystem mounted
 read-only at `/host`; `--pid=host` and `/run/systemd` mounted (not just the D-Bus socket — see `Dockerfile.agent`)
 are what let `systemctl` reach the host's real systemd for units, restarts and the start, stop, enable and disable
-verbs. Every release publishes the image, for linux/amd64 and linux/arm64, at the release's version and as `latest`:
+verbs. Every release publishes the image, for linux/amd64 and linux/arm64, at the release's version and as `latest`.
+An image's tag has no `v`: release `v0.34.2` is the image tag `0.34.2`.
 
 ```bash
 docker pull ghcr.io/blagojsk/machinator-agent:<version>
@@ -1266,8 +1267,8 @@ commits (a `Release-As:` footer chooses the version): the release workflow tags 
 commits and builds it, and a `vX.Y.Z` tag pushed by hand on `master` is the fallback that starts the same build.
 A release is a [GitHub Release](https://github.com/blagojsk/machinator/releases) with the binaries for
 linux/amd64, linux/arm64 and darwin/arm64, and a multi-arch image at
-`ghcr.io/blagojsk/machinator:<version>` (and `:latest`), built from the `Dockerfile` at the repository
-root. Pull it straight from the registry, or build it yourself after a `make linux`:
+`ghcr.io/blagojsk/machinator:<version>` (the version without its `v`, and `:latest`), built from the `Dockerfile` at
+the repository root. Pull it straight from the registry, or build it yourself after a `make linux`:
 
 ```bash
 docker pull ghcr.io/blagojsk/machinator:latest
