@@ -8,8 +8,8 @@
 # `agent` also takes --bin-dir and --config-dir to install an agent beside a
 # hub on the same host, --units, --timers and --monitor-only for a host that is
 # only watched, --user, --docker-proxy and --act-units to run that agent without
-# root, --no-start to write the files and start nothing, and --token - to read
-# the token from standard input instead of argv.
+# root, --no-start to leave the agent as it is, stopped or running, and --token -
+# to read the token from standard input instead of argv.
 #
 # POSIX sh on purpose: this runs on whatever /bin/sh a fresh VPS has, before
 # anything else is installed.
@@ -88,11 +88,12 @@ backslash or \$ is refused, since systemd reads agent.env literally.
 The agent token is optional: without one in --token or in --env-file, the one <config-dir>/agent.env already
 holds is kept. With no such token the install exits 2, unless --no-start is given, which writes it empty.
 --no-start writes the binary, agent.env and the unit and reloads systemd, and does not enable, start or restart
-machinator-agent.
+machinator-agent. A Docker proxy that is on is still restarted.
 --user runs the agent as its own system user instead of root, created when it does not exist, in its own group
 only; it needs --monitor-only and one of --docker none and --docker-proxy. agent.env is then 0640 root:<name>.
 --docker-proxy lets that agent read containers through "machinator docker-proxy", a read-only proxy of Docker's
-socket: it writes the proxy's user, socket and service units, and enables and starts neither.
+socket: it writes the proxy's user, socket and service units, and enables and starts neither. A proxy that is
+already on is restarted at every install, with --no-start too.
 --act-units (exact unit names ending in .service) writes the polkit rule that lets the --user user start, stop
 and restart those units, and the agent the same list; it needs polkit 0.106 or later.
 EOF
