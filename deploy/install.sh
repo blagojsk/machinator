@@ -424,9 +424,9 @@ http_status() {
 	url=$1
 	code=""
 	if have curl; then
-		code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$url" 2>/dev/null)
+		code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$url" 2>/dev/null) || true
 	else
-		code=$(wget -T 3 -q -S -O /dev/null "$url" 2>&1 | awk '/^ *HTTP\// { c = $2 } END { print c }')
+		code=$(wget -t 1 -T 3 -q -S -O /dev/null "$url" 2>&1 | awk '/^ *HTTP\// { c = $2 } END { print c }')
 	fi
 	[ -n "$code" ] && echo "$code" || echo 000
 }
@@ -445,8 +445,8 @@ wait_for_hub() {
 	esac
 	url="http://${host_port}/version"
 
-	i=0
-	while [ "$i" -lt 60 ]; do
+	deadline=$(($(date +%s) + 60))
+	while [ "$(date +%s)" -lt "$deadline" ]; do
 		code=$(http_status "$url")
 		case "$code" in
 		200) return 0 ;;
@@ -456,7 +456,6 @@ wait_for_hub() {
 			return 0
 			;;
 		esac
-		i=$((i + 1))
 		sleep 1
 	done
 	die "hub did not answer $url within 60s"
@@ -812,6 +811,7 @@ AGENT_UNIT_EOF
 # --------------------------------------------------------------------- hub --
 
 # write_hub_env DIR VERSION LISTEN writes the hub's DIR/.env, mode 0600.
+# A release is tagged v1.2.3 and its images 1.2.3.
 write_hub_env() {
 	env_dir=$1
 
@@ -851,7 +851,7 @@ write_hub_env() {
 POSTGRES_PASSWORD=$pg_password
 POSTGRES_HUB_PASSWORD=$hub_password
 MACHINATOR_SECRETS_KEY=$secrets_key
-MACHINATOR_VERSION=$2
+MACHINATOR_VERSION=${2#v}
 MACHINATOR_HUB_BIND=$3
 EOF
 		[ -z "$kept" ] || printf '%s\n' "$kept" >>"$env_dir/.env"
