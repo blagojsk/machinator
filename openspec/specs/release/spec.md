@@ -57,12 +57,13 @@ end the wait, a status other than 200 with a note, since a hub older than `/vers
 When the PostgreSQL `compose.yml` names is newer than the one that wrote the install's volume, `install.sh hub` SHALL
 move the data before it starts the hub: stop the stack, copy every role and database with `pg_dumpall` into the new
 version's own directory of the same volume, and compare the row count of every table of every database. It SHALL read
-the older data with the image the install ran, SHALL NOT start a server on a volume another container uses, and SHALL
-refuse to run beside another `install.sh hub` in the same directory. `postgresql.conf`, `pg_hba.conf` and `ALTER
-SYSTEM` settings SHALL NOT be copied. The older data SHALL stay in the volume and the command that deletes it SHALL be
-printed. When a step fails or the script is interrupted, the script SHALL put `compose.yml` and `.env` back, start the
-older stack and exit non-zero. An interruption once the new copy is in place SHALL NOT stop it: the script SHALL start
-the hub on the new version.
+the older data with the image the install ran, or with `postgres:<major>-alpine` when the install's compose file does
+not name one of that major version. It SHALL NOT move a volume that another container uses, which it says before it
+starts the older stack again, and SHALL refuse to run beside another `install.sh hub` in the same directory.
+`postgresql.conf`, `pg_hba.conf` and `ALTER SYSTEM` settings SHALL NOT be copied. The older data SHALL stay in the
+volume and the command that deletes it SHALL be printed. When a step fails or the script is interrupted, the script
+SHALL put `compose.yml` and `.env` back, start the older stack and exit non-zero. An interruption once the new copy is
+in place SHALL NOT stop it: the script SHALL start the hub on the new version.
 
 #### Scenario: An operator re-runs the install script
 

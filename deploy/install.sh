@@ -1213,8 +1213,6 @@ move_postgres() (
 
 	compose() { docker compose -f "$dir/compose.yml" --env-file "$dir/.env" "$@"; }
 	in_volume() { docker run --rm --network none -v "$vol:/vol" --entrypoint sh "$image" -euc "$1"; }
-	# Two servers on one data directory would corrupt it, and each container hides its own from the other.
-	volume_is_free() { users=$(docker ps -q --filter "volume=$vol") && [ -z "$users" ]; }
 	drop_helpers() {
 		docker stop -t 60 "$from" "$to" >/dev/null 2>&1 || true
 		docker rm -v "$from" "$to" >/dev/null 2>&1 || true
@@ -1274,10 +1272,10 @@ move_postgres() (
 		exit 0
 	fi
 	# The image that wrote the data: another build of it can own the files as another user or sort text differently.
-	# A compose.yml copied by hand already names the new one.
-	config=$(docker compose -f "$dir/compose.yml.before" --env-file "$dir/.env.before" config)
+	# A compose.yml copied by hand already names the new one, and may not be readable with the .env beside it.
+	config=$(docker compose -f "$dir/compose.yml.before" --env-file "$dir/.env.before" config 2>/dev/null || true)
 	old_image=$(printf '%s\n' "$config" | db_image)
-	[ "$(major_of "$old_image" || true)" = "$old" ] || old_image=postgres:$old-alpine
+	[ "$(major_of "$old_image" 2>/dev/null || true)" = "$old" ] || old_image=postgres:$old-alpine
 	[ "$(major_of "$old_image")" = "$old" ]
 
 	echo "moving the database from PostgreSQL $old to $new; the hub is down until it is done..."
@@ -1286,7 +1284,9 @@ move_postgres() (
 	stopped=1
 	compose stop
 	drop_helpers
-	if ! volume_is_free; then
+	# Two servers on one data directory would corrupt it, and each container hides its own from the other.
+	users=$(docker ps -q --filter "volume=$vol")
+	if [ -n "$users" ]; then
 		echo "another container uses the volume $vol: docker ps --filter volume=$vol" >&2
 		exit 1
 	fi
@@ -1338,6 +1338,8 @@ EOF
 		sync"
 	finished=1
 	rm -f "$dir/compose.yml.before" "$dir/.env.before"
+	# While signals are still ignored: a closed terminal can send more than one. cmd_hub's own start shows a failure.
+	compose up -d >/dev/null 2>&1 || true
 	cat <<EOF
 the database is on PostgreSQL $new. The data of $old is still in the volume; once you no longer need it:
   docker run --rm -v $vol:/vol $image rm -rf /vol/$old

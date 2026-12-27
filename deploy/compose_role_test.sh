@@ -24,7 +24,7 @@ old() { dc "$here/testdata/compose-superuser-hub.yml" "$@"; }
 
 cleanup() {
 	new down -v --remove-orphans >/dev/null 2>&1 || old down -v --remove-orphans >/dev/null 2>&1 || true
-	docker rm -f "$project-other" >/dev/null 2>&1 || true
+	docker rm -fv "$project-other" >/dev/null 2>&1 || true
 	docker rmi "$image" "$old_image" >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
@@ -153,6 +153,7 @@ resolve_version() { echo "$1"; }
 install_binary() { :; }
 wait_for_hub() { :; }
 flock() { [ "$MISBEHAVE" != locked ]; }
+have() { [ "$MISBEHAVE $1" != 'no-flock flock' ] && command -v "$1" >/dev/null 2>&1; }
 cmd_hub "$@"
 STUBS
 } >"$work/hub.sh"
@@ -166,6 +167,8 @@ hangup() { kill -HUP \$PPID \$(ps -o ppid= -p \$PPID); }
 case "\$MISBEHAVE \$*" in
 hangup-in-dump*pg_dumpall*) hangup ;;
 hangup-in-swap*"mv /vol/"*) hangup ;;
+hangup-in-swap*' up -d') [ -e "$work/again" ] || { : >"$work/again"; hangup; kill -HUP \$\$; } ;;
+no-version*PG_MAJOR*) exit 0 ;;
 fail-after-swap*"mv /vol/"*) "\$real" "\$@"; exit 1 ;;
 esac
 exec "\$real" "\$@"
@@ -185,19 +188,31 @@ export COMPOSE_PROJECT_NAME="$project"
 # A start of the new image on the old volume is refused, and leaves an empty directory the move has to cope with.
 new up -d db >/dev/null 2>&1 || true
 
-! install_hub locked || fail "a second install at once was not refused"
-grep -q 'another install is running' "$work/install.out" || fail "the lock reads: $(cat "$work/install.out")"
-cmp -s "$install/compose.yml" "$work/old.yml" || fail "a refused install changed the compose file"
+refused() {
+	echo "compose_role_test: an install that is refused: $1"
+	! install_hub "$1" || fail "$1 was not refused"
+	grep -q "$2" "$work/install.out" || fail "$1 reads: $(cat "$work/install.out")"
+	cmp -s "$install/compose.yml" "$work/old.yml" || fail "an install refused for $1 changed the compose file"
+	! grep -q ' stop' "$work/docker.log" || fail "an install refused for $1 stopped the hub"
+}
+refused locked 'another install is running'
+refused no-flock 'flock is required'
+refused no-version 'the hub was left as it was'
 
-for how in volume-in-use hangup-in-dump fail-after-swap; do
+for how in volume-in-use foreign-directory hangup-in-dump fail-after-swap; do
 	echo "compose_role_test: a move that stops: $how"
 	[ "$how" != volume-in-use ] ||
 		docker run -d --name "$project-other" -v "${project}_machinator-db-data:/vol" --entrypoint sleep \
 			postgres:19-alpine 600 >/dev/null
+	[ "$how" != foreign-directory ] || in_volume 'mkdir -p /vol/19 && echo kept >/vol/19/note'
 	! install_hub "$how" || fail "$how was not reported"
-	docker rm -f "$project-other" >/dev/null 2>&1 || true
-	[ "$how" = volume-in-use ] || grep -q "move-from .* $old_image\$" "$work/docker.log" ||
-		fail "the old data was not read with the image that wrote it"
+	[ "$how" != foreign-directory ] || [ "$(in_volume 'cat /vol/19/note; rm -r /vol/19')" = kept ] ||
+		fail "a directory the move did not make was deleted"
+	docker rm -fv "$project-other" >/dev/null 2>&1 || true
+	case "$how" in
+	volume-in-use | foreign-directory) ;;
+	*) grep -q "move-from .* $old_image\$" "$work/docker.log" || fail "another image read the old data" ;;
+	esac
 	grep -q 'the install is as it was, its data unchanged' "$work/install.out" ||
 		fail "the failure reads: $(cat "$work/install.out")"
 	cmp -s "$install/compose.yml" "$work/old.yml" || fail "the old compose file is not back"
@@ -216,13 +231,16 @@ done
 
 echo "compose_role_test: the move to the new PostgreSQL"
 sql "CREATE DATABASE other" && new exec -T db psql -XqU machinator -d other -c 'CREATE TABLE t AS SELECT 1 AS n'
-# As someone leaves it who copied the new compose file by hand.
+# As someone leaves it who copied the new compose file by hand, and not yet the line it needs.
 cp "$compose" "$install/compose.yml"
+grep -v '^POSTGRES_HUB_PASSWORD=' "$env_file" >"$install/.env"
 install_hub hangup-in-swap || fail "the move failed: $(cat "$work/install.out")"
 grep -q 'move-from .* postgres:18-alpine$' "$work/docker.log" || fail "the old data was not read with an image of 18"
 [ "$(in_volume 'ls /vol' | tr '\n' ' ')" = '18 19 ' ] || fail "the volume does not hold the old data beside the new"
 [ -z "$(in_volume 'find /vol -name "*.sql"')" ] || fail "a dump was left in the volume"
 [ ! -e "$install/compose.yml.before" ] || fail "the kept compose file was left behind"
+[ -e "$work/again" ] || fail "nothing interrupted the hub's start"
+cp "$install/.env" "$env_file"
 answers
 [ "$(sql "SELECT current_setting('server_version_num')::int / 10000")" = 19 ] || fail "the database is not on 19"
 [ "$(sql "SELECT name FROM organizations WHERE id = '01234567'")" = kept ] ||
@@ -232,7 +250,6 @@ got=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$(new ps -q db)")
 install_hub none || fail "a second install failed: $(cat "$work/install.out")"
 ! grep -q 'moving the database' "$work/install.out" || fail "a second install moved the database again"
 [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$(new ps -q db)")" = "$got" ] || fail "it restarted the database"
-cp "$install/.env" "$env_file"
 ordinary_role old
 [ "$(sql "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = "$tables" ] || fail "tables were lost"
 second_up_changes_nothing
