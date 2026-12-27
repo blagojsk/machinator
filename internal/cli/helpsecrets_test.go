@@ -68,10 +68,11 @@ func TestHelpShowsNoValueFromTheEnvironment(t *testing.T) {
 	// literal name; one more would be a helper whose commands this test does not see.
 	var commands []string
 	sites, unnamed := 0, 0
-	// A name completed by a variable: a family missing here fails below, since "tag " alone is no command.
-	families := map[string][]string{
-		"tag ":     {"tag add", "tag remove"},
-		"runbook ": {"runbook approve", "runbook reject"},
+	// A name completed by a variable: where the source gives that variable its values. A family missing here fails
+	// below, since "tag " alone is no command.
+	families := map[string]*regexp.Regexp{
+		"tag ":     regexp.MustCompile(`runTagWrite\(ctx, e, args, "(\w+)"\)`),
+		"runbook ": regexp.MustCompile(`verb, past :?= "(\w+)"`),
 	}
 	calls := regexp.MustCompile(`\b(?:newFlagSet|hubCommands)\([^,)]+,\s*("?)([^",]+)`)
 	for _, m := range calls.FindAllStringSubmatch(source.String(), -1) {
@@ -81,7 +82,13 @@ func TestHelpShowsNoValueFromTheEnvironment(t *testing.T) {
 		}
 		sites++
 		if verbs, ok := families[m[2]]; ok {
-			commands = append(commands, verbs...)
+			found := verbs.FindAllStringSubmatch(source.String(), -1)
+			if len(found) < 2 {
+				t.Errorf("%d commands found that start with %q, want at least 2", len(found), m[2])
+			}
+			for _, verb := range found {
+				commands = append(commands, m[2]+verb[1])
+			}
 			continue
 		}
 		commands = append(commands, m[2])
