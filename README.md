@@ -1336,6 +1336,9 @@ docker pull ghcr.io/blagojsk/machinator:latest
 make linux && docker build --build-arg TARGETARCH=$(go env GOARCH) -t machinator .
 ```
 
+The website, [machinator.io](https://machinator.io), is the files in `site/`, published as they are; `npx wrangler dev`
+serves them locally. Commit a change to it as `chore(site)` or `docs(site)`, so that it cuts no release.
+
 ## Support the project
 
 Self-hosting is free forever. The project is funded by donations and the hosted service:

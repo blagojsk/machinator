@@ -1,0 +1,4 @@
+# The root serves the coming-soon page. `/soon`, not `/soon.html`: Cloudflare answers an `.html` path with a redirect to
+# the extensionless one, and a rewrite to it would inherit that.
+/ /soon 200
+/index.html / 302

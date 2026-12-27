@@ -11,3 +11,5 @@
 /.tools/
 # Go counts an untracked file as a modified tree when it stamps a build.
 /.claude/worktrees/
+# What `npx wrangler dev` keeps while it serves site/.
+/.wrangler/
