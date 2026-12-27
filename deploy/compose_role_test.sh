@@ -187,6 +187,12 @@ cp "$env_file" "$install/.env"
 export COMPOSE_PROJECT_NAME="$project"
 # A start of the new image on the old volume is refused, and leaves an empty directory the move has to cope with.
 new up -d db >/dev/null 2>&1 || true
+for _ in $(seq 30); do
+	in_volume '[ -d /vol/19/docker ]' && break
+	sleep 1
+done
+in_volume '[ -d /vol/19/docker ] && [ -z "$(ls -A /vol/19/docker)" ]' ||
+	fail "the refused start left no empty directory"
 
 refused() {
 	echo "compose_role_test: an install that is refused: $1"
@@ -254,7 +260,8 @@ ordinary_role old
 [ "$(sql "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = "$tables" ] || fail "tables were lost"
 second_up_changes_nothing
 
-new logs >"$work/logs" 2>/dev/null
+new logs >"$work/logs" 2>/dev/null || fail "the logs could not be read"
+[ -s "$work/logs" ] || fail "the logs are empty"
 for name in POSTGRES_PASSWORD POSTGRES_HUB_PASSWORD; do
 	value=$(sed -n "s/^$name=//p" "$env_file")
 	[ -n "$value" ] || fail "$name is not in the .env"
