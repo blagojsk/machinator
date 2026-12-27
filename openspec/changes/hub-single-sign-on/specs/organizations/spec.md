@@ -34,11 +34,14 @@ The refusals SHALL be these, and each at the callback SHALL set no session:
 
 | Case | Status | What the page says |
 |---|---|---|
-| no or a bad cookie, a wrong state, a provider `error`, an invalid token | 400 | `that sign-in could not be completed; try again` |
-| the provider's discovery, keys or token endpoint does not answer usably | 503 | `single sign-on is unavailable; sign in with your password` |
+| no or a bad cookie, a wrong state, a provider `error`, a refused code, an invalid token | 400 | `that sign-in could not be completed; try again` |
+| the provider does not answer usably, or refuses this client | 503 | `single sign-on is unavailable; sign in with your password` |
 | a subject that is not pinned | 403 | `This hub does not know this identity. Give the operator this subject: <sub>` |
 | a pinned email with no user, or a deactivated one | 403 | `no account for that address` |
 | over the limit | 429 | `too many attempts; wait a while and try again` |
+
+A refused code is the token endpoint answering `invalid_grant`. Not answering usably covers the provider's discovery,
+keys and token endpoint.
 
 The 400, 503 and 429 pages are the sign-in page; the two 403 answers are a message page. Nothing SHALL be fetched
 from the provider when the hub starts, and password sign-in SHALL need nothing from it.

@@ -221,6 +221,12 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 	body := func(s string) http.HandlerFunc {
 		return func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, s) }
 	}
+	refuse := func(code string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": "nonce-value-9ab2"})
+		}
+	}
 	respond := func(path string, h http.HandlerFunc) func(*oidctest.Issuer) {
 		return func(i *oidctest.Issuer) { i.Respond(path, h) }
 	}
@@ -246,6 +252,9 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 		{"keys 500", respond(oidctest.KeysPath, status(500)), oidc.ErrUnavailable},
 		{"token 400", respond(oidctest.TokenPath, status(400)), oidc.ErrUnavailable},
 		{"token 500", respond(oidctest.TokenPath, status(500)), oidc.ErrUnavailable},
+		{"token refuses the code", respond(oidctest.TokenPath, refuse("invalid_grant")), oidc.ErrCodeRefused},
+		{"token refuses the client", respond(oidctest.TokenPath, refuse("invalid_client")), oidc.ErrUnavailable},
+		{"keys refuse with a grant error", respond(oidctest.KeysPath, refuse("invalid_grant")), oidc.ErrUnavailable},
 		{"token 302", respond(oidctest.TokenPath, status(302)), oidc.ErrUnavailable},
 		{"token not JSON", respond(oidctest.TokenPath, body("nonce-value-9ab2")), oidc.ErrUnavailable},
 		{"no id_token", respond(oidctest.TokenPath, body("{}")), oidc.ErrInvalidToken},
@@ -287,8 +296,8 @@ func TestAnUnknownCodeAndAWrongVerifierAreRefused(t *testing.T) {
 			}
 			_, err := f.p.Exchange(t.Context(), f.code, tt.verifier, nonce)
 			f.noSecrets(t, err)
-			if !errors.Is(err, oidc.ErrUnavailable) {
-				t.Fatalf("err = %v, want ErrUnavailable", err)
+			if !errors.Is(err, oidc.ErrCodeRefused) {
+				t.Fatalf("err = %v, want ErrCodeRefused", err)
 			}
 		})
 	}
@@ -471,5 +480,33 @@ func TestNewLeavesTheCallersClientAlone(t *testing.T) {
 	oidc.New(oidc.Config{Client: client})
 	if client.Timeout != 0 || client.CheckRedirect != nil {
 		t.Errorf("client was changed: %+v", client)
+	}
+}
+
+func TestRefusalNamesOnlyAWellFormedErrorCode(t *testing.T) {
+	tests := []struct {
+		name, code string
+		shown      bool
+	}{
+		{"a code", "invalid_client", true},
+		{"text", "Secret was nonce-value-9ab2", false},
+		{"too long", strings.Repeat("a", 65), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, func(i *oidctest.Issuer) {
+				i.Respond(oidctest.TokenPath, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusUnauthorized)
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": tt.code})
+				})
+			})
+			_, err := f.signIn(t)
+			if !errors.Is(err, oidc.ErrUnavailable) || !strings.Contains(err.Error(), "status 401") {
+				t.Fatalf("signIn() error = %v, want ErrUnavailable naming the status", err)
+			}
+			if got := strings.Contains(err.Error(), tt.code); got != tt.shown {
+				t.Errorf("signIn() error = %q, names the code: %v, want %v", err, got, tt.shown)
+			}
+		})
 	}
 }

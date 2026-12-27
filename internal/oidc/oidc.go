@@ -28,6 +28,8 @@ import (
 var (
 	// ErrUnavailable means the issuer's discovery, keys or token endpoint did not answer usably.
 	ErrUnavailable = errors.New("oidc: the issuer is unavailable")
+	// ErrCodeRefused means the token endpoint refused the code itself: it is stale, spent or another attempt's.
+	ErrCodeRefused = errors.New("oidc: the issuer refused the code")
 	// ErrInvalidToken means the ID token failed a check.
 	ErrInvalidToken = errors.New("oidc: the ID token is not valid")
 )
@@ -41,6 +43,8 @@ const (
 	maxSubject   = 255
 	minKeyBits   = 2048
 	iatLeeway    = time.Minute
+	maxErrorCode = 64
+	errorCodeSet = "abcdefghijklmnopqrstuvwxyz_"
 )
 
 // Config is one issuer and the client registered at it.
@@ -164,7 +168,7 @@ func (p *Provider) fetch(req *http.Request, step string, v any) error {
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return unavailable(step, fmt.Sprintf("status %d", res.StatusCode))
+		return refused(step, res)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if err != nil {
@@ -177,6 +181,23 @@ func (p *Provider) fetch(req *http.Request, step string, v any) error {
 		return unavailable(step, "the answer is not the expected JSON")
 	}
 	return nil
+}
+
+// refused names an answer other than 200 by its status and, when the body has one, its OAuth error code.
+func refused(step string, res *http.Response) error {
+	var reply struct {
+		Error string `json:"error"`
+	}
+	_ = json.NewDecoder(io.LimitReader(res.Body, maxResponse)).Decode(&reply)
+	why := fmt.Sprintf("status %d", res.StatusCode)
+	// The code is the issuer's text, so only the shape RFC 6749 gives one is repeated.
+	if len(reply.Error) > 0 && len(reply.Error) <= maxErrorCode && strings.Trim(reply.Error, errorCodeSet) == "" {
+		why += ", " + reply.Error
+		if step == "token" && reply.Error == "invalid_grant" {
+			return ErrCodeRefused
+		}
+	}
+	return unavailable(step, why)
 }
 
 func (p *Provider) get(ctx context.Context, step, address string, v any) error {

@@ -105,8 +105,10 @@ standard library; this is not, and `go.mod` does not change. Rejected: an OpenID
   issuer; `aud` holds the client id, and `azp` equals it when there are several; `exp` is not past and `iat` is at
   most a minute ahead; `nonce` is compared in constant time; `sub` is non-empty and at most 255 bytes. An unknown
   `kid` refetches the key set once, at most once a minute.
-- A provider that does not answer usably, a refused token request included, is `ErrUnavailable`; a token that
-  fails a check is `ErrInvalidToken`. An error names the step and the status code only.
+- A provider that does not answer usably is `ErrUnavailable`, a refused client included, since the person can do
+  nothing about it; `invalid_grant` from the token endpoint is `ErrCodeRefused`, since starting again helps; a token
+  that fails a check is `ErrInvalidToken`. An error names the step, the status code and the provider's error code
+  when that is at most 64 characters of `[a-z_]`, so a wrong client secret reads `invalid_client` in the log.
 - ES256, `client_secret_post` and `private_key_jwt` are left out; each is one more case later.
 
 The issuer is the operator's own choice on a self-hosted hub, so no outbound address filter is applied to it.
