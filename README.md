@@ -1253,14 +1253,15 @@ it before it holds a token — no generated client ships with machinator itself.
 ## Development
 
 ```bash
-make test           # go vet, then go test -race; starts a PostgreSQL 18 container for the tests on first run
+make test           # go vet, then go test -race; starts a PostgreSQL 19 container for the tests on first run
 make build          # ./machinator, versioned by Go from the checkout
 make install-check  # deploy/install.sh still matches the unit file and the compose file it copies
 make specs-check    # every openspec spec and change validates, and no line is over 120 columns
 ```
 
-The tests use a Docker container named `machinator-test-postgres`, left running between runs; `docker rm -f
-machinator-test-postgres` removes it. Set `MACHINATOR_TEST_DATABASE_URL` to use a server of your own instead.
+The tests use a Docker container named `machinator-test-postgres`, left running between runs; `docker rm -fv
+machinator-test-postgres` removes it, which the tests ask for when it runs another PostgreSQL than theirs. Set
+`MACHINATOR_TEST_DATABASE_URL` to use a server of your own instead.
 
 Every merge into `master` cuts a release unless it holds only `ci`, `docs`, `chore`, `test`, `style` or `build`
 commits (a `Release-As:` footer chooses the version): the release workflow tags the merge from its conventional
