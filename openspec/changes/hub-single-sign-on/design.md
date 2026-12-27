@@ -100,11 +100,11 @@ standard library; this is not, and `go.mod` does not change. Rejected: an OpenID
   equal the configured one byte for byte, and its authorization, token and key endpoints must be `https`, or
   `http` on a loopback host.
 - Every response is read to at most 1 MiB, under a ten-second timeout, and redirects are not followed.
-- The ID token has three segments; `alg` is exactly `RS256`; the key is chosen by `kid`, or is the only RSA key
-  when the token names none; the modulus is at least 2048 bits; `iss` equals the issuer; `aud` holds the client
-  id, and `azp` equals it when there are several; `exp` is not past and `iat` is at most a minute ahead; `nonce`
-  is compared in constant time; `sub` is non-empty and at most 255 bytes. An unknown `kid` refetches the key set
-  once, at most once a minute.
+- The ID token has three segments; `alg` is exactly `RS256` and there is no `crit` header; the key is chosen by
+  `kid`, or is the only RSA key when the token names none; the modulus is at least 2048 bits; `iss` equals the
+  issuer; `aud` holds the client id, and `azp` equals it when there are several; `exp` is not past and `iat` is at
+  most a minute ahead; `nonce` is compared in constant time; `sub` is non-empty and at most 255 bytes. An unknown
+  `kid` refetches the key set once, at most once a minute.
 - A provider that does not answer usably, a refused token request included, is `ErrUnavailable`; a token that
   fails a check is `ErrInvalidToken`. An error names the step and the status code only.
 - ES256, `client_secret_post` and `private_key_jwt` are left out; each is one more case later.

@@ -18,12 +18,12 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
 
 - [x] 8.1 The change's record: proposal, design, tasks and the deltas of `organizations`, `configuration` and
       `dashboard`. Verified by `openspec validate --all --strict --no-interactive`.
-- [ ] 8.2 `internal/oidc/oidctest`: `New(t)` on a TLS test server serving discovery, a key set, an authorization
+- [x] 8.2 `internal/oidc/oidctest`: `New(t)` on a TLS test server serving discovery, a key set, an authorization
       endpoint and a token endpoint that checks `client_secret_basic` and the PKCE verifier; hooks that bend the
       discovery document, the claims, the header, the raw token and an endpoint's answer; a clock; `RotateKey`,
       `Down`, `Hits`, `Authorize`; `Listen(addr)` on loopback for the browser drive, with `serve.go` to run it.
       Verified by its use in 8.3.
-- [ ] 8.3 `internal/oidc`: `Config`, `New`, `Provider.AuthURL`, `Provider.Exchange`, `Identity`, `ErrUnavailable`
+- [x] 8.3 `internal/oidc`: `Config`, `New`, `Provider.AuthURL`, `Provider.Exchange`, `Identity`, `ErrUnavailable`
       and `ErrInvalidToken`, as `design.md` says. Verified by `go test -count=1 ./internal/oidc/...`: every
       refusal of the token and of discovery, the caches under an injected clock, the exact `Authorization` header,
       and no secret, code, verifier, nonce or token in any error.
