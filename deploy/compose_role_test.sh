@@ -168,7 +168,7 @@ case "\$MISBEHAVE \$*" in
 hangup-in-dump*pg_dumpall*) hangup ;;
 hangup-in-swap*"mv /vol/"*) hangup ;;
 hangup-in-swap*' up -d') [ -e "$work/again" ] || { : >"$work/again"; hangup; kill -HUP \$\$; } ;;
-no-version*PG_MAJOR*) exit 0 ;;
+no-version*postgres:19-alpine*PG_MAJOR*) exit 0 ;;
 fail-after-swap*"mv /vol/"*) "\$real" "\$@"; exit 1 ;;
 esac
 exec "\$real" "\$@"
@@ -199,7 +199,7 @@ refused locked 'another install is running'
 refused no-flock 'flock is required'
 refused no-version 'the hub was left as it was'
 
-for how in volume-in-use foreign-directory hangup-in-dump fail-after-swap; do
+for how in volume-in-use hangup-in-dump foreign-directory fail-after-swap; do
 	echo "compose_role_test: a move that stops: $how"
 	[ "$how" != volume-in-use ] ||
 		docker run -d --name "$project-other" -v "${project}_machinator-db-data:/vol" --entrypoint sleep \
@@ -254,7 +254,10 @@ ordinary_role old
 [ "$(sql "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = "$tables" ] || fail "tables were lost"
 second_up_changes_nothing
 
-if new logs 2>/dev/null | grep -qE 'hubpw'; then
-	fail "a password is in a log"
-fi
+new logs >"$work/logs" 2>/dev/null
+for name in POSTGRES_PASSWORD POSTGRES_HUB_PASSWORD; do
+	value=$(sed -n "s/^$name=//p" "$env_file")
+	[ -n "$value" ] || fail "$name is not in the .env"
+	! grep -qF -e "$value" "$work/logs" || fail "$name is in a log"
+done
 echo "compose_role_test: ok"
