@@ -139,7 +139,8 @@ cache. The limiter and that cache live in the one hub process, as the `/login` l
 
 Logged: issuer, subject, the provider's email claim as an attribute marked as the provider's word, the user's
 email, the refusal's reason, and the provider's `error` parameter when it is at most 64 characters of `[a-z_]`.
-Never logged and never in an error text: the client secret, the code, state, nonce, verifier, the ID token, a
+A provider that cannot be reached is logged when it is asked, at most once a minute, and not for each request that
+meets the remembered failure. Never logged and never in an error text: the client secret, the code, state, nonce, verifier, the ID token, a
 token response body and `error_description`. A sign-in writes no `action` event, as a password sign-in writes
 none, and the link is configuration and not a write through the hub.
 

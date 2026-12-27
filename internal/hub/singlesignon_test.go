@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -263,6 +264,24 @@ func TestViewerAndSingleSignOnSessions(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestAnIssuerThatIsDownIsLoggedOnceAMinute(t *testing.T) {
+	f := newTFX(t)
+	iss := ssoIssuer(t, f)
+	iss.Down(true)
+	svc := f.ssoService(false, iss, iss.URL, nil)
+	for _, want := range []int{1, 2} {
+		for range 5 {
+			if _, _, err := svc.StartSingleSignOn(context.Background()); !errors.Is(err, ErrSingleSignOnUnavailable) {
+				t.Fatalf("StartSingleSignOn: %v, want ErrSingleSignOnUnavailable", err)
+			}
+		}
+		if got := strings.Count(f.log.String(), "single sign-on could not start"); got != want {
+			t.Fatalf("the log has %d lines about it, want %d", got, want)
+		}
+		f.clk.advance(time.Minute)
 	}
 }
 

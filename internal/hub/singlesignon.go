@@ -102,7 +102,10 @@ func (s *Service) StartSingleSignOn(ctx context.Context) (string, SingleSignOnAt
 	a := SingleSignOnAttempt{State: randomAttemptValue(), Nonce: randomAttemptValue(), Verifier: randomAttemptValue()}
 	redirect, err := s.sso.provider.AuthURL(ctx, a.State, a.Nonce, a.Verifier)
 	if err != nil {
-		s.log.Warn("hub: single sign-on could not start", "issuer", s.sso.issuer, "error", err)
+		// Anybody can send this request, so a failure is logged when it happens and not each time it is met again.
+		if !errors.Is(err, oidc.ErrRemembered) {
+			s.log.Warn("hub: single sign-on could not start", "issuer", s.sso.issuer, "error", err)
+		}
 		return "", SingleSignOnAttempt{}, ErrSingleSignOnUnavailable
 	}
 	return redirect, a, nil

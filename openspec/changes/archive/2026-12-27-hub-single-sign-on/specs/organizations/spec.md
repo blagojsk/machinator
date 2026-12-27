@@ -46,6 +46,8 @@ keys and token endpoint.
 The 400, 503 and 429 pages are the sign-in page; the two 403 answers are a message page. Nothing SHALL be fetched
 from the provider when the hub starts, and password sign-in SHALL need nothing from it.
 
+Requests to `GET /login/oidc` while the provider is down SHALL log its failure at most once a minute.
+
 No log line and no error text SHALL hold the client secret, the authorization code, the state, the nonce, the
 verifier, the ID token, a token response body or the provider's `error_description`.
 

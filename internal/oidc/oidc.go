@@ -28,6 +28,8 @@ import (
 var (
 	// ErrUnavailable means the issuer's discovery, keys or token endpoint did not answer usably.
 	ErrUnavailable = errors.New("oidc: the issuer is unavailable")
+	// ErrRemembered accompanies an ErrUnavailable whose cause an earlier call already returned: nothing was asked.
+	ErrRemembered = errors.New("not asked again within a minute")
 	// ErrCodeRefused means the token endpoint refused the code itself: it is stale, spent or another attempt's.
 	ErrCodeRefused = errors.New("oidc: the issuer refused the code")
 	// ErrInvalidToken means the ID token failed a check.
@@ -217,7 +219,7 @@ func (p *Provider) discover(ctx context.Context) (document, error) {
 		return p.doc, nil
 	}
 	if p.docErr != nil && now.Sub(p.docFailed) < retryAfter {
-		return document{}, p.docErr
+		return document{}, fmt.Errorf("%w (%w)", p.docErr, ErrRemembered)
 	}
 	var doc document
 	err := p.get(ctx, "discovery", strings.TrimSuffix(p.cfg.Issuer, "/")+"/.well-known/openid-configuration", &doc)
@@ -277,7 +279,7 @@ func (p *Provider) key(ctx context.Context, kid string, failed *rsa.PublicKey) (
 		}
 		p.refetchedAt = now
 	} else if p.keysErr != nil && now.Sub(p.keysFailed) < retryAfter {
-		return nil, p.keysErr
+		return nil, fmt.Errorf("%w (%w)", p.keysErr, ErrRemembered)
 	}
 	keys, err := p.fetchKeys(ctx, doc.JWKSURI)
 	if err != nil {
