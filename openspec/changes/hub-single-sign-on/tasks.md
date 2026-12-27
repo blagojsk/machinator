@@ -47,7 +47,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       store is opened, and the start-up line. Verified through `Run`: one row per refusal with the variable named
       and no secret, the flag over the variable, the parsing of the pairs, and a hub with an unreachable issuer
       starting and serving `/version`.
-- [ ] 8.8 The whole system (`internal/e2e/singlesignon_test.go`): a consent request started signed-out comes back
+- [x] 8.8 The whole system (`internal/e2e/singlesignon_test.go`): a consent request started signed-out comes back
       through the test issuer to the consent page, on a hub that requires a second factor and a user with none; an
       unpinned subject ends on the 403 page and stays signed out. Verified in `make check`.
 - [ ] 8.9 Deploy files and docs: the variables in `deploy/hub.env.example`, `deploy/compose.yml` and its copy in
