@@ -45,10 +45,12 @@ const (
 
 // Config is one issuer and the client registered at it.
 type Config struct {
-	Issuer       string
-	ClientID     string
-	ClientSecret string
-	RedirectURL  string
+	// Issuer is the issuer identifier, exactly as the issuer states it.
+	Issuer string
+	// ClientID and ClientSecret are the client registered there.
+	ClientID, ClientSecret string
+	// RedirectURL is where the issuer sends the browser back to.
+	RedirectURL string
 	// Client makes the requests; nil means the default transport. It is copied, not changed.
 	Client *http.Client
 	// Clock tells the time; nil means time.Now.

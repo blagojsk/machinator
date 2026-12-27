@@ -232,6 +232,9 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 		bend func(*oidctest.Issuer)
 		want error
 	}{
+		{"a discovery document past 1 MiB", func(i *oidctest.Issuer) {
+			i.Discovery = func(d map[string]any) { d["padding"] = strings.Repeat("x", 1<<20) }
+		}, oidc.ErrUnavailable},
 		{"discovery names another issuer", document("issuer", "https://elsewhere.example.com"), oidc.ErrUnavailable},
 		{"a token endpoint in clear", document("token_endpoint", "http://id.example.com/t"), oidc.ErrUnavailable},
 		{"no key set address", document("jwks_uri", ""), oidc.ErrUnavailable},
@@ -239,7 +242,6 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 		{"discovery 302", respond(oidctest.DiscoveryPath, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/elsewhere", http.StatusFound)
 		}), oidc.ErrUnavailable},
-		{"discovery of 2 MiB", respond(oidctest.DiscoveryPath, body(strings.Repeat(" ", 2<<20))), oidc.ErrUnavailable},
 		{"discovery not JSON", respond(oidctest.DiscoveryPath, body("<html>")), oidc.ErrUnavailable},
 		{"keys 500", respond(oidctest.KeysPath, status(500)), oidc.ErrUnavailable},
 		{"token 400", respond(oidctest.TokenPath, status(400)), oidc.ErrUnavailable},
@@ -255,6 +257,13 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 			f.noSecrets(t, err)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("err = %v, want %v", err, tt.want)
+			}
+			// A refused discovery sends the browser nowhere, and so no code or secret after it.
+			if strings.Contains(tt.name, "discovery") || strings.Contains(tt.name, "endpoint in clear") ||
+				strings.Contains(tt.name, "key set address") {
+				if hits := f.iss.Hits(oidctest.AuthorizePath); hits != 0 {
+					t.Fatalf("the authorization endpoint was reached %d times", hits)
+				}
 			}
 			if hits := f.iss.Hits("/elsewhere"); hits != 0 {
 				t.Fatalf("a redirect was followed %d times", hits)
@@ -419,6 +428,41 @@ func TestAuthURLAndTheTokenRequestOnTheWire(t *testing.T) {
 	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("hub+one:a%3Ab%2Bc+d"))
 	if got := f.iss.LastAuthorization(); got != want {
 		t.Errorf("Authorization = %q, want %q", got, want)
+	}
+}
+
+// The browser drive's shape: an issuer in clear on loopback, and a provider given no client and no clock.
+func TestALoopbackIssuerInClear(t *testing.T) {
+	iss, err := oidctest.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(iss.Close)
+	p := oidc.New(oidc.Config{
+		Issuer: iss.URL, ClientID: iss.ClientID, ClientSecret: iss.ClientSecret, RedirectURL: redirectURL,
+	})
+	authURL, err := p.AuthURL(t.Context(), state, nonce, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := url.Parse(iss.Authorize(t, iss.Client(), authURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := p.Exchange(t.Context(), back.Query().Get("code"), verifier, nonce)
+	if err != nil || id.Subject != iss.Subject {
+		t.Fatalf("identity = %+v, err = %v", id, err)
+	}
+}
+
+func TestListenRefusesAnAddressThatIsNotLoopback(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:0", "example.com:80", "127.0.0.1"} {
+		t.Run(addr, func(t *testing.T) {
+			if iss, err := oidctest.Listen(addr); err == nil {
+				iss.Close()
+				t.Fatal("it listened")
+			}
+		})
 	}
 }
 
