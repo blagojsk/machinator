@@ -1181,8 +1181,9 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 A person enrols an authenticator app at `/settings/security`; with `MACHINATOR_HUB_REQUIRE_TWO_FACTOR=1` nobody
 signs in to the dashboard without one, except through [single sign-on](#single-sign-on). API tokens, the MCP
 endpoint and host tokens never ask for it. An owner can reset a member of their own organization from the same page,
-but not someone who belongs to another organization too, and not the platform operator. For anyone else locked out, the only owner included, the way back in is on the
-hub's host, run as the hub's user and with the owner's yes, since it ends every session that person has:
+but not someone who belongs to another organization too, and not the platform operator. For anyone else locked out,
+the only owner included, the way back in is on the hub's host, run as the hub's user and with the owner's yes, since
+it ends every session that person has:
 
 ```bash
 docker compose -f /opt/machinator/compose.yml exec hub machinator user reset-two-factor --email you@example.com
