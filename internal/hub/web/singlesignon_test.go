@@ -262,13 +262,14 @@ func TestSingleSignOnLimits(t *testing.T) {
 	if got := f.iss.Hits(oidctest.TokenPath); got != asked {
 		t.Error("the eleventh callback reached the issuer")
 	}
-	for i := range 9 {
+	discovered := f.iss.Hits(oidctest.DiscoveryPath)
+	for i := range 11 {
 		if rec := f.get(t, "/login/oidc"); rec.Code != http.StatusSeeOther {
 			t.Fatalf("start %d = %d, want 303", i+2, rec.Code)
 		}
 	}
-	if rec := f.get(t, "/login/oidc"); rec.Code != http.StatusTooManyRequests {
-		t.Errorf("the eleventh start = %d, want 429", rec.Code)
+	if got := f.iss.Hits(oidctest.DiscoveryPath); got != discovered {
+		t.Errorf("the starts asked the issuer %d times, want none", got-discovered)
 	}
 	if rec := f.post(t, "/login", url.Values{"email": {f.owner.user.Email}, "password": {f.owner.password}}); rec.Code !=
 		http.StatusTooManyRequests {

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/base64"
 	"io"
 	"maps"
 	"net/http"
@@ -19,7 +20,7 @@ const testOIDCSecret = "cli-client-secret-7d41"
 func ssoEnv(t *testing.T, env map[string]string) {
 	t.Helper()
 	for _, name := range []string{oidcIssuerEnv, oidcClientIDEnv, oidcSecretEnv, oidcSecretFileEnv, oidcSubjectsEnv,
-		"MACHINATOR_HUB_PUBLIC_URL", hostedEnv} {
+		"MACHINATOR_HUB_PUBLIC_URL", "MACHINATOR_HUB_REQUIRE_TWO_FACTOR", "MACHINATOR_SECRETS_KEY", hostedEnv} {
 		t.Setenv(name, env[name])
 	}
 }
@@ -130,11 +131,16 @@ func TestHubStartsWithSingleSignOnSettings(t *testing.T) {
 	}
 	fromFile := completeSSOEnv()
 	fromFile[oidcSecretEnv], fromFile[oidcSecretFileEnv], fromFile[oidcSubjectsEnv] = "", secretFile, ""
+	required := completeSSOEnv()
+	required["MACHINATOR_HUB_REQUIRE_TWO_FACTOR"] = "1"
+	required["MACHINATOR_SECRETS_KEY"] = base64.StdEncoding.EncodeToString(make([]byte, 32))
 	tests := []struct {
 		name string
 		env  map[string]string
 		logs []string
 	}{
+		{name: "a second factor required", env: required,
+			logs: []string{`second_factor="the issuer's sign-in stands in for this hub's for them"`}},
 		{name: "an unreachable issuer", env: completeSSOEnv(), logs: []string{`msg="hub: single sign-on"`,
 			"redirect_uri=https://hub.example.com/login/oidc/callback", "pinned=1"}},
 		{name: "a secret file and no subjects", env: fromFile,

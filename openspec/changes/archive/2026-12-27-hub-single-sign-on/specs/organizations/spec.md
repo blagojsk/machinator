@@ -124,9 +124,10 @@ and a client refused by one could retry against the next with a fresh window —
 limit need a store all of them read and write, the database or a service built for it such as Redis, in place
 of the map.
 
-`GET /login/oidc` and `GET /login/oidc/callback` SHALL be limited in a window of their own, not this one: at most
-10 attempts per 15 minutes, counted by client address under `start:<address>` and `callback:<address>`, answering
-429 with `too many attempts; wait a while and try again`. Attempts in one window SHALL NOT consume the other.
+`GET /login/oidc/callback` SHALL be limited in a window of its own, not this one: at most 10 attempts per 15 minutes,
+counted by client address, answering 429 with `too many attempts; wait a while and try again`. Attempts in one window
+SHALL NOT consume the other. `GET /login/oidc` SHALL NOT be limited: any site can make a visitor's browser send it, so
+a count would let a stranger close the link, and it reaches the provider only through the cached discovery document.
 A callback SHALL be counted only once its cookie is readable and its state matches, since only then is the provider
 called; one that fails either check answers 400 and is not counted.
 
@@ -152,6 +153,10 @@ called; one that fails either check answers 400 and is not counted.
 - **WHEN** eleven requests to `/login/oidc/callback`, each with a state that matches its cookie, arrive from one
   address within 15 minutes
 - **THEN** the eleventh answers 429 and no request is made to the provider
+
+#### Scenario: A stranger's page cannot close the link
+- **WHEN** more than ten `GET /login/oidc` requests arrive from one address within 15 minutes
+- **THEN** each is redirected to the provider and the discovery document is not fetched again
 
 #### Scenario: A callback with no attempt is not counted
 - **WHEN** more than ten callbacks with no cookie or a wrong state arrive from one address

@@ -55,7 +55,7 @@ type server struct {
 	// sign-in one: a visitor who mistyped a password ten times should still
 	// be able to create the account they were trying to reach.
 	signups *netaccess.RateLimiter
-	// oidc is single sign-on's own window, so neither way in can close the other.
+	// oidc is the window of single sign-on's callback, its own so that neither way in can close the other.
 	oidc    *netaccess.RateLimiter
 	streams *streamLimiter
 	// patterns is every pattern registered on either mux, in order.

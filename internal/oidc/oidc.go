@@ -297,7 +297,7 @@ func pick(keys map[string]*rsa.PublicKey, kid string) *rsa.PublicKey {
 	return keys[kid]
 }
 
-// fetchKeys reads the issuer's RSA signing keys by kid.
+// fetchKeys reads the issuer's RSA signing keys of at least minKeyBits by kid.
 func (p *Provider) fetchKeys(ctx context.Context, address string) (map[string]*rsa.PublicKey, error) {
 	var set struct {
 		Keys []struct {
@@ -320,10 +320,11 @@ func (p *Provider) fetchKeys(ctx context.Context, address string) (map[string]*r
 		n, errN := base64.RawURLEncoding.DecodeString(k.N)
 		e, errE := base64.RawURLEncoding.DecodeString(k.E)
 		exponent := new(big.Int).SetBytes(e)
-		if errN != nil || errE != nil || exponent.BitLen() > 31 || exponent.Int64() < 3 {
+		modulus := new(big.Int).SetBytes(n)
+		if errN != nil || errE != nil || exponent.BitLen() > 31 || exponent.Int64() < 3 || modulus.BitLen() < minKeyBits {
 			continue
 		}
-		keys[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(exponent.Int64())}
+		keys[k.Kid] = &rsa.PublicKey{N: modulus, E: int(exponent.Int64())}
 	}
 	return keys, nil
 }
@@ -378,9 +379,6 @@ func (p *Provider) verify(ctx context.Context, token, nonce string) (Identity, e
 	if key == nil {
 		return Identity{}, invalid("the issuer publishes no key for it")
 	}
-	if key.N.BitLen() < minKeyBits {
-		return Identity{}, invalid("its key is shorter than 2048 bits")
-	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	verified := rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], sig) == nil
 	// A token that names no key gives no sign that the issuer's one key was replaced but a signature that fails.
@@ -389,8 +387,7 @@ func (p *Provider) verify(ctx context.Context, token, nonce string) (Identity, e
 		if err != nil {
 			return Identity{}, err
 		}
-		verified = next != nil && next.N.BitLen() >= minKeyBits &&
-			rsa.VerifyPKCS1v15(next, crypto.SHA256, digest[:], sig) == nil
+		verified = next != nil && rsa.VerifyPKCS1v15(next, crypto.SHA256, digest[:], sig) == nil
 	}
 	if !verified {
 		return Identity{}, invalid("the signature does not verify")

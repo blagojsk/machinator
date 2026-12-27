@@ -38,10 +38,10 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `storetest.Open(t)` with `oidctest`: a table over `FinishSingleSignOn` that also counts that no user or
       membership is created; a table over `Viewer` crossing the requirement with enrolment and every way a pin
       goes; the log holds no secret.
-- [x] 8.6 Web: the two handlers and their limiter beside `/login`, the attempt cookie, the link in
+- [x] 8.6 Web: the two handlers and the callback's limiter beside `/login`, the attempt cookie, the link in
       `login.html`, and both routes answering 404 with no provider. Verified by
       `internal/hub/web/singlesignon_test.go`: the redirect and the cookie's attributes, the happy callback and its
-      headers, the kept return address, every refusal of the `organizations` delta, the two limits apart from
+      headers, the kept return address, every refusal of the `organizations` delta, its limit apart from
       `/login`'s, and `TestRoutesAreAllGated` unchanged.
 - [x] 8.7 CLI (`internal/cli/singlesignon.go`): the flags, the refusals of the `configuration` delta before the
       store is opened, and the start-up line. Verified through `Run`: one row per refusal with the variable named

@@ -128,12 +128,12 @@ whose submission redirects to the provider.
 
 ### A limiter of its own
 
-10 per 15 minutes, keyed `start:<address>` and `callback:<address>`, separate from the `/login` window as sign-up's
-is: mistyped passwords must not close the provider's way in, nor the reverse. The callback is the one that
-matters, since the cookie is unsigned and each forged pair makes the hub call the token endpoint. It is counted
-only once the cookie and the state match, since only then is the provider called: a stranger's link to the callback
-cannot spend a person's window. The limiter and
-the discovery cache live in the one hub process, as the `/login` limiter does.
+The callback allows 10 per 15 minutes and client address, separate from the `/login` window as sign-up's is: mistyped
+passwords must not close the provider's way in, nor the reverse. The cookie is unsigned, so each forged pair of cookie
+and state makes the hub call the token endpoint. It is counted only once the two match, since only then is the
+provider called: a stranger's link to the callback cannot spend a person's window. The start is not counted, for the
+same reason: any page can make a visitor's browser send it, and it reaches the provider only through the discovery
+cache. The limiter and that cache live in the one hub process, as the `/login` limiter does.
 
 ### Logging without secrets
 

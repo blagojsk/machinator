@@ -41,12 +41,9 @@ func (s *server) refuseSignOn(w http.ResponseWriter, status int, why string) {
 	s.renderStatus(w, status, "login", loginPage{page: page{Nav: "login", Version: s.version}, Error: why})
 }
 
-// handleSingleSignOnStart serves GET /login/oidc.
+// handleSingleSignOnStart serves GET /login/oidc. It is not rate limited: any site can make a visitor's browser send
+// it, so a count would let a stranger close the link, and it reaches the issuer only through the discovery cache.
 func (s *server) handleSingleSignOnStart(w http.ResponseWriter, r *http.Request) {
-	if !s.oidc.Allow("start:" + clientAddr(r, s.trusted)) {
-		s.refuseSignOn(w, http.StatusTooManyRequests, tooManyAttempts)
-		return
-	}
 	redirect, a, err := s.svc.StartSingleSignOn(r.Context())
 	if errors.Is(err, hub.ErrSingleSignOnUnavailable) {
 		s.refuseSignOn(w, http.StatusServiceUnavailable, signOnUnavailable)
@@ -75,7 +72,7 @@ func (s *server) handleSingleSignOnCallback(w http.ResponseWriter, r *http.Reque
 	}
 	// Counted only here: from this point the issuer is called, and a stranger's link cannot spend the window.
 	addr := clientAddr(r, s.trusted)
-	if !s.oidc.Allow("callback:" + addr) {
+	if !s.oidc.Allow(addr) {
 		s.refuseSignOn(w, http.StatusTooManyRequests, tooManyAttempts)
 		return
 	}

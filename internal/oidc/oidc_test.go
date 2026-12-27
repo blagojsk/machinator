@@ -243,6 +243,8 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 			i.Discovery = func(d map[string]any) { d["padding"] = strings.Repeat("x", 1<<20) }
 		}, oidc.ErrUnavailable},
 		{"discovery names another issuer", document("issuer", "https://elsewhere.example.com"), oidc.ErrUnavailable},
+		{"an authorization endpoint in clear", document("authorization_endpoint", "http://id.example.com/a"),
+			oidc.ErrUnavailable},
 		{"a token endpoint in clear", document("token_endpoint", "http://id.example.com/t"), oidc.ErrUnavailable},
 		{"a loopback token endpoint in clear of an https issuer",
 			document("token_endpoint", "http://127.0.0.1:1/t"), oidc.ErrUnavailable},
@@ -467,6 +469,25 @@ func TestALoopbackIssuerInClear(t *testing.T) {
 	}
 }
 
+func TestALoopbackIssuerInClearNamesNoOtherHostInClear(t *testing.T) {
+	for _, name := range []string{"authorization_endpoint", "token_endpoint", "jwks_uri"} {
+		t.Run(name, func(t *testing.T) {
+			iss, err := oidctest.Listen("127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(iss.Close)
+			iss.Discovery = func(d map[string]any) { d[name] = "http://id.example.com/x" }
+			p := oidc.New(oidc.Config{
+				Issuer: iss.URL, ClientID: iss.ClientID, ClientSecret: iss.ClientSecret, RedirectURL: redirectURL,
+			})
+			if got, err := p.AuthURL(t.Context(), state, nonce, verifier); !errors.Is(err, oidc.ErrUnavailable) {
+				t.Fatalf("AuthURL() = %q, %v, want ErrUnavailable", got, err)
+			}
+		})
+	}
+}
+
 func TestListenRefusesAnAddressThatIsNotLoopback(t *testing.T) {
 	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:0", "example.com:80", "127.0.0.1"} {
 		t.Run(addr, func(t *testing.T) {
@@ -515,6 +536,10 @@ func TestRefusalNamesOnlyAWellFormedErrorCode(t *testing.T) {
 }
 
 func TestAKidlessTokenAfterTheKeyWasReplaced(t *testing.T) {
+	short, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := newFixture(t, func(i *oidctest.Issuer) { i.Header = func(h map[string]any) { delete(h, "kid") } })
 	foreign := func(token string) string { return token[:strings.LastIndex(token, ".")+1] + "c2ln" }
 	steps := []struct {
@@ -529,6 +554,9 @@ func TestAKidlessTokenAfterTheKeyWasReplaced(t *testing.T) {
 		{name: "a bad signature within the minute", bend: func() { f.iss.Token = foreign }, hits: 2},
 		{name: "and a minute on", after: time.Minute, hits: 3},
 		{name: "not twice", hits: 3},
+		{name: "a 1024-bit key in its place", bend: func() { f.iss.Token = nil; f.iss.UseKey(short) },
+			after: time.Minute, hits: 4},
+		{name: "a whole key again", bend: f.iss.RotateKey, after: time.Minute, hits: 5, ok: true},
 	}
 	for _, s := range steps {
 		t.Run(s.name, func(t *testing.T) {
