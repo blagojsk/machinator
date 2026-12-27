@@ -1,0 +1,8 @@
+{
+  "name": "machinator-io",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "404-page"
+  }
+}

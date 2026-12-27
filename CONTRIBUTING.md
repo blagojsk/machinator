@@ -22,9 +22,9 @@ than a small fix, open an issue first so we can agree on the approach.
    mkdir -p logs && make check > logs/check.log 2>&1; echo $?
    ```
 
-   `make quick` runs the quick part alone. The gate runs gofmt, vet, staticcheck, the goreleaser and openspec checks,
-   shell and workflow lint, a 120-column line check, the build, govulncheck and `go test -race` against a throwaway
-   Postgres.
+   `make quick` runs the quick part alone. The gate runs gofmt, vet, staticcheck, the goreleaser, openspec and website
+   checks, shell and workflow lint, a 120-column line check, the build, govulncheck and `go test -race` against a
+   throwaway Postgres.
 4. Use [conventional commits](https://www.conventionalcommits.org/) (`feat`, `fix`, `docs`, `ci`, …); they decide the
    next version.
 5. Open a pull request that says what changed, why, and how you tested it.
