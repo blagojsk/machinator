@@ -3,10 +3,23 @@
 ### Requirement: The website is the files in `site/`, published as they stand
 
 The website, https://machinator.io, SHALL be the files in `site/`, served by a Cloudflare Worker of static assets with
-no build step. The root `wrangler.jsonc` SHALL name the Worker, a compatibility date, `./site` as the assets directory
-and `404-page` as the answer to an unknown path, and nothing else: no script and no binding. No file outside `site/`
-SHALL be published. Every page, style and icon SHALL be a file a person can edit by hand, and no page SHALL carry an
-inline style or script, which the content security policy blocks.
+no build step. The root `wrangler.jsonc` SHALL hold this and nothing else but comments, with the compatibility date of
+the day it was last raised:
+
+```
+{
+  "name": "machinator-io",
+  "compatibility_date": "<date>",
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "404-page"
+  }
+}
+```
+
+There SHALL be no script and no binding, and no file outside `site/` SHALL be published. Every page, style and icon
+SHALL be a file a person can edit by hand, and no page SHALL carry an inline style or script: the content security
+policy blocks both.
 
 #### Scenario: A file is added outside `site/`
 
@@ -60,8 +73,7 @@ only, not from a `data:` address.
 ### Requirement: The gate checks what the website publishes
 
 `make site-check`, part of `make quick`, SHALL fail when `wrangler.jsonc`, `site/_redirects` or `site/_headers` holds
-anything other than this spec says, when `soon.html` or `404.html` is missing or empty, or when a page carries a form,
-an inline style or an inline script.
+anything but comments and, word for word, what this spec says, or when `soon.html` or `404.html` is missing or empty.
 
 #### Scenario: A policy line is lost
 
