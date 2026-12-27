@@ -3,8 +3,8 @@
 ### Requirement: Help text shows no value from the environment
 
 A command's usage text SHALL NOT show the value of a text flag that was taken from the environment, whether the usage
-was asked for with `-h` or follows a mistake in how the command was typed. It SHALL still name the variable, and SHALL
-still show a flag's built-in default.
+was asked for with `-h` or follows a mistake in how the command was typed. It SHALL still name the variable, and
+while the variable is unset SHALL show the flag's built-in default.
 
 #### Scenario: Help on a host whose environment holds the database address
 - **WHEN** `machinator host add -h` runs with `MACHINATOR_DATABASE_URL` set to an address with a password

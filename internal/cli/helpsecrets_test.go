@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,21 +35,22 @@ var notText = map[string]bool{
 func TestHelpShowsNoValueFromTheEnvironment(t *testing.T) {
 	const marker = "s3cret-from-the-environment"
 	var source strings.Builder
-	for _, pattern := range []string{"*.go", "../hubbackup/*.go"} {
-		files, err := filepath.Glob(pattern)
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		for _, name := range files {
-			if strings.HasSuffix(name, "_test.go") {
-				continue
-			}
-			b, err := os.ReadFile(name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			source.Write(b)
+		if d.IsDir() && strings.HasPrefix(d.Name(), ".") && d.Name() != ".." {
+			return filepath.SkipDir
 		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		source.Write(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	for _, m := range regexp.MustCompile(`"(MACHINATOR_[A-Z0-9_]+)"`).FindAllStringSubmatch(source.String(), -1) {
@@ -62,21 +64,45 @@ func TestHelpShowsNoValueFromTheEnvironment(t *testing.T) {
 		}
 	}
 
-	commands := regexp.MustCompile(`newFlagSet\([^,]+, "([^"]+)"`).FindAllStringSubmatch(source.String(), -1)
-	commands = append(commands, []string{"", "hub backup"}, []string{"", "hub restore"}, []string{"", "hub restore-drill"})
-	shown := 0
-	for _, m := range commands {
-		code, stdout, stderr := runCLI(t, append(strings.Fields(m[1]), "-h")...)
-		if code != exitOK {
-			t.Errorf("%s -h: exit %d: %s", m[1], code, stderr)
-		}
-		if strings.Contains(stdout+stderr, marker) {
-			t.Errorf("%s -h shows a value from the environment:\n%s", m[1], stdout+stderr)
-		}
-		shown += strings.Count(stderr, "MACHINATOR_DATABASE_URL")
+	// hubCommands hands its name on to newFlagSet. Its own call and the two definitions are the only places without a
+	// literal name; one more would be a helper whose commands this test does not see.
+	var commands []string
+	sites, unnamed := 0, 0
+	// A name completed by a variable: a family missing here fails below, since "tag " alone is no command.
+	families := map[string][]string{
+		"tag ":     {"tag add", "tag remove"},
+		"runbook ": {"runbook approve", "runbook reject"},
 	}
-	if shown < 20 {
-		t.Errorf("only %d help texts named MACHINATOR_DATABASE_URL, so the commands were not reached", shown)
+	calls := regexp.MustCompile(`\b(?:newFlagSet|hubCommands)\([^,)]+,\s*("?)([^",]+)`)
+	for _, m := range calls.FindAllStringSubmatch(source.String(), -1) {
+		if m[1] == "" {
+			unnamed++
+			continue
+		}
+		sites++
+		if verbs, ok := families[m[2]]; ok {
+			commands = append(commands, verbs...)
+			continue
+		}
+		commands = append(commands, m[2])
+	}
+	if unnamed != 3 {
+		t.Errorf("%d places build a command's flags without naming the command, want 3", unnamed)
+	}
+	everyCall := regexp.MustCompile(`\b(?:newFlagSet|hubCommands)\(`).FindAllString(source.String(), -1)
+	if len(everyCall) != sites+unnamed {
+		t.Errorf("%d places build a command's flags, and the test read %d", len(everyCall), sites+unnamed)
+	}
+	for _, name := range commands {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := runCLI(t, append(strings.Fields(name), "-h")...)
+			if code != exitOK || !strings.Contains(stderr, "Usage: machinator "+name) {
+				t.Errorf("exit %d and not the command's own help: %s", code, stderr)
+			}
+			if strings.Contains(stdout+stderr, marker) {
+				t.Errorf("help shows a value from the environment:\n%s", stdout+stderr)
+			}
+		})
 	}
 
 	// The same text follows a mistake in how a command was typed.
@@ -86,6 +112,14 @@ func TestHelpShowsNoValueFromTheEnvironment(t *testing.T) {
 }
 
 func TestHelpStillShowsBuiltInDefaults(t *testing.T) {
+	for _, entry := range os.Environ() {
+		if key, value, _ := strings.Cut(entry, "="); strings.HasPrefix(key, "MACHINATOR_") {
+			t.Setenv(key, value) // puts it back afterwards
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	_, _, stderr := runCLI(t, "hub", "-h")
 	for _, want := range []string{`(default "127.0.0.1:8080")`, "(default 336h0m0s)"} {
 		if !strings.Contains(stderr, want) {
