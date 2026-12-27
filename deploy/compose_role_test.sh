@@ -2,7 +2,7 @@
 # Brings deploy/compose.yml up with a hub image built from this tree, on an empty volume and on one the compose file
 # of before db-role initialised, on PostgreSQL 18, and proves the hub runs as an ordinary role, a second `up` changes
 # nothing, a dump restored by the superuser is handed back to that role, and install.sh's move_postgres carries the
-# older volume over or, when a step of it fails, leaves the install as it was.
+# older volume over or, when it fails or is interrupted, leaves the install as it was.
 # Needs Docker with the compose plugin, Go and curl.
 # MACHINATOR_COMPOSE_UNDER_TEST names another compose file, to see this fail on one without the step.
 set -eu
@@ -140,55 +140,77 @@ sql "INSERT INTO organizations VALUES ('01234567', 'kept', now())"
 
 install=$work/install
 mkdir "$install" "$work/bin"
+sh=$(command -v dash || command -v sh)
+# install.sh up to its main part, with what needs root, a release or a fixed port stubbed.
 {
-	echo 'set -eu; PROG=install.sh'
-	sed -n '/^have() {/p; /^die() {/,/^}/p; /^gen_hex32() {/,/^}/p; /^move_postgres() (/,/^)/p' "$here/install.sh"
-	echo 'move_postgres "$1"'
-} >"$work/move.sh"
+	sed '/^# -* main --$/,$d' "$here/install.sh"
+	cat <<'STUBS'
+require_root() { :; }
+require_linux() { :; }
+resolve_version() { echo "$1"; }
+install_binary() { :; }
+wait_for_hub() { :; }
+have flock || flock() { :; }
+cmd_hub "$@"
+STUBS
+} >"$work/hub.sh"
+# A docker that misbehaves at one step: $MISBEHAVE is hangup-in-dump, fail-after-swap or hangup-in-swap.
 cat >"$work/bin/docker" <<STUB
 #!/bin/sh
-case "\$*" in *pg_dumpall*) exit 1 ;; esac
-exec $(command -v docker) "\$@"
+real=$(command -v docker)
+case "\$MISBEHAVE \$*" in
+hangup-in-dump*pg_dumpall*) kill -HUP \$PPID ;;
+hangup-in-swap*"mv /vol/"*) kill -HUP \$PPID ;;
+fail-after-swap*"mv /vol/"*) "\$real" "\$@"; exit 1 ;;
+esac
+exec "\$real" "\$@"
 STUB
 chmod +x "$work/bin/docker"
 in_volume() { docker run --rm -v "${project}_machinator-db-data:/vol" postgres:19-alpine sh -c "$1"; }
-as_the_installer_leaves_it() {
-	cp "$here/testdata/compose-superuser-hub.yml" "$install/compose.yml.before"
-	cp "$env_file" "$install/.env.before"
-	cp "$compose" "$install/compose.yml"
-	cp "$env_file" "$install/.env"
+install_hub() {
+	MISBEHAVE=$1 PATH="$work/bin:$PATH" "$sh" "$work/hub.sh" --dir "$install" --version "composetest-$slot" \
+		--listen 127.0.0.1: >"$work/install.out" 2>&1
 }
+cp "$here/testdata/compose-superuser-hub.yml" "$install/compose.yml"
+cp "$env_file" "$install/.env"
 export COMPOSE_PROJECT_NAME="$project"
-
-echo "compose_role_test: a move that fails"
-as_the_installer_leaves_it
-! PATH="$work/bin:$PATH" sh "$work/move.sh" "$install" >"$work/move.out" 2>&1 || fail "a failed dump was not reported"
-grep -q 'the hub is back on 18, its data unchanged' "$work/move.out" ||
-	fail "the failure reads: $(cat "$work/move.out")"
-cmp -s "$install/compose.yml" "$here/testdata/compose-superuser-hub.yml" || fail "the old compose file is not back"
-[ ! -e "$install/compose.yml.before" ] || fail "the kept compose file was left behind"
-[ "$(in_volume 'ls /vol')" = 18 ] || fail "the failed move left something in the volume"
-for _ in $(seq 60); do
-	got=$(sql "SELECT name FROM organizations WHERE id = '01234567'" 2>/dev/null) && break
-	sleep 1
-done
-[ "$got" = kept ] || fail "the old database holds '$got' after the failed move"
-
-echo "compose_role_test: the move to the new PostgreSQL"
 # A start of the new image on the old volume is refused, and leaves an empty directory the move has to cope with.
 new up -d db >/dev/null 2>&1 || true
-as_the_installer_leaves_it
-sh "$work/move.sh" "$install" >"$work/move.out" 2>&1 || fail "the move failed: $(cat "$work/move.out")"
+
+for how in hangup-in-dump fail-after-swap; do
+	echo "compose_role_test: a move that stops: $how"
+	! install_hub "$how" || fail "$how was not reported"
+	grep -q 'the hub is back on 18, its data unchanged' "$work/install.out" ||
+		fail "the failure reads: $(cat "$work/install.out")"
+	cmp -s "$install/compose.yml" "$here/testdata/compose-superuser-hub.yml" || fail "the old compose file is not back"
+	cmp -s "$install/.env" "$env_file" || fail "the old .env is not back"
+	[ ! -e "$install/compose.yml.before" ] || fail "the kept compose file was left behind"
+	[ "$(in_volume 'ls /vol')" = 18 ] || fail "the failed move left something in the volume"
+	[ -z "$(docker ps -aq --filter "name=${project}_machinator-db-data-move")" ] || fail "a helper was left behind"
+	got=""
+	for _ in $(seq 60); do
+		got=$(sql "SELECT name FROM organizations WHERE id = '01234567'" 2>/dev/null) && break
+		sleep 1
+	done
+	[ "$got" = kept ] || fail "the old database holds '$got' after the failed move"
+done
+
+echo "compose_role_test: the move to the new PostgreSQL"
+sql "CREATE DATABASE other" && new exec -T db psql -XqU machinator -d other -c 'CREATE TABLE t AS SELECT 1 AS n'
+install_hub hangup-in-swap || fail "the move failed: $(cat "$work/install.out")"
 [ "$(in_volume 'ls /vol' | tr '\n' ' ')" = '18 19 ' ] || fail "the volume does not hold the old data beside the new"
-new up -d >/dev/null 2>&1 || fail "up failed on the moved volume"
+[ -z "$(in_volume 'find /vol -name "*.sql"')" ] || fail "a dump was left in the volume"
+[ ! -e "$install/compose.yml.before" ] || fail "the kept compose file was left behind"
 answers
 [ "$(sql "SELECT current_setting('server_version_num')::int / 10000")" = 19 ] || fail "the database is not on 19"
 [ "$(sql "SELECT name FROM organizations WHERE id = '01234567'")" = kept ] ||
 	fail "the organization was lost in the move"
+[ "$(new exec -T db psql -XqAtU machinator -d other -c 'SELECT n FROM t')" = 1 ] || fail "the other database was lost"
 got=$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$(new ps -q db)")
-sh "$work/move.sh" "$install" >"$work/move.out" 2>&1 || fail "a second move failed: $(cat "$work/move.out")"
-[ ! -s "$work/move.out" ] || fail "a second move did something: $(cat "$work/move.out")"
+install_hub none || fail "a second install failed: $(cat "$work/install.out")"
+! grep -q 'moving the database' "$work/install.out" || fail "a second install moved the database again"
 [ "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$(new ps -q db)")" = "$got" ] || fail "it restarted the database"
+cp "$install/.env" "$env_file"
 ordinary_role old
 [ "$(sql "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")" = "$tables" ] || fail "tables were lost"
 second_up_changes_nothing
