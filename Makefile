@@ -7,8 +7,8 @@ INSTALLDIR = $(if $(GOBIN),$(GOBIN),$(shell go env GOPATH)/bin)
 # `make specs-check OPENSPEC='npx -y @fission-ai/openspec@1.13.0'`.
 OPENSPEC ?= openspec
 
-.PHONY: check quick heavy release-lookup columns gofmt-check staticcheck test-all ops build linux install test vet \
-	fmt clean install-check specs-check compose-local goreleaser-check
+.PHONY: check quick heavy release-lookup site-check columns gofmt-check staticcheck test-all ops build linux \
+	install test vet fmt clean install-check specs-check compose-local goreleaser-check
 
 TOOLS := $(CURDIR)/.tools
 
@@ -23,11 +23,15 @@ TEST_PG_PORT := $(shell echo $$((32000 + $(SLOT))))
 check: quick
 	standards/scripts/gate-lock.sh $(MAKE) heavy
 
-quick: gofmt-check vet staticcheck goreleaser-check specs-check ops release-lookup columns
+quick: gofmt-check vet staticcheck goreleaser-check specs-check ops release-lookup site-check columns
 
 release-lookup:
 	.github/scripts/test-release-tag.sh
 	standards/scripts/test-next-version.sh
+
+site-check:
+	.github/scripts/test-check-site.sh
+	.github/scripts/check-site.sh
 
 columns:
 	standards/scripts/check-columns.sh

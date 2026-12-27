@@ -20,20 +20,32 @@ inline style or script, which the content security policy blocks.
 
 ### Requirement: The root serves the coming-soon page
 
-`site/_redirects` SHALL rewrite `/` to `/soon` with status 200, so the address stays `/`. The page SHALL carry no
-form; its one link is the contact address.
+`site/_redirects` SHALL hold two rules and no other: `/ /soon 200`, which rewrites the root and leaves the address at
+`/`, and `/index.html / 302`. The page SHALL carry no form; its one link is the contact address.
 
 #### Scenario: A visitor opens the website
 
 - **WHEN** a visitor requests `/`
 - **THEN** `soon.html` answers with status 200 and no redirect
 
+#### Scenario: A visitor asks for the index file
+
+- **WHEN** a visitor requests `/index.html`
+- **THEN** the answer is a 302 to `/`
+
 ### Requirement: Every page is served with the security headers
 
-`site/_headers` SHALL set, on every path, `X-Content-Type-Options: nosniff`, `Referrer-Policy:
-strict-origin-when-cross-origin` and content security policies that together allow the site's own files, styles from
-`fonts.googleapis.com` and fonts from `fonts.gstatic.com`, and forbid plugins, a `<base>` element, form submission and
-framing by any page.
+`site/_headers` SHALL set these headers on every path, and no other:
+
+```
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+Content-Security-Policy: default-src 'self'; style-src 'self' fonts.googleapis.com; font-src fonts.gstatic.com
+Content-Security-Policy: base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
+```
+
+A browser applies both policies. Fonts load from `fonts.gstatic.com` only, not from `site/`, and images from `site/`
+only, not from a `data:` address.
 
 #### Scenario: A page tries to load a script from another origin
 
@@ -44,6 +56,22 @@ framing by any page.
 
 - **WHEN** a page of another site puts the website in a frame
 - **THEN** the browser refuses to show it
+
+### Requirement: The gate checks what the website publishes
+
+`make site-check`, part of `make quick`, SHALL fail when `wrangler.jsonc`, `site/_redirects` or `site/_headers` holds
+anything other than this spec says, when `soon.html` or `404.html` is missing or empty, or when a page carries a form,
+an inline style or an inline script.
+
+#### Scenario: A policy line is lost
+
+- **WHEN** a branch removes one of the two `Content-Security-Policy` lines
+- **THEN** `make check` fails and names `site/_headers`
+
+#### Scenario: The assets directory is changed
+
+- **WHEN** a branch sets the assets directory in `wrangler.jsonc` to the repository's root
+- **THEN** `make check` fails and names `wrangler.jsonc`
 
 ### Requirement: A change to the website cuts no release
 
