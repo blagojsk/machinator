@@ -1,6 +1,6 @@
 ## Status
 
-Being built. The decisions below are made for a self-hosted hub:
+Built on `feat/hub-single-sign-on`. The decisions below are made for a self-hosted hub:
 
 - No migration. The operator pins who may sign in through the provider, by subject; email is never matched.
 - A hub started with `--hosted` refuses a provider.

@@ -57,7 +57,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
 - [x] 8.10 The deferred change `single-sign-on`: a paragraph under `## Status` saying what now exists:
       `internal/oidc` with RS256 only, a hub-wide provider whose precedence over an organization's has to be
       decided there, and a second-factor answer for the hub-wide case only. Verified by `openspec validate`.
-- [ ] 8.11 Browser drive on a scratch database. Start the issuer with
+- [x] 8.11 Browser drive on a scratch database. Start the issuer with
       `go run ./internal/oidc/oidctest/serve -listen 127.0.0.1:9096` and the hub with `--public-url
       http://127.0.0.1:8080`, `--require-two-factor`, a secrets key, `MACHINATOR_HUB_OIDC_ISSUER=
       http://127.0.0.1:9096` and the client id and secret the program prints. Change who the issuer signs in with
@@ -65,7 +65,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       subject; a pinned person with no factor reaching the fleet; the platform operator reaching `/admin`; a consent
       request returning to the consent page; with the issuer stopped and the hub restarted, the link saying
       unavailable and the password working; an unpinned person seeing nothing change.
-- [ ] 8.12 Ritual, in the shipping commit: archive the change and read the merged requirements; `gofmt -l .`,
+- [x] 8.12 Ritual, in the shipping commit: archive the change and read the merged requirements; `gofmt -l .`,
       `go vet ./...`, `go test -race -count=1 ./...`, `make install-check` and
       `openspec validate --all --strict --no-interactive`, all through `make check`;
       `git diff --stat master -- go.mod go.sum internal/hub/store/migrations` prints nothing; no tool was added.

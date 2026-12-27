@@ -57,7 +57,12 @@ these defaults and semantics:
 | `MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET` | `--agentaos-webhook-secret` | empty | signing secret; without it every webhook is refused, and checkout stays disabled even with a key set, since a checkout confirmed by nothing never activates |
 | `MACHINATOR_HUB_AGENTAOS_URL` | `--agentaos-url` | the adapter's | base URL, for a test account or a proxy |
 | `MACHINATOR_HUB_PUBLIC_URL` | `--public-url` | empty | this hub's own externally reachable base URL, e.g. `https://hub.example.com`; checkout is refused without it, since it is what the provider's webhook callback is built from; it also switches the OAuth authorization server for MCP clients on |
-| `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | `--require-two-factor` | off | `1` requires every person who signs in to the dashboard, the platform operator included, to have a second factor; empty and `0` leave it off and any other value makes the hub refuse to start; see the `organizations` spec. API tokens, host tokens and the MCP endpoint are not affected |
+| `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | `--require-two-factor` | off | `1` requires every person who signs in to the dashboard, the platform operator included, to have a second factor, except a session opened through single sign-on (`MACHINATOR_HUB_OIDC_ISSUER`), where the issuer's sign-in stands in for it; empty and `0` leave it off and any other value makes the hub refuse to start; see the `organizations` spec. API tokens, host tokens and the MCP endpoint are not affected |
+| `MACHINATOR_HUB_OIDC_ISSUER` | `--oidc-issuer` | empty | the OpenID Connect issuer URL, exactly as the provider states it; empty leaves single sign-on off |
+| `MACHINATOR_HUB_OIDC_CLIENT_ID` | `--oidc-client-id` | empty | the client id registered at the issuer |
+| `MACHINATOR_HUB_OIDC_CLIENT_SECRET_FILE` | `--oidc-client-secret-file` | unset | a file holding the client secret; read once at start |
+| `MACHINATOR_HUB_OIDC_CLIENT_SECRET` | none | unset | the client secret itself, for an install with no file to mount; no flag, so it is on no command line; never logged |
+| `MACHINATOR_HUB_OIDC_SUBJECTS` | `--oidc-subjects` | empty | comma-separated `email=subject` pairs: who may sign in through the issuer, and as whom |
 | `MACHINATOR_LOG_LEVEL` | `--log-level` | `info` | `debug`, `info`, `warn` or `error`; text logs on stderr |
 
 Both rows for `MACHINATOR_GITHUB_TOKEN` and both rows for `MACHINATOR_HUB_PUBLIC_URL` are as recorded above,
@@ -231,7 +236,7 @@ The hub SHALL read this variable, with the flag of the same meaning:
 
 | Variable | Flag | Default | Meaning |
 |---|---|---|---|
-| `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | `--require-two-factor` | off | `1` requires every person who signs in to the dashboard, the platform operator included, to have a second factor; see the `organizations` spec. API tokens, host tokens and the MCP endpoint are not affected |
+| `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | `--require-two-factor` | off | `1` requires every person who signs in to the dashboard, the platform operator included, to have a second factor, except a session opened through single sign-on (`MACHINATOR_HUB_OIDC_ISSUER`), where the issuer's sign-in stands in for it; see the `organizations` spec. API tokens, host tokens and the MCP endpoint are not affected |
 
 The variable SHALL turn it on with `1`; unset, empty and `0` leave it off, and any other value (`true`, `yes`, ` 1`)
 SHALL make the hub refuse to start with an error that names the variable and the accepted values, so a requirement an
@@ -432,3 +437,45 @@ writes SHALL set neither, so the default holds.
 #### Scenario: A relative path
 - **WHEN** `machinator docker-proxy --upstream docker.sock` is run
 - **THEN** it exits with a usage error naming `docker.sock`
+
+### Requirement: Hub variables name one OpenID Connect provider
+
+When no `MACHINATOR_HUB_OIDC_*` variable and no `--oidc-*` flag is set, single sign-on is off and none of the
+refusals below applies. When any is set, `machinator hub` SHALL refuse to start, before it opens the store and with
+a message that begins `hub: refusing to start` and names the variable, when:
+
+1. some of the issuer, the client id and the client secret are set and others are not, or subjects are set with no
+   issuer;
+2. both the secret variable and the secret file are set, or the file cannot be read or is empty (the message names
+   the path, never the content);
+3. the issuer is not an absolute `https` URL (`http` only for a loopback host), or carries user information, a query or
+   a fragment (the message does not repeat the value);
+4. `MACHINATOR_HUB_PUBLIC_URL` is unset, or is not an absolute `http` or `https` URL without user information, query
+   and fragment: the redirect URI `<public URL>/login/oidc/callback` is built from it;
+5. a subjects entry has no `=` or an empty side, or an email or a subject is repeated;
+6. `--hosted` is on.
+
+In a subjects entry spaces around each side SHALL be dropped, the email lower-cased, and the entry split at its
+first `=`. A subject that holds a comma, or begins or ends with a space, cannot be pinned.
+
+An issuer that cannot be reached SHALL NOT stop the hub, since nothing is fetched at start. An issuer with no
+subjects SHALL start, with a warning, and every sign-in through it is refused with the subject shown. At start the
+hub SHALL log one line with the issuer, the redirect URI, the number of pinned people and, when a second factor is
+required, that the provider's sign-in stands in for it for them. The client secret SHALL be in no log line.
+
+#### Scenario: Half a configuration refuses to start
+- **WHEN** `MACHINATOR_HUB_OIDC_ISSUER` is set with no client id
+- **THEN** the hub refuses to start and names `MACHINATOR_HUB_OIDC_CLIENT_ID`
+
+#### Scenario: The hosted mode refuses a provider
+- **WHEN** the hub starts with `--hosted` and an issuer
+- **THEN** it refuses to start
+
+#### Scenario: Neither the hosted mode nor a missing public URL matters without a provider
+- **WHEN** no `MACHINATOR_HUB_OIDC_*` variable is set and a hub starts with `--hosted`, or with no
+  `MACHINATOR_HUB_PUBLIC_URL`
+- **THEN** it starts
+
+#### Scenario: An unreachable issuer does not stop the hub
+- **WHEN** the configuration is complete and the issuer does not answer
+- **THEN** the hub starts and password sign-in works
