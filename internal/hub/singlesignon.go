@@ -15,9 +15,10 @@ import (
 	"github.com/blagojsk/machinator/internal/oidc"
 )
 
-// The paths a single sign-on takes: the one that starts it and the one the issuer sends the browser back to.
 const (
-	SingleSignOnPath         = "/login/oidc"
+	// SingleSignOnPath starts a single sign-on.
+	SingleSignOnPath = "/login/oidc"
+	// SingleSignOnCallbackPath is where the issuer sends the browser back.
 	SingleSignOnCallbackPath = "/login/oidc/callback"
 )
 
