@@ -131,7 +131,7 @@ The system's libraries SHALL be exactly those recorded in this table, at these v
 | Coordinate | Version | Source | Status |
 | --- | --- | --- | --- |
 | Go toolchain | 1.27 | go.dev | `go.mod` |
-| PostgreSQL (server) | 18 | every environment | consumed — the store |
+| PostgreSQL (server) | 19 | every environment | consumed — the store |
 | `github.com/jackc/pgx/v5` | 5.10.0 | proxy.golang.org | consumed — `internal/hub/store` |
 | `github.com/modelcontextprotocol/go-sdk` | 1.7.0 | proxy.golang.org | consumed — `internal/hub/mcp` |
 | `golang.org/x/crypto` | 0.56.0 | proxy.golang.org | consumed — `internal/hub/sshmode`, client and test server |

@@ -177,10 +177,10 @@ func TestCommandsPerEngine(t *testing.T) {
 			name:  "create",
 			build: func(s model.BackupSpec) (string, []string) { return createCommand(s, scratch, f) },
 			want: map[model.DatabaseEngine]string{
-				model.EnginePostgreSQL: "docker run --detach --name " + scratch + " --env-file " + f + " postgres:18-alpine",
-				model.EngineMySQL:      "docker run --detach --name " + scratch + " --env-file " + f + " mysql:18-alpine",
-				model.EngineMariaDB:    "docker run --detach --name " + scratch + " --env-file " + f + " mariadb:18-alpine",
-				model.EngineRedis: "docker create --name " + scratch + " --env-file " + f + " redis:18-alpine sh -c " +
+				model.EnginePostgreSQL: "docker run --detach --name " + scratch + " --env-file " + f + " postgres:19-alpine",
+				model.EngineMySQL:      "docker run --detach --name " + scratch + " --env-file " + f + " mysql:19-alpine",
+				model.EngineMariaDB:    "docker run --detach --name " + scratch + " --env-file " + f + " mariadb:19-alpine",
+				model.EngineRedis: "docker create --name " + scratch + " --env-file " + f + " redis:19-alpine sh -c " +
 					script,
 			},
 		},

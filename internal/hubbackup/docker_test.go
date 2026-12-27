@@ -39,7 +39,7 @@ func TestAgainstARealDatabase(t *testing.T) {
 	container := "machinator-hubbackup-test-" + hex.EncodeToString(raw)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-fv", container).Run() })
 	docker(t, nil, "run", "-d", "--name", container, "--tmpfs", "/var/lib/postgresql",
-		"-e", "POSTGRES_USER=machinator", "-e", "POSTGRES_PASSWORD=test", "postgres:18")
+		"-e", "POSTGRES_USER=machinator", "-e", "POSTGRES_PASSWORD=test", "postgres:19")
 	for i := 0; ; i++ {
 		probe := exec.Command("docker", "exec", container, "psql", "-U", "machinator", "-d", "machinator", "-c", "select 1")
 		if probe.Run() == nil {

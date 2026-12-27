@@ -83,7 +83,7 @@ in [openspec/changes](openspec/changes); the rules for changing either are in [C
   A host reached over SSH needs nothing installed beyond an account the hub can log in to; a host that deploys
   applications also needs `git` and the `docker compose` plugin, which SSH mode does not yet drive, and one that
   builds a `buildpack` application needs `pack` — see "Build packs".
-- A PostgreSQL 18 database for the hub.
+- A PostgreSQL 19 database for the hub. The hub still runs on 18, which is no longer tested.
 - A reverse proxy in front of the hub that terminates TLS (Caddy or nginx). The hub listens on plain
   HTTP on loopback.
 
@@ -138,6 +138,19 @@ Compose install from before `db-role` is repaired by running the installer again
 which adds `POSTGRES_HUB_PASSWORD` to its `.env` and keeps every line you added; by hand, copy the new
 `compose.yml`, add that line and run `docker compose up -d`. Until the line is there compose refuses every command
 on the file, the backup's included.
+
+The Compose file runs PostgreSQL 19, whose image refuses to start on the data an 18 wrote. Running the installer again
+with the flags it was first given moves that data: it stops the hub, copies every database and role into a new 19 data
+directory, compares the row count of every table and starts the hub on 19. If a step fails or the connection drops, the
+old compose file, `.env` and database come back. A connection that drops once the copy is in place no longer stops the
+move. Settings changed inside the database server itself (`postgresql.conf`, `pg_hba.conf`, `ALTER SYSTEM`) are not
+copied. It needs free disk space for about three times the database. The 18 data stays in the volume, and the installer
+prints the command that deletes it. An install made by hand moves the same way, with `install.sh hub --dir` naming the
+directory that holds its `compose.yml` and `.env`; without that, keep the `postgres:18-alpine` image lines in your
+`compose.yml`.
+
+A hub that runs as a systemd unit uses a PostgreSQL you installed, which you upgrade yourself. The databases
+machinator created for your applications keep the version they were created with; only new ones get 19.
 
 ### Project access
 
@@ -1299,14 +1312,15 @@ it before it holds a token — no generated client ships with machinator itself.
 ## Development
 
 ```bash
-make test           # go vet, then go test -race; starts a PostgreSQL 18 container for the tests on first run
+make test           # go vet, then go test -race; starts a PostgreSQL 19 container for the tests on first run
 make build          # ./machinator, versioned by Go from the checkout
 make install-check  # deploy/install.sh still matches the unit file and the compose file it copies
 make specs-check    # every openspec spec and change validates, and no line is over 120 columns
 ```
 
-The tests use a Docker container named `machinator-test-postgres`, left running between runs; `docker rm -f
-machinator-test-postgres` removes it. Set `MACHINATOR_TEST_DATABASE_URL` to use a server of your own instead.
+The tests use a Docker container named `machinator-test-postgres`, left running between runs; `docker rm -fv
+machinator-test-postgres` removes it, which the tests ask for when it runs another PostgreSQL than theirs. Set
+`MACHINATOR_TEST_DATABASE_URL` to use a server of your own instead.
 
 Every merge into `master` cuts a release unless it holds only `ci`, `docs`, `chore`, `test`, `style` or `build`
 commits (a `Release-As:` footer chooses the version): the release workflow tags the merge from its conventional
