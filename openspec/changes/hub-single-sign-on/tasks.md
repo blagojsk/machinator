@@ -31,7 +31,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `createSession` takes the prefix. Verified in `users_test.go`: the value resolves through `SessionUser`; with
       the prefix removed, added to a password session or the tag swapped it is `ErrNotFound`; the row is listed by
       `SessionsForUser` and goes with `DeleteSessionsForUser`.
-- [ ] 8.5 Service (`internal/hub/singlesignon.go`): `SingleSignOn{Issuer, ClientID, ClientSecret, Subjects,
+- [x] 8.5 Service (`internal/hub/singlesignon.go`): `SingleSignOn{Issuer, ClientID, ClientSecret, Subjects,
       Client}`, `Config.SingleSignOn`, the two paths, `SingleSignOnEnabled`, `StartSingleSignOn`,
       `FinishSingleSignOn` (state in constant time before anything goes out, exchange, pin, user, active,
       session, never through `afterPassword`), the five errors, and `Viewer` as `design.md` says. Verified on

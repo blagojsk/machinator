@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
@@ -122,10 +123,10 @@ func (s *Service) Viewer(ctx context.Context, secret, wantOrgID string) (Viewer,
 		}
 		return Viewer{}, err
 	}
-	// A session whose user has no second factor is no session on a hub that
-	// requires one: it was opened before the requirement, or the factor was
-	// reset since.
-	if s.requireTwoFactor && !user.TwoFactor {
+	// A single sign-on session lasts only while the pin it was opened under does. A session whose user has no
+	// second factor is no session on a hub that requires one, unless the issuer's sign-in stood in for it.
+	sso := strings.HasPrefix(secret, store.SingleSignOnPrefix)
+	if (sso && !s.sso.stands(secret, user.Email)) || (!sso && s.requireTwoFactor && !user.TwoFactor) {
 		if err := s.st.DeleteSession(ctx, secret); err != nil {
 			return Viewer{}, err
 		}
