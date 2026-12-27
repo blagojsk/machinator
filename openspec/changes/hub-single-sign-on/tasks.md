@@ -24,9 +24,9 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `Down`, `Hits`, `Authorize`; `Listen(addr)` on loopback for the browser drive, with `serve.go` to run it.
       Verified by its use in 8.3.
 - [x] 8.3 `internal/oidc`: `Config`, `New`, `Provider.AuthURL`, `Provider.Exchange`, `Identity`, `ErrUnavailable`,
-      `ErrCodeRefused` and `ErrInvalidToken`, as `design.md` says. Verified by `go test -count=1 ./internal/oidc/...`: every
-      refusal of the token and of discovery, the caches under an injected clock, the exact `Authorization` header,
-      and no secret, code, verifier, nonce or token in any error.
+      `ErrCodeRefused` and `ErrInvalidToken`, as `design.md` says. Verified by `go test -count=1 ./internal/oidc/...`:
+      every refusal of the token and of discovery, the caches under an injected clock, the exact `Authorization`
+      header, and no secret, code, verifier, nonce or token in any error.
 - [ ] 8.4 Store: `SingleSignOnPrefix`, `SingleSignOnTag`, `SingleSignOnSession`, `CreateSingleSignOnSession`;
       `createSession` takes the prefix. Verified in `users_test.go`: the value resolves through `SessionUser`; with
       the prefix removed, added to a password session or the tag swapped it is `ErrNotFound`; the row is listed by
