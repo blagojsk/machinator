@@ -28,7 +28,7 @@ import (
 var (
 	// ErrUnavailable means the issuer's discovery, keys or token endpoint did not answer usably.
 	ErrUnavailable = errors.New("oidc: the issuer is unavailable")
-	// ErrRemembered accompanies an ErrUnavailable whose cause an earlier call already returned: nothing was asked.
+	// ErrRemembered accompanies an ErrUnavailable of discovery that an earlier call already returned.
 	ErrRemembered = errors.New("not asked again within a minute")
 	// ErrCodeRefused means the token endpoint refused the code itself: it is stale, spent or another attempt's.
 	ErrCodeRefused = errors.New("oidc: the issuer refused the code")
@@ -279,7 +279,7 @@ func (p *Provider) key(ctx context.Context, kid string, failed *rsa.PublicKey) (
 		}
 		p.refetchedAt = now
 	} else if p.keysErr != nil && now.Sub(p.keysFailed) < retryAfter {
-		return nil, fmt.Errorf("%w (%w)", p.keysErr, ErrRemembered)
+		return nil, p.keysErr
 	}
 	keys, err := p.fetchKeys(ctx, doc.JWKSURI)
 	if err != nil {
