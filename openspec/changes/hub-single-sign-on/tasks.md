@@ -27,7 +27,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `ErrCodeRefused` and `ErrInvalidToken`, as `design.md` says. Verified by `go test -count=1 ./internal/oidc/...`:
       every refusal of the token and of discovery, the caches under an injected clock, the exact `Authorization`
       header, and no secret, code, verifier, nonce or token in any error.
-- [ ] 8.4 Store: `SingleSignOnPrefix`, `SingleSignOnTag`, `SingleSignOnSession`, `CreateSingleSignOnSession`;
+- [x] 8.4 Store: `SingleSignOnPrefix`, `SingleSignOnTag`, `SingleSignOnSession`, `CreateSingleSignOnSession`;
       `createSession` takes the prefix. Verified in `users_test.go`: the value resolves through `SessionUser`; with
       the prefix removed, added to a password session or the tag swapped it is `ErrNotFound`; the row is listed by
       `SessionsForUser` and goes with `DeleteSessionsForUser`.
