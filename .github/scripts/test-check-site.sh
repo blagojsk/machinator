@@ -32,8 +32,8 @@ check() {
 check "the repository's own website passes" - "" 0
 check "a comment in the redirects passes" site/_redirects 's/\A/# note\n/' 0
 check "a comment in the Worker's settings passes" wrangler.jsonc 's|\A|// note\n|' 0
-check "another compatibility date passes" wrangler.jsonc 's/"\d{4}-\d\d-\d\d"/"2027-01-31"/' 0
-check "a date that is none fails" wrangler.jsonc 's/"\d{4}-\d\d-\d\d"/"soon"/' 1 wrangler.jsonc
+check "another compatibility date fails" wrangler.jsonc 's/2026-12-16/2027-01-31/' 1 wrangler.jsonc
+check "a setting commented out fails" wrangler.jsonc 's|^(\s*"directory")|// $1|m' 1 wrangler.jsonc
 check "publishing the repository's root fails" wrangler.jsonc 's|\./site|.|' 1 wrangler.jsonc
 check "a space inside the directory fails" wrangler.jsonc 's|\./site|. /site|' 1 wrangler.jsonc
 check "no answer for an unknown path fails" wrangler.jsonc 's|,\s*"not_found_handling": "404-page"||' 1 wrangler.jsonc

@@ -3,13 +3,13 @@
 ### Requirement: The website is the files in `site/`, published as they stand
 
 The website, https://machinator.io, SHALL be the files in `site/`, served by a Cloudflare Worker of static assets with
-no build step. The root `wrangler.jsonc` SHALL hold this and nothing else but comments, with the compatibility date of
-the day it was last raised:
+no build step. The root `wrangler.jsonc` SHALL hold this, and nothing else but blank lines and lines that are only a
+comment. The compatibility date changes here and there together:
 
 ```
 {
   "name": "machinator-io",
-  "compatibility_date": "<date>",
+  "compatibility_date": "2026-12-16",
   "assets": {
     "directory": "./site",
     "not_found_handling": "404-page"
@@ -48,13 +48,14 @@ policy blocks both.
 
 ### Requirement: Every page is served with the security headers
 
-`site/_headers` SHALL set these headers on every path, and no other:
+`site/_headers` SHALL hold these headers for every path, and no other:
 
 ```
-X-Content-Type-Options: nosniff
-Referrer-Policy: strict-origin-when-cross-origin
-Content-Security-Policy: default-src 'self'; style-src 'self' fonts.googleapis.com; font-src fonts.gstatic.com
-Content-Security-Policy: base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; style-src 'self' fonts.googleapis.com; font-src fonts.gstatic.com
+  Content-Security-Policy: base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
 ```
 
 A browser applies both policies. Fonts load from `fonts.gstatic.com` only, not from `site/`, and images from `site/`
@@ -73,7 +74,8 @@ only, not from a `data:` address.
 ### Requirement: The gate checks what the website publishes
 
 `make site-check`, part of `make quick`, SHALL fail when `wrangler.jsonc`, `site/_redirects` or `site/_headers` holds
-anything but comments and, word for word, what this spec says, or when `soon.html` or `404.html` is missing or empty.
+anything but, word for word, what this spec says, blank lines and lines that are only a comment, or when `soon.html`
+or `404.html` is missing or empty.
 
 #### Scenario: A policy line is lost
 
