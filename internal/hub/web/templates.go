@@ -31,7 +31,8 @@ var pageNames = []string{
 // "content" the last one to win; pairing each with layout.html on its own
 // keeps them from ever colliding, while every page still shares layout.html's
 // text and this package's FuncMap.
-func parseTemplates(hosted, oauthOn bool, staticHashes map[string]string) (map[string]*template.Template, error) {
+func parseTemplates(hosted, oauthOn, singleSignOn bool, staticHashes map[string]string) (
+	map[string]*template.Template, error) {
 	funcs := formatFuncs()
 	// Whether this hub is the paid product is a property of the whole
 	// binary's run, not of any one page's data, so it reaches the templates
@@ -39,6 +40,7 @@ func parseTemplates(hosted, oauthOn bool, staticHashes map[string]string) (map[s
 	// carry and every handler would have to remember to set.
 	funcs["hosted"] = func() bool { return hosted }
 	funcs["oauthOn"] = func() bool { return oauthOn }
+	funcs["singleSignOn"] = func() bool { return singleSignOn }
 	funcs["static"] = staticURL(staticHashes)
 	out := make(map[string]*template.Template, len(pageNames))
 	for _, name := range pageNames {

@@ -8,6 +8,7 @@
 <label>Password<input type="password" name="password" autocomplete="current-password" required></label>
 <button type="submit">Sign in</button>
 </form>
+{{if singleSignOn}}<p><a href="/login/oidc">Sign in with single sign-on</a></p>{{end}}
 {{if hosted}}<p>No account? <a href="/signup">Sign up</a>.</p>{{end}}
 </section>
 {{end}}
