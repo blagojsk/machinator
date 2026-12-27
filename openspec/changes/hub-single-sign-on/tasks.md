@@ -21,7 +21,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
 - [x] 8.2 `internal/oidc/oidctest`: `New(t)` on a TLS test server serving discovery, a key set, an authorization
       endpoint and a token endpoint that checks `client_secret_basic` and the PKCE verifier; hooks that bend the
       discovery document, the claims, the header, the raw token and an endpoint's answer; a clock; `RotateKey`,
-      `Down`, `Hits`, `Authorize`; `Listen(addr)` on loopback for the browser drive, with `serve.go` to run it.
+      `Down`, `Hits`, `Authorize`; `Listen(addr)` on loopback for the browser drive, with the `serve` command to run it.
       Verified by its use in 8.3.
 - [x] 8.3 `internal/oidc`: `Config`, `New`, `Provider.AuthURL`, `Provider.Exchange`, `Identity`, `ErrUnavailable`,
       `ErrCodeRefused` and `ErrInvalidToken`, as `design.md` says. Verified by `go test -count=1 ./internal/oidc/...`:
@@ -58,7 +58,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `internal/oidc` with RS256 only, a hub-wide provider whose precedence over an organization's has to be
       decided there, and a second-factor answer for the hub-wide case only. Verified by `openspec validate`.
 - [ ] 8.11 Browser drive on a scratch database. Start the issuer with
-      `go run internal/oidc/oidctest/serve.go -listen 127.0.0.1:9096` and the hub with `--public-url
+      `go run ./internal/oidc/oidctest/serve -listen 127.0.0.1:9096` and the hub with `--public-url
       http://127.0.0.1:8080`, `--require-two-factor`, a secrets key, `MACHINATOR_HUB_OIDC_ISSUER=
       http://127.0.0.1:9096` and the client id and secret the program prints. Change who the issuer signs in with
       `GET http://127.0.0.1:9096/as?sub=<subject>&email=<email>`. See: the link; an unpinned sign-in showing the

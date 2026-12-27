@@ -25,10 +25,14 @@ import (
 
 // The paths the issuer serves.
 const (
+	// DiscoveryPath is where the discovery document is read.
 	DiscoveryPath = "/.well-known/openid-configuration"
-	KeysPath      = "/keys"
+	// KeysPath is where the key set is read.
+	KeysPath = "/keys"
+	// AuthorizePath is where the browser is sent to sign in.
 	AuthorizePath = "/authorize"
-	TokenPath     = "/token"
+	// TokenPath is where a code is traded for a token.
+	TokenPath = "/token"
 	// SignInPath, asked with sub and email, changes who the next authorization signs in: for a browser drive.
 	SignInPath = "/as"
 )
@@ -45,6 +49,8 @@ type Issuer struct {
 	Clock func() time.Time
 	// Discovery, Claims and Header edit the discovery document and the ID token's parts before they are sent.
 	Discovery, Claims, Header func(map[string]any)
+	// Keys edits each key of the published set.
+	Keys func(map[string]any)
 	// Token rewrites the signed ID token.
 	Token func(string) string
 
@@ -235,11 +241,15 @@ func (i *Issuer) discovery(w http.ResponseWriter) {
 
 func (i *Issuer) keys(w http.ResponseWriter) {
 	k := i.PublicKey()
-	writeJSON(w, http.StatusOK, map[string]any{"keys": []map[string]any{{
+	key := map[string]any{
 		"kty": "RSA", "use": "sig", "alg": "RS256", "kid": keyID(k),
 		"n": base64.RawURLEncoding.EncodeToString(k.N.Bytes()),
 		"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.E)).Bytes()),
-	}}})
+	}
+	if i.Keys != nil {
+		i.Keys(key)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"keys": []map[string]any{key}})
 }
 
 func (i *Issuer) authorize(w http.ResponseWriter, r *http.Request) {

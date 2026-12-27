@@ -225,7 +225,7 @@ func (p *Provider) discover(ctx context.Context) (document, error) {
 	case err != nil:
 	case doc.Issuer != p.cfg.Issuer:
 		err = unavailable("discovery", "the document names another issuer")
-	case !secureURL(doc.AuthorizationEndpoint) || !secureURL(doc.TokenEndpoint) || !secureURL(doc.JWKSURI):
+	case !p.secureURL(doc.AuthorizationEndpoint) || !p.secureURL(doc.TokenEndpoint) || !p.secureURL(doc.JWKSURI):
 		err = unavailable("discovery", "an endpoint is missing or is not https")
 	}
 	if err != nil {
@@ -236,8 +236,8 @@ func (p *Provider) discover(ctx context.Context) (document, error) {
 	return doc, nil
 }
 
-// secureURL accepts https, and http only to a loopback host.
-func secureURL(raw string) bool {
+// secureURL accepts https, and http to a loopback host only when the issuer is itself http on one.
+func (p *Provider) secureURL(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return false
@@ -246,15 +246,20 @@ func secureURL(raw string) bool {
 	case "https":
 		return true
 	case "http":
-		host := u.Hostname()
-		ip := net.ParseIP(host)
-		return host == "localhost" || (ip != nil && ip.IsLoopback())
+		issuer, err := url.Parse(p.cfg.Issuer)
+		return err == nil && issuer.Scheme == "http" && loopback(issuer.Hostname()) && loopback(u.Hostname())
 	}
 	return false
 }
 
-// key returns the public key a token's kid names, or nil when the issuer publishes none that fits.
-func (p *Provider) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// key returns the public key a token's kid names, or nil when the issuer publishes none that fits. A cached key
+// that is the failed one counts as missing.
+func (p *Provider) key(ctx context.Context, kid string, failed *rsa.PublicKey) (*rsa.PublicKey, error) {
 	doc, err := p.discover(ctx)
 	if err != nil {
 		return nil, err
@@ -264,7 +269,7 @@ func (p *Provider) key(ctx context.Context, kid string) (*rsa.PublicKey, error) 
 	now := p.now()
 	fresh := !p.keysAt.IsZero() && now.Sub(p.keysAt) < keysTTL
 	if fresh {
-		if k := pick(p.keys, kid); k != nil {
+		if k := pick(p.keys, kid); k != nil && k != failed {
 			return k, nil
 		}
 		if !p.refetchedAt.IsZero() && now.Sub(p.refetchedAt) < retryAfter {
@@ -366,7 +371,7 @@ func (p *Provider) verify(ctx context.Context, token, nonce string) (Identity, e
 	if err != nil {
 		return Identity{}, invalid("the signature cannot be read")
 	}
-	key, err := p.key(ctx, header.Kid)
+	key, err := p.key(ctx, header.Kid, nil)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -377,7 +382,17 @@ func (p *Provider) verify(ctx context.Context, token, nonce string) (Identity, e
 		return Identity{}, invalid("its key is shorter than 2048 bits")
 	}
 	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	if rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], sig) != nil {
+	verified := rsa.VerifyPKCS1v15(key, crypto.SHA256, digest[:], sig) == nil
+	// A token that names no key gives no sign that the issuer's one key was replaced but a signature that fails.
+	if !verified && header.Kid == "" {
+		next, err := p.key(ctx, "", key)
+		if err != nil {
+			return Identity{}, err
+		}
+		verified = next != nil && next.N.BitLen() >= minKeyBits &&
+			rsa.VerifyPKCS1v15(next, crypto.SHA256, digest[:], sig) == nil
+	}
+	if !verified {
 		return Identity{}, invalid("the signature does not verify")
 	}
 	var c claims

@@ -97,14 +97,15 @@ standard library; this is not, and `go.mod` does not change. Rejected: an OpenID
 `golang.org/x/oauth2`. Rejected: trusting the token unverified because it came over TLS from the token endpoint.
 
 - Discovery is read at `<issuer without a trailing slash>/.well-known/openid-configuration`; its `issuer` must
-  equal the configured one byte for byte, and its authorization, token and key endpoints must be `https`, or
-  `http` on a loopback host.
+  equal the configured one byte for byte, and its authorization, token and key endpoints must be `https`; `http`
+  on a loopback host is allowed only when the issuer is itself `http` on one.
 - Every response is read to at most 1 MiB, under a ten-second timeout, and redirects are not followed.
 - The ID token has three segments; `alg` is exactly `RS256` and there is no `crit` header; the key is chosen by
   `kid`, or is the only RSA key when the token names none; the modulus is at least 2048 bits; `iss` equals the
   issuer; `aud` holds the client id, and `azp` equals it when there are several; `exp` is not past and `iat` is at
   most a minute ahead; `nonce` is compared in constant time; `sub` is non-empty and at most 255 bytes. An unknown
-  `kid` refetches the key set once, at most once a minute.
+  `kid`, and a signature that fails for a token naming none, each refetch the key set once, at most once a
+  minute.
 - A provider that does not answer usably is `ErrUnavailable`, a refused client included, since the person can do
   nothing about it; `invalid_grant` from the token endpoint is `ErrCodeRefused`, since starting again helps; a token
   that fails a check is `ErrInvalidToken`. An error names the step, the status code and the provider's error code
@@ -168,7 +169,7 @@ their sessions are deleted by `user_id`, before the rollback.
 ## The browser drive
 
 The drive runs against the test issuer of `internal/oidc/oidctest`, served in clear on a loopback address by
-`internal/oidc/oidctest/serve.go`: an `http` issuer is allowed on a loopback host, and a browser and a separately
+`internal/oidc/oidctest/serve`: an `http` issuer is allowed on a loopback host, and a browser and a separately
 started hub would not trust a test certificate. No container image is needed.
 
 ## Other open changes

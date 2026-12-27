@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
@@ -243,6 +244,8 @@ func TestIssuerThatDoesNotAnswerUsably(t *testing.T) {
 		}, oidc.ErrUnavailable},
 		{"discovery names another issuer", document("issuer", "https://elsewhere.example.com"), oidc.ErrUnavailable},
 		{"a token endpoint in clear", document("token_endpoint", "http://id.example.com/t"), oidc.ErrUnavailable},
+		{"a loopback token endpoint in clear of an https issuer",
+			document("token_endpoint", "http://127.0.0.1:1/t"), oidc.ErrUnavailable},
 		{"no key set address", document("jwks_uri", ""), oidc.ErrUnavailable},
 		{"discovery 404", respond(oidctest.DiscoveryPath, status(404)), oidc.ErrUnavailable},
 		{"discovery 302", respond(oidctest.DiscoveryPath, func(w http.ResponseWriter, r *http.Request) {
@@ -506,6 +509,99 @@ func TestRefusalNamesOnlyAWellFormedErrorCode(t *testing.T) {
 			}
 			if got := strings.Contains(err.Error(), tt.code); got != tt.shown {
 				t.Errorf("signIn() error = %q, names the code: %v, want %v", err, got, tt.shown)
+			}
+		})
+	}
+}
+
+func TestAKidlessTokenAfterTheKeyWasReplaced(t *testing.T) {
+	f := newFixture(t, func(i *oidctest.Issuer) { i.Header = func(h map[string]any) { delete(h, "kid") } })
+	foreign := func(token string) string { return token[:strings.LastIndex(token, ".")+1] + "c2ln" }
+	steps := []struct {
+		name  string
+		bend  func()
+		after time.Duration
+		hits  int
+		ok    bool
+	}{
+		{name: "the first sign-in", hits: 1, ok: true},
+		{name: "a replaced key is fetched", bend: f.iss.RotateKey, hits: 2, ok: true},
+		{name: "a bad signature within the minute", bend: func() { f.iss.Token = foreign }, hits: 2},
+		{name: "and a minute on", after: time.Minute, hits: 3},
+		{name: "not twice", hits: 3},
+	}
+	for _, s := range steps {
+		t.Run(s.name, func(t *testing.T) {
+			f.clock.t = f.clock.t.Add(s.after)
+			if s.bend != nil {
+				s.bend()
+			}
+			_, err := f.signIn(t)
+			f.noSecrets(t, err)
+			if s.ok != (err == nil) || (!s.ok && !errors.Is(err, oidc.ErrInvalidToken)) {
+				t.Fatalf("err = %v, ok wanted %v", err, s.ok)
+			}
+			if got := f.iss.Hits(oidctest.KeysPath); got != s.hits {
+				t.Fatalf("key set hits = %d, want %d", got, s.hits)
+			}
+		})
+	}
+}
+
+func TestAnEmptyNonceMatchesNothing(t *testing.T) {
+	f := newFixture(t, claim("nonce", ""))
+	if err := f.authorize(t); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.p.Exchange(t.Context(), f.code, verifier, ""); !errors.Is(err, oidc.ErrInvalidToken) {
+		t.Fatalf("err = %v, want ErrInvalidToken", err)
+	}
+}
+
+func TestKeysThatMayNotSignAreNotUsed(t *testing.T) {
+	// 65537 plus 2^64 reads as 65537 once cut to 64 bits, and so would verify.
+	wide := new(big.Int).Add(new(big.Int).Lsh(big.NewInt(1), 64), big.NewInt(65537))
+	for _, tt := range []struct{ name, field, value string }{
+		{"not an RSA key", "kty", "EC"},
+		{"a key for encryption", "use", "enc"},
+		{"a key for another algorithm", "alg", "RS512"},
+		{"an exponent of one", "e", "AQ"},
+		{"an exponent past 31 bits", "e", base64.RawURLEncoding.EncodeToString(wide.Bytes())},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t, func(i *oidctest.Issuer) {
+				i.Keys = func(k map[string]any) { k[tt.field] = tt.value }
+			})
+			_, err := f.signIn(t)
+			if !errors.Is(err, oidc.ErrInvalidToken) || !strings.Contains(err.Error(), "publishes no key") {
+				t.Fatalf("err = %v, want no key for the token", err)
+			}
+		})
+	}
+}
+
+func TestAFailedKeySetIsRememberedAMinute(t *testing.T) {
+	f := newFixture(t, nil)
+	f.iss.Respond(oidctest.KeysPath, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	steps := []struct {
+		name  string
+		after time.Duration
+		hits  int
+	}{
+		{name: "the first sign-in fetches", hits: 1},
+		{name: "the next does not", after: 59 * time.Second, hits: 1},
+		{name: "a minute on it fetches again", after: time.Second, hits: 2},
+	}
+	for _, s := range steps {
+		t.Run(s.name, func(t *testing.T) {
+			f.clock.t = f.clock.t.Add(s.after)
+			if _, err := f.signIn(t); !errors.Is(err, oidc.ErrUnavailable) {
+				t.Fatalf("err = %v, want ErrUnavailable", err)
+			}
+			if got := f.iss.Hits(oidctest.KeysPath); got != s.hits {
+				t.Fatalf("key set hits = %d, want %d", got, s.hits)
 			}
 		})
 	}
