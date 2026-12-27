@@ -130,7 +130,9 @@ whose submission redirects to the provider.
 
 10 per 15 minutes, keyed `start:<address>` and `callback:<address>`, separate from the `/login` window as sign-up's
 is: mistyped passwords must not close the provider's way in, nor the reverse. The callback is the one that
-matters, since the cookie is unsigned and each forged pair makes the hub call the token endpoint. The limiter and
+matters, since the cookie is unsigned and each forged pair makes the hub call the token endpoint. It is counted
+only once the cookie and the state match, since only then is the provider called: a stranger's link to the callback
+cannot spend a person's window. The limiter and
 the discovery cache live in the one hub process, as the `/login` limiter does.
 
 ### Logging without secrets
@@ -150,10 +152,15 @@ none, and the link is configuration and not a write through the hub.
 | A pinned email with no user, or a deactivated one | Refused; nothing is created |
 | A pin removed, changed, the issuer changed or the provider turned off | The `sso-` session ends at its next request |
 | A stolen `sso-` cookie | As any session: "sign out everywhere", or removing the pin |
+| An MCP grant consented to in an `sso-` session | Outlives the pin: it is a token, and is revoked as one |
 | A forged or replayed callback: no cookie, wrong `state`, another browser | Refused before any request to the provider |
 | A stolen authorization code | Useless without the verifier in the victim's cookie; the nonce ties the token |
 | A token signed with `none`, HS256 or another key | Refused |
 | `next` pointing off the hub | Unchanged: only the invitation and authorize pages |
+
+Removing a pin ends sessions and no token. A grant consented to in an `sso-` session stays until it is revoked on
+`/settings/tokens`, by the person who consented or by an owner or admin of that organization, or with
+`machinator token revoke` by whoever runs the hub. Nothing here revokes it.
 
 After a change of issuer the pins must be made again, since subjects are per issuer. The hub cannot tell that a
 pin was written for the old one; the start-up line names the issuer beside the number of pins.

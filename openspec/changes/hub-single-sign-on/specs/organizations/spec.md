@@ -127,6 +127,8 @@ of the map.
 `GET /login/oidc` and `GET /login/oidc/callback` SHALL be limited in a window of their own, not this one: at most
 10 attempts per 15 minutes, counted by client address under `start:<address>` and `callback:<address>`, answering
 429 with `too many attempts; wait a while and try again`. Attempts in one window SHALL NOT consume the other.
+A callback SHALL be counted only once its cookie is readable and its state matches, since only then is the provider
+called; one that fails either check answers 400 and is not counted.
 
 #### Scenario: A guessed password from many addresses is stopped by the per-email count
 - **WHEN** more than 10 sign-in attempts against one email arrive within 15 minutes, from any number of client
@@ -147,8 +149,13 @@ of the map.
 - **THEN** `GET /login/oidc` from that address is still answered
 
 #### Scenario: The eleventh callback is refused
-- **WHEN** eleven requests to `/login/oidc/callback` arrive from one address within 15 minutes
+- **WHEN** eleven requests to `/login/oidc/callback`, each with a state that matches its cookie, arrive from one
+  address within 15 minutes
 - **THEN** the eleventh answers 429 and no request is made to the provider
+
+#### Scenario: A callback with no attempt is not counted
+- **WHEN** more than ten callbacks with no cookie or a wrong state arrive from one address
+- **THEN** each answers 400 and a following sign-in from that address completes
 
 ### Requirement: A hub may require a second factor of every person
 
