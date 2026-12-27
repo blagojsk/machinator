@@ -13,10 +13,11 @@ bad() { echo "check-site: $1" >&2; errs=1; }
 
 # same <file> <comment mark>
 same() {
-  local want have
-  want=$(awk -v open="\`\`\`$1" '$0 == "```" { on = 0 } on; $0 == open { on = 1 }' "$spec")
-  [ -n "$want" ] || { bad "$spec holds no code block named $1"; return; }
-  have=$(grep -vE "^[[:space:]]*($2|\$)" "$1") || true
+  local want have ignored="^[[:space:]]*($2|\$)"
+  [ "$(grep -cxF "\`\`\`$1" "$spec")" = 1 ] || { bad "$spec does not hold one code block named $1"; return; }
+  want=$(awk -v open="\`\`\`$1" '$0 == "```" { on = 0 } on; $0 == open { on = 1 }' "$spec" |
+    grep -vE "$ignored") || true
+  have=$(grep -vE "$ignored" "$1") || true
   [ "$have" = "$want" ] || bad "$1 does not hold what $spec says"
 }
 same wrangler.jsonc //

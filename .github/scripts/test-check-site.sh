@@ -47,7 +47,10 @@ check "another origin allowed fails" site/_headers "s/default-src 'self'/default
 check "headers on one path only fail" site/_headers 's|^/\*|/soon|m' 1 _headers
 check "a header the spec does not name fails" site/_headers 's|\z|  X-Other: y\n|' 1 _headers
 check "a spec that says something else fails" "$spec" 's|^/index.html / 302\n||m' 1 _redirects
-check "a spec without the block fails" "$spec" 's/^```site\/_headers$/```/m' 1 "no code block named site/_headers"
+check "a spec without the block fails" "$spec" 's/^```site\/_headers$/```/m' 1 "one code block named site/_headers"
+check "a spec with the block twice fails" "$spec" 's|\z|\n```site/_redirects\n/x /y 302\n```\n|' 1 \
+  "one code block named site/_redirects"
+check "a comment in the spec's block passes" "$spec" 's|^(/ /soon 200)$|# note\n\n$1|m' 0
 check "an empty coming-soon page fails" site/soon.html 's/.*//s' 1 soon.html
 check "an empty 404 page fails" site/404.html 's/.*//s' 1 404.html
 
