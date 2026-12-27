@@ -6,4 +6,5 @@
 - [x] 1.3 `internal/model/databases.go`: the default image. Verified in `internal/model/databases_test.go`,
       `internal/hub` against the golden compose files, and `internal/e2e`.
 - [x] 1.4 `deploy/install.sh`: `move_postgres`. Verified in `deploy/compose_role_test.sh`, on a volume PostgreSQL 18
-      wrote: a hangup during the dump, a failure after the swap, the move, and a second run that changes nothing.
+      wrote: a second install at once, a volume in use, a hangup during the dump, a failure after the swap, the move
+      with a hangup in the swap, and a second run that changes nothing.

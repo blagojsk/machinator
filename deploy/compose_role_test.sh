@@ -14,6 +14,7 @@ compose=${MACHINATOR_COMPOSE_UNDER_TEST:-$here/compose.yml}
 slot=$(printf '%s' "$root" | cksum | awk '{print $1 % 900}')
 project=machinator-composetest-$slot
 image=ghcr.io/blagojsk/machinator:composetest-$slot
+old_image=machinator-composetest-postgres:$slot
 work=$(mktemp -d)
 env_file=$work/env
 
@@ -23,7 +24,8 @@ old() { dc "$here/testdata/compose-superuser-hub.yml" "$@"; }
 
 cleanup() {
 	new down -v --remove-orphans >/dev/null 2>&1 || old down -v --remove-orphans >/dev/null 2>&1 || true
-	docker rmi "$image" >/dev/null 2>&1 || true
+	docker rm -f "$project-other" >/dev/null 2>&1 || true
+	docker rmi "$image" "$old_image" >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
 trap cleanup EXIT
@@ -150,17 +152,20 @@ require_linux() { :; }
 resolve_version() { echo "$1"; }
 install_binary() { :; }
 wait_for_hub() { :; }
-have flock || flock() { :; }
+flock() { [ "$MISBEHAVE" != locked ]; }
 cmd_hub "$@"
 STUBS
 } >"$work/hub.sh"
-# A docker that misbehaves at one step: $MISBEHAVE is hangup-in-dump, fail-after-swap or hangup-in-swap.
+# A docker that notes each call and misbehaves at one step, as $MISBEHAVE says. A hangup reaches the installer and the
+# subshell that calls docker, as a closed terminal's does.
 cat >"$work/bin/docker" <<STUB
 #!/bin/sh
 real=$(command -v docker)
+printf '%s\\n' "\$*" >>"$work/docker.log"
+hangup() { kill -HUP \$PPID \$(ps -o ppid= -p \$PPID); }
 case "\$MISBEHAVE \$*" in
-hangup-in-dump*pg_dumpall*) kill -HUP \$PPID ;;
-hangup-in-swap*"mv /vol/"*) kill -HUP \$PPID ;;
+hangup-in-dump*pg_dumpall*) hangup ;;
+hangup-in-swap*"mv /vol/"*) hangup ;;
 fail-after-swap*"mv /vol/"*) "\$real" "\$@"; exit 1 ;;
 esac
 exec "\$real" "\$@"
@@ -168,24 +173,38 @@ STUB
 chmod +x "$work/bin/docker"
 in_volume() { docker run --rm -v "${project}_machinator-db-data:/vol" postgres:19-alpine sh -c "$1"; }
 install_hub() {
+	: >"$work/docker.log"
 	MISBEHAVE=$1 PATH="$work/bin:$PATH" "$sh" "$work/hub.sh" --dir "$install" --version "composetest-$slot" \
 		--listen 127.0.0.1: >"$work/install.out" 2>&1
 }
-cp "$here/testdata/compose-superuser-hub.yml" "$install/compose.yml"
+docker tag postgres:18-alpine "$old_image"
+sed "s|postgres:18-alpine|$old_image|" "$here/testdata/compose-superuser-hub.yml" >"$work/old.yml"
+cp "$work/old.yml" "$install/compose.yml"
 cp "$env_file" "$install/.env"
 export COMPOSE_PROJECT_NAME="$project"
 # A start of the new image on the old volume is refused, and leaves an empty directory the move has to cope with.
 new up -d db >/dev/null 2>&1 || true
 
-for how in hangup-in-dump fail-after-swap; do
+! install_hub locked || fail "a second install at once was not refused"
+grep -q 'another install is running' "$work/install.out" || fail "the lock reads: $(cat "$work/install.out")"
+cmp -s "$install/compose.yml" "$work/old.yml" || fail "a refused install changed the compose file"
+
+for how in volume-in-use hangup-in-dump fail-after-swap; do
 	echo "compose_role_test: a move that stops: $how"
+	[ "$how" != volume-in-use ] ||
+		docker run -d --name "$project-other" -v "${project}_machinator-db-data:/vol" --entrypoint sleep \
+			postgres:19-alpine 600 >/dev/null
 	! install_hub "$how" || fail "$how was not reported"
-	grep -q 'the hub is back on 18, its data unchanged' "$work/install.out" ||
+	docker rm -f "$project-other" >/dev/null 2>&1 || true
+	[ "$how" = volume-in-use ] || grep -q "move-from .* $old_image\$" "$work/docker.log" ||
+		fail "the old data was not read with the image that wrote it"
+	grep -q 'the install is as it was, its data unchanged' "$work/install.out" ||
 		fail "the failure reads: $(cat "$work/install.out")"
-	cmp -s "$install/compose.yml" "$here/testdata/compose-superuser-hub.yml" || fail "the old compose file is not back"
+	cmp -s "$install/compose.yml" "$work/old.yml" || fail "the old compose file is not back"
 	cmp -s "$install/.env" "$env_file" || fail "the old .env is not back"
 	[ ! -e "$install/compose.yml.before" ] || fail "the kept compose file was left behind"
-	[ "$(in_volume 'ls /vol')" = 18 ] || fail "the failed move left something in the volume"
+	[ "$how" = volume-in-use ] || [ "$(in_volume 'ls /vol')" = 18 ] ||
+		fail "the failed move left something in the volume"
 	[ -z "$(docker ps -aq --filter "name=${project}_machinator-db-data-move")" ] || fail "a helper was left behind"
 	got=""
 	for _ in $(seq 60); do
@@ -197,7 +216,10 @@ done
 
 echo "compose_role_test: the move to the new PostgreSQL"
 sql "CREATE DATABASE other" && new exec -T db psql -XqU machinator -d other -c 'CREATE TABLE t AS SELECT 1 AS n'
+# As someone leaves it who copied the new compose file by hand.
+cp "$compose" "$install/compose.yml"
 install_hub hangup-in-swap || fail "the move failed: $(cat "$work/install.out")"
+grep -q 'move-from .* postgres:18-alpine$' "$work/docker.log" || fail "the old data was not read with an image of 18"
 [ "$(in_volume 'ls /vol' | tr '\n' ' ')" = '18 19 ' ] || fail "the volume does not hold the old data beside the new"
 [ -z "$(in_volume 'find /vol -name "*.sql"')" ] || fail "a dump was left in the volume"
 [ ! -e "$install/compose.yml.before" ] || fail "the kept compose file was left behind"

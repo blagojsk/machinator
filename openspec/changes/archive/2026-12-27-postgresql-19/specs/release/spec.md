@@ -14,7 +14,8 @@ the older data with the image the install ran, SHALL NOT start a server on a vol
 refuse to run beside another `install.sh hub` in the same directory. `postgresql.conf`, `pg_hba.conf` and `ALTER
 SYSTEM` settings SHALL NOT be copied. The older data SHALL stay in the volume and the command that deletes it SHALL be
 printed. When a step fails or the script is interrupted, the script SHALL put `compose.yml` and `.env` back, start the
-older stack and exit non-zero.
+older stack and exit non-zero. An interruption once the new copy is in place SHALL NOT stop it: the script SHALL start
+the hub on the new version.
 
 #### Scenario: An operator re-runs the install script
 
@@ -34,6 +35,7 @@ older stack and exit non-zero.
 #### Scenario: Moving the database fails
 
 - **WHEN** a step of the move fails, or the session it runs in is closed
+  before the new copy is in place
 - **THEN** the older stack runs again on its unchanged data, and nothing of the new version is left in the volume
 
 #### Scenario: The volume is already on that PostgreSQL

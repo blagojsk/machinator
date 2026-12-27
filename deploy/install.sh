@@ -1207,6 +1207,8 @@ move_postgres() (
 	dir=$1
 	from=""
 	stopped=0
+	created=0
+	swapped=""
 	finished=0
 
 	compose() { docker compose -f "$dir/compose.yml" --env-file "$dir/.env" "$@"; }
@@ -1217,6 +1219,9 @@ move_postgres() (
 		docker stop -t 60 "$from" "$to" >/dev/null 2>&1 || true
 		docker rm -v "$from" "$to" >/dev/null 2>&1 || true
 	}
+	helpers_gone() { left=$(docker ps -q --filter "name=$vol-move-") && [ -z "$left" ]; }
+	major_of() { docker run --rm --network none --entrypoint sh "$1" -c 'echo "$PG_MAJOR"'; }
+	a_number() { case "$1" in '' | *[!0-9]*) return 1 ;; esac; }
 	put_files_back() {
 		[ -f "$dir/compose.yml.before" ] || return 0
 		mv "$dir/compose.yml.before" "$dir/compose.yml"
@@ -1231,15 +1236,15 @@ move_postgres() (
 			put_files_back
 			die "could not tell whether the database has to move; the hub was left as it was"
 		fi
-		# Nothing was in $new before this run, and a copy left there would pass for the database at the next one.
-		if ! volume_is_free || ! in_volume "rm -rf /vol/$new.new /vol/$new"; then
+		# A copy left in place would pass for the database at the next run.
+		if ! helpers_gone || { [ "$created" -eq 1 ] && ! in_volume "rm -rf /vol/$new.new${swapped:+ /vol/$new}"; }; then
 			die "the database was not moved and the hub is down, its data unchanged; run this again once Docker answers"
 		fi
 		put_files_back
 		# Its output may be a terminal that is gone.
 		compose up -d >/dev/null 2>&1 ||
 			die "the database was not moved and the hub did not start again, its data unchanged: docker compose up -d"
-		die "the database was not moved to PostgreSQL $new; the hub is back on $old, its data unchanged"
+		die "the database was not moved to PostgreSQL $new; the install is as it was, its data unchanged"
 	}
 	trap finish EXIT
 	trap 'exit 129' HUP
@@ -1259,17 +1264,21 @@ move_postgres() (
 		exit 0
 	fi
 
-	new=$(in_volume 'echo "$PG_MAJOR"')
+	new=$(major_of "$image")
+	a_number "$new"
 	versions=$(in_volume 'cd /vol; for f in [0-9][0-9]/docker/PG_VERSION; do [ ! -s "$f" ] || cat "$f"; done')
 	old=$(printf '%s\n' "$versions" | sort -n | tail -n 1)
+	[ -z "$old" ] || a_number "$old"
 	if [ -z "$old" ] || [ "$old" -ge "$new" ]; then
 		finished=1
 		exit 0
 	fi
 	# The image that wrote the data: another build of it can own the files as another user or sort text differently.
+	# A compose.yml copied by hand already names the new one.
 	config=$(docker compose -f "$dir/compose.yml.before" --env-file "$dir/.env.before" config)
 	old_image=$(printf '%s\n' "$config" | db_image)
-	[ -n "$old_image" ] || exit 1
+	[ "$(major_of "$old_image" || true)" = "$old" ] || old_image=postgres:$old-alpine
+	[ "$(major_of "$old_image")" = "$old" ]
 
 	echo "moving the database from PostgreSQL $old to $new; the hub is down until it is done..."
 	from=$vol-move-from
@@ -1277,8 +1286,16 @@ move_postgres() (
 	stopped=1
 	compose stop
 	drop_helpers
-	volume_is_free
-	in_volume "rm -rf /vol/$new.new; install -d -o postgres -g postgres -m 0700 /vol/$new.new"
+	if ! volume_is_free; then
+		echo "another container uses the volume $vol: docker ps --filter volume=$vol" >&2
+		exit 1
+	fi
+	created=1
+	# A start of the new image on the older data was refused, and left its own directory empty.
+	in_volume "rm -rf /vol/$new.new
+		[ ! -d /vol/$new/docker ] || rmdir /vol/$new/docker
+		[ ! -e /vol/$new ] || rmdir /vol/$new
+		install -d -o postgres -g postgres -m 0700 /vol/$new.new"
 	docker run -d --name "$from" --network none -v "$vol:/var/lib/postgresql" "$old_image" >/dev/null
 	# The password is this start's own: the dump sets the one the superuser had.
 	docker run -d --name "$to" --network none -v "$vol:/vol" -e PGDATA="/vol/$new.new/docker" -e POSTGRES_DB=postgres \
@@ -1315,9 +1332,8 @@ EOF
 
 	docker stop -t 60 "$to" "$from" >/dev/null
 	trap '' HUP INT TERM
-	# A start of the new image on the older data was refused, and left its own directory empty.
+	swapped=1
 	in_volume "rm /vol/$new.new/all.sql /vol/$new.new/restore.sql
-		[ ! -d /vol/$new ] || rmdir /vol/$new/docker /vol/$new
 		mv /vol/$new.new /vol/$new
 		sync"
 	finished=1
@@ -1410,6 +1426,7 @@ or re-run this command with --install-docker to have it run that for you."
 
 	mkdir -p "$dir"
 	chmod 0755 "$dir"
+	have flock || die "flock is required (package util-linux)"
 	exec 9>"$dir/.install.lock"
 	flock -n 9 || die "another install is running in $dir"
 	# compose.yml.before last: it says that both are there. An interrupted run's are what the install still ran on.
@@ -1423,12 +1440,14 @@ or re-run this command with --install-docker to have it run that for you."
 
 	write_hub_env "$dir" "$version" "$listen"
 
+	# A signal is move_postgres's to answer: it rolls back and fails, or finishes and the hub still has to start.
+	trap : HUP INT TERM
 	move_postgres "$dir"
 	rm -f "$dir/compose.yml.before" "$dir/.env.before"
+	docker compose -f "$dir/compose.yml" --env-file "$dir/.env" up -d
+	trap - HUP INT TERM
 
 	[ "$with_backup" -eq 0 ] || install_hub_backup "$dir" /etc/systemd/system /etc/machinator
-
-	docker compose -f "$dir/compose.yml" --env-file "$dir/.env" up -d
 
 	echo "waiting for the hub to answer on $listen..."
 	wait_for_hub "$listen"

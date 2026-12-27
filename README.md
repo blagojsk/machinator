@@ -142,11 +142,11 @@ on the file, the backup's included.
 The Compose file runs PostgreSQL 19, whose image refuses to start on the data an 18 wrote. Running the installer again
 with the flags it was first given moves that data: it stops the hub, copies every database and role into a new 19 data
 directory, compares the row count of every table and starts the hub on 19. If a step fails or the connection drops, the
-old compose file, `.env` and database come back. Settings changed inside the database server itself (`postgresql.conf`,
-`pg_hba.conf`, `ALTER SYSTEM`) are not copied. It needs free disk space for about three times the database. The 18 data
-stays in the volume, and the installer prints the command that deletes it. An install made by hand moves the same way,
-with `install.sh hub --dir` naming the directory that holds its `compose.yml` and `.env`; without that, keep the
-`postgres:18-alpine` image lines in your `compose.yml`.
+old compose file, `.env` and database come back; once the copy is in place, it finishes instead. Settings changed
+inside the database server itself (`postgresql.conf`, `pg_hba.conf`, `ALTER SYSTEM`) are not copied. It needs free disk
+space for about three times the database. The 18 data stays in the volume, and the installer prints the command that
+deletes it. An install made by hand moves the same way, with `install.sh hub --dir` naming the directory that holds its
+`compose.yml` and `.env`; without that, keep the `postgres:18-alpine` image lines in your `compose.yml`.
 
 A hub that runs as a systemd unit uses a PostgreSQL you installed, which you upgrade yourself. The databases
 machinator created for your applications keep the version they were created with; only new ones get 19.
