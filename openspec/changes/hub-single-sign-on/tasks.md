@@ -43,7 +43,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `internal/hub/web/singlesignon_test.go`: the redirect and the cookie's attributes, the happy callback and its
       headers, the kept return address, every refusal of the `organizations` delta, the two limits apart from
       `/login`'s, and `TestRoutesAreAllGated` unchanged.
-- [ ] 8.7 CLI (`internal/cli/singlesignon.go`): the flags, the refusals of the `configuration` delta before the
+- [x] 8.7 CLI (`internal/cli/singlesignon.go`): the flags, the refusals of the `configuration` delta before the
       store is opened, and the start-up line. Verified through `Run`: one row per refusal with the variable named
       and no secret, the flag over the variable, the parsing of the pairs, and a hub with an unreachable issuer
       starting and serving `/version`.

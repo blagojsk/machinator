@@ -181,6 +181,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 	publicURL := publicURLFlag(fs)
 	installerURL := installerURLFlag(fs)
 	githubToken := githubTokenFlag(fs) // read by the releases client and sent to a provisioned server's installer
+	singleSignOn := singleSignOnFlags(fs)
 
 	rest, err := parseArgs(fs, args)
 	if err != nil {
@@ -215,6 +216,10 @@ func runHub(ctx context.Context, e env, args []string) error {
 		return usagef(fs.Usage, "--trusted-proxies: %v", err)
 	}
 	appLabels := parseAppLabels(*appLabelsFlag)
+	sso, err := singleSignOn.resolve(*publicURL, *hosted)
+	if err != nil {
+		return err
+	}
 
 	// Resolved once, here, rather than inside internal/update: a self-update
 	// touches files beside this binary, and internal/agent's own Config
@@ -324,6 +329,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 		Mailer:                 mailer,
 		InvitationEmailsPerDay: invitationEmailsPerDay,
 		RequireTwoFactor:       *requireTwoFactor,
+		SingleSignOn:           sso,
 		SecretsRotateEvery:     *secretsRotate,
 		InstallerURL:           *installerURL,
 		GitHubToken:            *githubToken,
@@ -403,6 +409,8 @@ func runHub(ctx context.Context, e env, args []string) error {
 
 	logger.Info("hub listening", "addr", ln.Addr().String(), "version", version,
 		"hosted", *hosted, "billing", svc.BillingConfigured(), "require_two_factor", *requireTwoFactor)
+
+	logSingleSignOn(logger, sso, *publicURL, *requireTwoFactor)
 
 	if hadMarker {
 		go watchHubUpdateHealth(runCtx, st, svc, exePath, logger)
