@@ -1,6 +1,5 @@
 name: Dependency review
 
-# Refuses a pull request that brings in a package with a known vulnerability.
 on:
   pull_request:
 
@@ -12,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          # The default is runtime alone, which passes a vulnerable package that only the tests or the build use.
+          fail-on-scopes: runtime, development, unknown

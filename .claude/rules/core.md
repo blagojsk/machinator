@@ -95,9 +95,9 @@ chat, after you have confirmed its subject, its sender and its receivers.**
 
 ## Checks
 
-- **Every quality check runs locally**, in the repository's one deterministic gate command; GitHub runs none. End-to-end
-  suites run only there, against `localhost`. A slow or flaky test is fixed at its cause, never skipped or given a
-  longer timeout (`.claude/rules/gates.md`).
+- **Every quality check runs locally**, in the repository's one deterministic gate command; GitHub runs none, only its
+  own security checks. End-to-end suites run only there, against `localhost`. A slow or flaky test is fixed at its
+  cause, never skipped or given a longer timeout (`.claude/rules/gates.md`).
 - New behaviour comes with a test that fails without it.
 - **A change that reaches a screen is driven in a browser** before its green light is asked for, against the local
   stack, on a scratch database: the happy path, the refusal, and, where roles exist, the role that must not see it.

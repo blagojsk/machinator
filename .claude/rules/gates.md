@@ -9,13 +9,19 @@ allows it to be merged into master." Then: "we need to make this a standard and 
 
 - **Every branch has a pull request, for transparency only.** It is opened when the branch is pushed, as a draft while
   the work goes on, and its body carries a `## Purpose` section, the change and the local gate's evidence. Marking it
-  ready asks for an approver's green light. No workflow runs on it, so it costs no Actions minutes.
-- **GitHub runs no quality check.** No workflow runs tests, linters, type checks or scans, and none builds on a pull
-  request, a schedule or a push to any branch but master. A repository's workflows are its release (on a push to
-  master, or a version tag pushed by hand) and its deploy dispatches (`standards/docs/deploy.md`), nothing else.
-- **No Dependabot version updates**: each would be a pull request nobody's gate ran on. A dependency update is a branch
-  like any other, and the local gate's vulnerability checks (`govulncheck`, `npm audit` and the like) are what notice
-  one is due.
+  ready asks for an approver's green light. Only GitHub's security checks run on it (next), which cost nothing in a
+  public repository.
+- **GitHub runs no quality check, only its own security checks**: code scanning, secret scanning, and
+  `dependency-review.yml`, which fails a pull request that brings in a package with a known vulnerability. A pull
+  request merges only once they pass too. Dependency review follows GitHub's list of known vulnerabilities, so it may
+  fail with no change of ours: then the package is updated, or the approver names the finding and accepts it. No
+  workflow runs tests, linters or type checks, and none builds on a pull request, a schedule or a push to any branch but
+  master. A repository's workflows are its release (on a push to master, or a version tag pushed by hand) and its deploy
+  dispatches (`standards/docs/deploy.md`), nothing else.
+- **No Dependabot version updates**: each would be a pull request nobody's gate ran on. GitHub opens one only for a
+  package with a known vulnerability and a fixed version, and it goes through the gate and the approver like any other
+  branch. A dependency update is a branch like any other, and the local gate's vulnerability checks (`govulncheck`, `npm
+  audit` and the like) are what notice one is due.
 
 ## When builds, tests and reviews run
 
