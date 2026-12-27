@@ -48,7 +48,7 @@ Four engines SHALL be the whole vocabulary, checked in the database as well as i
 
 | Engine | Default image | Port | Superuser | Scheme of the connection URL |
 |---|---|---|---|---|
-| `postgresql` | `postgres:18-alpine` | 5432 | the database's name | `postgresql` |
+| `postgresql` | `postgres:19-alpine` | 5432 | the database's name | `postgresql` |
 | `mysql` | `mysql:8` | 3306 | `root` | `mysql` |
 | `mariadb` | `mariadb:11.8` | 3306 | `root` | `mysql` |
 | `redis` | `redis:7-alpine` | 6379 | none | `redis` |
@@ -119,6 +119,10 @@ never be listed among the stacks to re-apply.
 #### Scenario: A database name and project name together would be too long
 - **WHEN** `model.ComposeProject` is applied to a project, environment and database id combination that is too long
 - **THEN** the request SHALL be refused before the row exists, rather than failing on the host
+
+#### Scenario: A PostgreSQL 19 database is created
+- **WHEN** a `postgresql` database using `postgres:19-alpine` is created
+- **THEN** its volume SHALL be mounted at `/var/lib/postgresql`, not at a `…/data` path
 
 #### Scenario: A PostgreSQL 18 database is created
 - **WHEN** a `postgresql` database using `postgres:18-alpine` is created

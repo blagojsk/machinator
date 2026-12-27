@@ -83,7 +83,7 @@ in [openspec/changes](openspec/changes); the rules for changing either are in [C
   A host reached over SSH needs nothing installed beyond an account the hub can log in to; a host that deploys
   applications also needs `git` and the `docker compose` plugin, which SSH mode does not yet drive, and one that
   builds a `buildpack` application needs `pack` — see "Build packs".
-- A PostgreSQL 18 database for the hub.
+- A PostgreSQL 19 database for the hub. The hub still runs on 18, which is no longer tested.
 - A reverse proxy in front of the hub that terminates TLS (Caddy or nginx). The hub listens on plain
   HTTP on loopback.
 
@@ -138,6 +138,17 @@ Compose install from before `db-role` is repaired by running the installer again
 which adds `POSTGRES_HUB_PASSWORD` to its `.env` and keeps every line you added; by hand, copy the new
 `compose.yml`, add that line and run `docker compose up -d`. Until the line is there compose refuses every command
 on the file, the backup's included.
+
+The Compose file runs PostgreSQL 19, whose image refuses to start on the data an 18 wrote. Running the installer
+again with the flags it was first given moves that data: it stops the hub, copies every database and role into a new
+19 data directory, compares every table's row count and starts the hub on 19. If a step fails, the old compose file,
+`.env` and database come back. It needs free disk space for about three times the database. The 18 data stays in the
+volume, and the installer prints the command that deletes it. An install made by hand moves the same way, with
+`install.sh hub --dir` naming the directory that holds its `compose.yml` and `.env`; without that, keep the
+`postgres:18-alpine` image lines in your `compose.yml`.
+
+A hub that runs as a systemd unit uses a PostgreSQL you installed, which you upgrade yourself. The databases
+machinator created for your applications keep the version they were created with; only new ones get 19.
 
 ### Project access
 

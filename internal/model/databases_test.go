@@ -15,7 +15,7 @@ func TestDatabaseEngine(t *testing.T) {
 		port    int
 		dataDir string
 	}{
-		{engine: EnginePostgreSQL, valid: true, image: "postgres:18-alpine", port: 5432,
+		{engine: EnginePostgreSQL, valid: true, image: "postgres:19-alpine", port: 5432,
 			dataDir: "/var/lib/postgresql"},
 		{engine: EngineMySQL, valid: true, image: "mysql:8", port: 3306, dataDir: "/var/lib/mysql"},
 		{engine: EngineMariaDB, valid: true, image: "mariadb:11.8", port: 3306, dataDir: "/var/lib/mysql"},

@@ -44,7 +44,7 @@ var engineDefaults = map[DatabaseEngine]struct {
 	dataDir    string
 	scheme     string // the connection URL's scheme, which is not always the engine's name
 }{
-	EnginePostgreSQL: {repository: "postgres", version: "18-alpine", port: 5432,
+	EnginePostgreSQL: {repository: "postgres", version: "19-alpine", port: 5432,
 		dataDir: "/var/lib/postgresql", scheme: "postgresql"},
 	EngineMySQL: {repository: "mysql", version: "8", port: 3306, user: "root",
 		dataDir: "/var/lib/mysql", scheme: "mysql"},

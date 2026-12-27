@@ -10,12 +10,12 @@
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-machinator}
       POSTGRES_USER: ${POSTGRES_USER:-machinator}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    # PostgreSQL 18's image lays data out under a major-version subdirectory of
+    # From 18 on the image lays data out under a major-version subdirectory of
     # /var/lib/postgresql; a volume at .../data, the pre-18 convention, makes it
     # refuse to start.
     volumes:
@@ -30,7 +30,7 @@ services:
 
   # Runs to completion on every `up`, and changes nothing that is already right.
   db-role:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     user: postgres
     depends_on:
       db:

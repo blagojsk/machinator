@@ -142,7 +142,7 @@ func testSpec(engine model.DatabaseEngine, storage model.BackupStorage) model.Ba
 	return model.BackupSpec{
 		DatabaseID: "0a1b2c3d",
 		Engine:     engine,
-		Version:    "18-alpine",
+		Version:    "19-alpine",
 		Container:  model.DatabaseContainer("0a1b2c3d"),
 		Name:       "orders",
 		Password:   "s3cr3tpassword",

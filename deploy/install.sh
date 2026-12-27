@@ -1199,6 +1199,100 @@ EOF
 	chmod 0600 "$env_dir/.env"
 }
 
+# move_postgres DIR moves the hub's data into the PostgreSQL that DIR/compose.yml names, when an older one wrote the
+# volume: its image refuses to start on that. DIR/compose.yml.before and DIR/.env.before are what the install ran on;
+# they come back, and that stack with them, if anything fails. The older data stays in the volume beside the new.
+move_postgres() (
+	dir=$1
+	from=machinator-postgres-from-$$
+	to=machinator-postgres-to-$$
+	new=""
+	stopped=0
+	finished=0
+	finish() {
+		trap - EXIT
+		[ "$stopped" -eq 0 ] || docker rm -fv "$from" "$to" >/dev/null 2>&1 || true
+		[ "$finished" -eq 0 ] || exit 0
+		if [ -f "$dir/compose.yml.before" ]; then
+			mv "$dir/compose.yml.before" "$dir/compose.yml"
+			mv "$dir/.env.before" "$dir/.env"
+		fi
+		[ "$stopped" -eq 1 ] || die "could not tell whether the database has to move; the hub was left as it was"
+		in_volume "rm -rf /vol/$new.new" || true
+		docker compose -f "$dir/compose.yml" --env-file "$dir/.env" up -d ||
+			die "the database was not moved, and the hub did not start again; its data is unchanged"
+		die "the database was not moved to PostgreSQL $new; the hub is back on $old, its data unchanged"
+	}
+	trap finish EXIT
+	trap 'exit 130' INT TERM
+
+	config=$(docker compose -f "$dir/compose.yml" --env-file "$dir/.env" config)
+	db=$(printf '%s\n' "$config" | sed -n '/^  db:$/,/^  db-role:$/p')
+	image=$(printf '%s\n' "$db" | sed -n 's/^    image: //p')
+	user=$(printf '%s\n' "$db" | sed -n 's/^      POSTGRES_USER: //p')
+	database=$(printf '%s\n' "$db" | sed -n 's/^      POSTGRES_DB: //p')
+	vol=$(printf '%s\n' "$config" | sed -n '/^volumes:$/,$p' | sed -n 's/^    name: //p')
+	if ! docker volume inspect "$vol" >/dev/null 2>&1; then
+		finished=1
+		exit 0
+	fi
+
+	in_volume() { docker run --rm --network none -v "$vol:/vol" --entrypoint sh "$image" -euc "$1"; }
+	new=$(in_volume 'echo "$PG_MAJOR"')
+	old=$(in_volume 'cd /vol; for f in [0-9][0-9]/docker/PG_VERSION; do [ ! -s "$f" ] || cat "$f"; done' |
+		sort -n | tail -n 1)
+	if [ -z "$old" ] || [ "$old" -ge "$new" ]; then
+		finished=1
+		exit 0
+	fi
+
+	echo "moving the database from PostgreSQL $old to $new; the hub is down until it is done..."
+	stopped=1
+	docker compose -f "$dir/compose.yml" --env-file "$dir/.env" stop
+	in_volume "rm -rf /vol/$new.new; install -d -o postgres -g postgres -m 0700 /vol/$new.new"
+	docker run -d --name "$from" --network none -v "$vol:/var/lib/postgresql" "postgres:$old-alpine" >/dev/null
+	# The password is this start's own: the dump sets the one the superuser had.
+	docker run -d --name "$to" --network none -v "$vol:/vol" -e PGDATA="/vol/$new.new/docker" -e POSTGRES_DB=postgres \
+		-e POSTGRES_USER="$user" -e POSTGRES_PASSWORD="$(gen_hex32)" "$image" >/dev/null
+	for c in "$from" "$to"; do
+		n=0
+		# Over TCP: the server the image runs while it initialises a directory has none.
+		until docker exec "$c" pg_isready -q -h 127.0.0.1 -U "$user"; do
+			n=$((n + 1))
+			[ "$n" -lt 120 ] || exit 1
+			sleep 1
+		done
+	done
+
+	query() { docker exec "$1" psql -XqAt -v ON_ERROR_STOP=1 -U "$user" -d "$2" -c "$3"; }
+	rows="SELECT string_agg(format('%s.%s=%s', schemaname, tablename, (xpath('/row/c/text()', query_to_xml(
+		format('SELECT count(*) AS c FROM %I.%I', schemaname, tablename), false, true, '')))[1]), ' '
+		ORDER BY schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+	# The new server has its superuser already, and the dump would create it again.
+	superuser=$(query "$from" postgres "SELECT format('CREATE ROLE %I;', current_user)")
+	docker exec -u postgres "$from" sh -euc 'umask 077; pg_dumpall -U "$1" -f "/var/lib/postgresql/$2.new/all.sql"' \
+		sh "$user" "$new"
+	docker exec -u postgres "$to" sh -euc 'grep -vxF -e "$2" "/vol/$3.new/all.sql" >"/vol/$3.new/restore.sql"
+		psql -Xq -v ON_ERROR_STOP=1 -U "$1" -d postgres -f "/vol/$3.new/restore.sql" >/dev/null' \
+		sh "$user" "$superuser" "$new"
+	before=$(query "$from" "$database" "$rows")
+	after=$(query "$to" "$database" "$rows")
+	[ "$before" = "$after" ] || exit 1
+	query "$to" "$database" 'ANALYZE'
+
+	docker stop -t 60 "$to" "$from" >/dev/null
+	# A start of the new image on the older data was refused, and left its own directory empty.
+	in_volume "rm /vol/$new.new/all.sql /vol/$new.new/restore.sql
+		[ ! -d /vol/$new ] || rmdir /vol/$new/docker /vol/$new
+		mv /vol/$new.new /vol/$new"
+	finished=1
+	rm -f "$dir/compose.yml.before" "$dir/.env.before"
+	cat <<EOF
+the database is on PostgreSQL $new. The data of $old is still in the volume; once you no longer need it:
+  docker run --rm -v $vol:/vol $image rm -rf /vol/$old
+EOF
+)
+
 cmd_hub() {
 	version=""
 	listen="127.0.0.1:8080"
@@ -1281,9 +1375,16 @@ or re-run this command with --install-docker to have it run that for you."
 
 	mkdir -p "$dir"
 	chmod 0755 "$dir"
+	if [ -f "$dir/compose.yml" ] && [ -f "$dir/.env" ] && [ ! -f "$dir/compose.yml.before" ]; then
+		cp -p "$dir/.env" "$dir/.env.before"
+		cp -p "$dir/compose.yml" "$dir/compose.yml.before"
+	fi
 	write_compose_file "$dir/compose.yml"
 
 	write_hub_env "$dir" "$version" "$listen"
+
+	move_postgres "$dir"
+	rm -f "$dir/compose.yml.before" "$dir/.env.before"
 
 	[ "$with_backup" -eq 0 ] || install_hub_backup "$dir" /etc/systemd/system /etc/machinator
 
@@ -1478,12 +1579,12 @@ write_compose_file() {
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-machinator}
       POSTGRES_USER: ${POSTGRES_USER:-machinator}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    # PostgreSQL 18's image lays data out under a major-version subdirectory of
+    # From 18 on the image lays data out under a major-version subdirectory of
     # /var/lib/postgresql; a volume at .../data, the pre-18 convention, makes it
     # refuse to start.
     volumes:
@@ -1498,7 +1599,7 @@ services:
 
   # Runs to completion on every `up`, and changes nothing that is already right.
   db-role:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     user: postgres
     depends_on:
       db:

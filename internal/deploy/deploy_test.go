@@ -955,7 +955,7 @@ func TestDeployBuildLogOnFailingStep(t *testing.T) {
 func TestDeployGeneratedCompose(t *testing.T) {
 	root := t.TempDir()
 	const databaseID = "0a1b2c3d"
-	const compose = "services:\n  db:\n    image: \"postgres:18-alpine\"\n"
+	const compose = "services:\n  db:\n    image: \"postgres:19-alpine\"\n"
 	spec := model.DeploySpec{
 		ApplicationID:   databaseID,
 		ApplicationName: "db",

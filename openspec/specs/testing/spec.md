@@ -391,9 +391,10 @@ with pays it; at that cost the hash, not the behaviour under test, decided how l
 ### Requirement: Each store-backed test gets a fresh database
 
 Every package that needs a store SHALL get one from `storetest.Open(t)`: a fresh database created for the test
-on a PostgreSQL 18 server and dropped afterwards. The server SHALL be `MACHINATOR_TEST_DATABASE_URL` when set
+on a PostgreSQL 19 server and dropped afterwards. The server SHALL be `MACHINATOR_TEST_DATABASE_URL` when set
 (`make check` sets it to a container of the tree's own), else a Docker container named `machinator-test-postgres`
-that `storetest.Main` starts once and leaves running.
+that `storetest.Main` starts once and leaves running. A container of that name on another image SHALL be refused,
+naming the command that removes it.
 
 #### Scenario: The gate's server
 

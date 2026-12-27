@@ -2,15 +2,15 @@
 
 ## Purpose
 
-The store is PostgreSQL 18 reached through `pgx`, one database per hub, holding every tenant table behind
+The store is PostgreSQL 19 reached through `pgx`, one database per hub, holding every tenant table behind
 row-level security and the migrations that built them. This capability defines the store's tables and columns,
 its secret-handling and foreign-key conventions, and the migrations in the order they apply.
 
 ## Requirements
 
-### Requirement: The store is one PostgreSQL 18 database per hub, migrated in name order under an advisory lock
+### Requirement: The store is one PostgreSQL 19 database per hub, migrated in name order under an advisory lock
 
-The system SHALL use PostgreSQL 18 through `pgx`, one database per hub. Migrations SHALL be embedded SQL files
+The system SHALL use PostgreSQL 19 through `pgx`, one database per hub. Migrations SHALL be embedded SQL files
 under `internal/hub/store/migrations`, applied in name order on open under an advisory lock (so a hub and the
 management CLI never race on the schema), each in its own transaction, and recorded in `schema_migrations`.
 

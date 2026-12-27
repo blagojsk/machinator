@@ -1,7 +1,7 @@
 # Written by machinator: the managed postgresql database orders.
 services:
   db:
-    image: "postgres:18-alpine"
+    image: "postgres:19-alpine"
     container_name: "machinator-db-0a1b2c3d"
     restart: unless-stopped
     environment:
