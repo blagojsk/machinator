@@ -359,7 +359,7 @@ func (d fakeDocker) Containers(context.Context) ([]model.Container, error) {
 		dbState, dbStatus = "exited", "Exited (1) 2 seconds ago"
 	}
 	return []model.Container{
-		{ID: "storefront-db", Name: "storefront-db", Image: "postgres:18", State: dbState, Status: dbStatus,
+		{ID: "storefront-db", Name: "storefront-db", Image: "postgres:19", State: dbState, Status: dbStatus,
 			Labels: map[string]string{
 				"com.docker.compose.project": "storefront",
 				"com.docker.compose.service": "db",
@@ -2980,7 +2980,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("no deploy carried the database's compose file; the agent saw %d deploys", len(deploys))
 	}
 	for _, want := range []string{
-		"image: \"postgres:18-alpine\"",
+		"image: \"postgres:19-alpine\"",
 		"container_name: \"" + model.DatabaseContainer(created.ID) + "\"",
 		"name: \"" + model.DatabaseVolume(created.ID) + "\"",
 		"${MACHINATOR_DATABASE_PASSWORD}",

@@ -10,12 +10,12 @@
 
 services:
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-machinator}
       POSTGRES_USER: ${POSTGRES_USER:-machinator}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    # PostgreSQL 18's image lays data out under a major-version subdirectory of
+    # From 18 on the image lays data out under a major-version subdirectory of
     # /var/lib/postgresql; a volume at .../data, the pre-18 convention, makes it
     # refuse to start.
     volumes:
@@ -30,7 +30,7 @@ services:
 
   # Runs to completion on every `up`, and changes nothing that is already right.
   db-role:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     user: postgres
     depends_on:
       db:
@@ -130,6 +130,10 @@ services:
       MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET: ${MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET:-}
       MACHINATOR_HUB_AGENTAOS_URL: ${MACHINATOR_HUB_AGENTAOS_URL:-}
       MACHINATOR_HUB_PUBLIC_URL: ${MACHINATOR_HUB_PUBLIC_URL:-}
+      MACHINATOR_HUB_OIDC_ISSUER: ${MACHINATOR_HUB_OIDC_ISSUER:-}
+      MACHINATOR_HUB_OIDC_CLIENT_ID: ${MACHINATOR_HUB_OIDC_CLIENT_ID:-}
+      MACHINATOR_HUB_OIDC_CLIENT_SECRET: ${MACHINATOR_HUB_OIDC_CLIENT_SECRET:-}
+      MACHINATOR_HUB_OIDC_SUBJECTS: ${MACHINATOR_HUB_OIDC_SUBJECTS:-}
       MACHINATOR_HUB_INSTALLER_URL: ${MACHINATOR_HUB_INSTALLER_URL:-}
       MACHINATOR_LOG_LEVEL: ${MACHINATOR_LOG_LEVEL:-info}
     ports:

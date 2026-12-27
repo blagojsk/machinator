@@ -234,6 +234,9 @@ type Config struct {
 	// is not a person and is not asked for one.
 	RequireTwoFactor bool
 
+	// SingleSignOn is the issuer people may sign in through, at <PublicURL>/login/oidc; nil leaves it off.
+	SingleSignOn *SingleSignOn
+
 	// Mailer sends an invitation's email; nil means no SMTP server is configured.
 	Mailer Mailer
 	// InvitationEmailsPerDay caps the invitation emails an organization is sent in 24 hours; <= 0 means no cap.
@@ -385,6 +388,7 @@ type Service struct {
 	hosted  bool
 	billing *billing.Billing
 
+	sso              *singleSignOn // nil when no issuer is configured
 	requireTwoFactor bool
 	// The pending sign-ins, in twofactor.go: in memory because there is one hub
 	// process, as the login limiter's counts are. A lock of its own.
@@ -545,6 +549,7 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		pending:                make(map[string]*pendingSignIn),
 		billing:                cfg.Billing,
 		requireTwoFactor:       cfg.RequireTwoFactor,
+		sso:                    newSingleSignOn(cfg.SingleSignOn, cfg.PublicURL, cfg.Clock),
 		log:                    cfg.Logger,
 		now:                    cfg.Clock,
 		offlineAfter:           cfg.OfflineAfter,

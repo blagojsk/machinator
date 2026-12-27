@@ -10,6 +10,12 @@ Earlier: approved 2026-12-11 (owner: "Proposed order (Recommended)", issue #178)
 Split out of `two-factor-and-single-sign-on` on 2026-12-10 (owner's decision): the second factor is now the
 change `two-factor`, which shipped on 2026-12-11, and this change keeps only single sign-on.
 
+Since 2026-12-27 the change `hub-single-sign-on` gives the whole hub one provider, named by its operator, for people
+who already have accounts. What it built is here for this design to revisit: `internal/oidc` exists, with RS256 and
+`client_secret_basic` only; a hub-wide provider holds `GET /login/oidc` and the shared callback, so which of it and
+an organization's provider takes precedence has to be decided here; and the second-factor question is answered for
+the hub-wide case only, where the provider's sign-in stands in for the hub's factor.
+
 ## Why
 
 **What.** OpenID Connect single sign-on configured per organization, which an organization may require of

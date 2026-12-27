@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -668,4 +669,79 @@ func TestInvitations(t *testing.T) {
 			t.Errorf("%d users created, want 1", n)
 		}
 	})
+}
+
+func TestSingleSignOnSessions(t *testing.T) {
+	s, _ := newStore(t)
+	ctx := context.Background()
+	user, _, err := s.CreateUser(ctx, store.NewUser{Email: "you@example.com"})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	tag := store.SingleSignOnTag("https://id.example.com", "subject-1")
+	secret, err := s.CreateSingleSignOnSession(ctx, user.ID, tag, time.Hour, "203.0.113.7", "laptop")
+	if err != nil {
+		t.Fatalf("CreateSingleSignOnSession: %v", err)
+	}
+	password, err := s.CreateSession(ctx, user.ID, time.Hour, "203.0.113.8", "phone")
+	if err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	other := store.SingleSignOnTag("https://id.example.com", "subject-2")
+	prefix := store.SingleSignOnPrefix + tag + "-"
+	random, ok := strings.CutPrefix(secret, prefix)
+	if !ok || len(random) != 64 {
+		t.Fatalf("the secret does not carry %q before 64 characters", prefix)
+	}
+
+	for _, tt := range []struct {
+		name, secret string
+		found        bool
+	}{
+		{"the session", secret, true},
+		{"its prefix removed", random, false},
+		{"the prefix put on a password session", prefix + password, false},
+		{"another tag put in", store.SingleSignOnPrefix + other + "-" + random, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := s.SessionUser(ctx, tt.secret)
+			if tt.found && (err != nil || got.ID != user.ID) {
+				t.Fatalf("SessionUser = %q, %v; want %q", got.ID, err, user.ID)
+			}
+			if !tt.found && !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("SessionUser error = %v, want ErrNotFound", err)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		name, secret, tag string
+	}{
+		{"a single sign-on secret", secret, tag},
+		{"a password secret", password, ""},
+		{"no tag", store.SingleSignOnPrefix + random, ""},
+		{"a short tag", store.SingleSignOnPrefix + "abc-" + random, ""},
+		{"nothing after the tag", prefix, ""},
+	} {
+		t.Run("the tag of "+tt.name, func(t *testing.T) {
+			got, ok := store.SingleSignOnSession(tt.secret)
+			if got != tt.tag || ok != (tt.tag != "") {
+				t.Errorf("SingleSignOnSession = %q, %v; want %q", got, ok, tt.tag)
+			}
+		})
+	}
+
+	listed, err := s.SessionsForUser(ctx, user.ID)
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("SessionsForUser = %d, %v; want both", len(listed), err)
+	}
+	if err := s.DeleteSessionsForUser(ctx, user.ID); err != nil {
+		t.Fatalf("DeleteSessionsForUser: %v", err)
+	}
+	if _, err := s.SessionUser(ctx, secret); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the session outlived sign out everywhere: %v", err)
+	}
+	if _, err := s.CreateSingleSignOnSession(ctx, user.ID, "", time.Hour, "", ""); err == nil {
+		t.Error("a single sign-on session was created with no tag")
+	}
 }

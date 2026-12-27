@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -453,7 +455,7 @@ func insertMembership(ctx context.Context, tx pgx.Tx, inv model.Invitation, user
 // sign-in, for the user's own "sign out everywhere" page; neither is
 // validated here, since both are display text and never a lookup key.
 func (s *Store) CreateSession(ctx context.Context, userID string, ttl time.Duration, ip, userAgent string) (string, error) {
-	return s.createSession(ctx, userID, ttl, ip, userAgent, false)
+	return s.createSession(ctx, userID, ttl, ip, userAgent, "", false)
 }
 
 // CreateSessionWithoutSecondFactor is CreateSession for a password-only
@@ -462,10 +464,11 @@ func (s *Store) CreateSession(ctx context.Context, userID string, ttl time.Durat
 // it either commits first, and ErrTwoFactorEnabled comes back, or waits and
 // then ends the session this one opened.
 func (s *Store) CreateSessionWithoutSecondFactor(ctx context.Context, userID string, ttl time.Duration, ip, userAgent string) (string, error) {
-	return s.createSession(ctx, userID, ttl, ip, userAgent, true)
+	return s.createSession(ctx, userID, ttl, ip, userAgent, "", true)
 }
 
-func (s *Store) createSession(ctx context.Context, userID string, ttl time.Duration, ip, userAgent string, passwordOnly bool) (string, error) {
+func (s *Store) createSession(ctx context.Context, userID string, ttl time.Duration, ip, userAgent, prefix string,
+	passwordOnly bool) (string, error) {
 	if ttl <= 0 {
 		return "", errors.New("store: session needs a lifetime")
 	}
@@ -475,6 +478,7 @@ func (s *Store) createSession(ctx context.Context, userID string, ttl time.Durat
 	if err != nil {
 		return "", err
 	}
+	secret = prefix + secret
 	id, err := s.freeID(ctx, `SELECT COUNT(*) FROM sessions WHERE id = $1`)
 	if err != nil {
 		return "", fmt.Errorf("store: create session: %w", err)
@@ -494,6 +498,41 @@ func (s *Store) createSession(ctx context.Context, userID string, ttl time.Durat
 		return "", ErrTwoFactorEnabled
 	}
 	return secret, nil
+}
+
+// SingleSignOnPrefix starts the secret of a session opened through single sign-on. The stored hash covers it, so a
+// session cannot be given it or lose it afterwards.
+const SingleSignOnPrefix = "sso-"
+
+const singleSignOnTagLength = 16
+
+// SingleSignOnTag names the pin a single sign-on session was opened under: an issuer and a subject.
+func SingleSignOnTag(issuer, subject string) string {
+	sum := sha256.Sum256([]byte(issuer + "\x00" + subject))
+	return hex.EncodeToString(sum[:])[:singleSignOnTagLength]
+}
+
+// SingleSignOnSession returns the tag a single sign-on session's secret carries, and false for any other string.
+func SingleSignOnSession(secret string) (tag string, ok bool) {
+	rest, ok := strings.CutPrefix(secret, SingleSignOnPrefix)
+	if !ok {
+		return "", false
+	}
+	tag, random, ok := strings.Cut(rest, "-")
+	if !ok || len(tag) != singleSignOnTagLength || random == "" {
+		return "", false
+	}
+	return tag, true
+}
+
+// CreateSingleSignOnSession is CreateSession for a sign-in through single sign-on, which no second factor of the
+// user's holds back: the secret carries tag, which must be [SingleSignOnTag]'s.
+func (s *Store) CreateSingleSignOnSession(ctx context.Context, userID, tag string, ttl time.Duration,
+	ip, userAgent string) (string, error) {
+	if len(tag) != singleSignOnTagLength {
+		return "", errors.New("store: single sign-on session needs its pin's tag")
+	}
+	return s.createSession(ctx, userID, ttl, ip, userAgent, SingleSignOnPrefix+tag+"-", false)
 }
 
 // Session is one dashboard sign-in, as a user's own "sign out everywhere"

@@ -55,6 +55,8 @@ type server struct {
 	// sign-in one: a visitor who mistyped a password ten times should still
 	// be able to create the account they were trying to reach.
 	signups *netaccess.RateLimiter
+	// oidc is the window of single sign-on's callback, its own so that neither way in can close the other.
+	oidc    *netaccess.RateLimiter
 	streams *streamLimiter
 	// patterns is every pattern registered on either mux, in order.
 	patterns []string
@@ -96,7 +98,7 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 	if err != nil {
 		return nil, nil, err
 	}
-	templates, err := parseTemplates(svc.Hosted(), svc.OAuthResource() != "", hashes)
+	templates, err := parseTemplates(svc.Hosted(), svc.OAuthResource() != "", svc.SingleSignOnEnabled(), hashes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -106,6 +108,7 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 		templates: templates,
 		limiter:   netaccess.NewRateLimiter(loginRateLimit, loginRateWindow),
 		signups:   netaccess.NewRateLimiter(loginRateLimit, loginRateWindow),
+		oidc:      netaccess.NewRateLimiter(loginRateLimit, loginRateWindow),
 		streams:   newStreamLimiter(),
 	}
 
@@ -127,6 +130,15 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 	mux.HandleFunc("GET /login", s.handleLoginForm)
 	mux.HandleFunc("POST /login", s.handleLogin)
 	mux.HandleFunc("POST /logout", s.handleLogout)
+	if svc.SingleSignOnEnabled() {
+		mux.HandleFunc("GET "+hub.SingleSignOnPath, s.handleSingleSignOnStart)
+		mux.HandleFunc("GET "+hub.SingleSignOnCallbackPath, s.handleSingleSignOnCallback)
+	} else {
+		// Answered explicitly for the reason /signup is, below.
+		for _, path := range []string{hub.SingleSignOnPath, hub.SingleSignOnCallbackPath} {
+			mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) { notFound(w, "page") })
+		}
+	}
 	mux.HandleFunc("GET "+hub.InvitationPath+"{token}", s.handleInviteForm)
 	mux.HandleFunc("POST "+hub.InvitationPath+"{token}", s.handleInvite)
 	mux.HandleFunc("GET /login/two-factor", s.handleTwoFactorForm)

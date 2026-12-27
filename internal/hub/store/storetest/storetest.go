@@ -47,7 +47,7 @@ const (
 	containerName = "machinator-test-postgres"
 	containerHost = "127.0.0.1"
 	containerPort = "55432"
-	image         = "postgres:18-alpine"
+	image         = "postgres:19-alpine"
 	password      = "machinator"
 
 	// serverEnv names a server to use instead of the container.
@@ -223,7 +223,20 @@ func startContainer() error {
 			return fmt.Errorf("docker start: %s: docker run: %s", out, created)
 		}
 	}
-	return nil
+	running, err := docker("inspect", "--format", "{{.Config.Image}}", containerName)
+	if err != nil {
+		return fmt.Errorf("docker inspect: %s", running)
+	}
+	return sameImage(running)
+}
+
+// sameImage refuses a container an earlier version of this file left running: it would answer, on another PostgreSQL.
+func sameImage(running string) error {
+	if running == image {
+		return nil
+	}
+	return fmt.Errorf("container %s runs %s, not %s: remove it with `docker rm -fv %s`",
+		containerName, running, image, containerName)
 }
 
 // waitReady blocks until the server accepts connections, or the timeout.
