@@ -5,7 +5,7 @@ Owner, 2026-11-09: "lets move all quality check away from github and towards loc
 allows it to be merged into master." Then: "we need to make this a standard and all repos should comply it." And:
 "lets do PRs just for the sake of transparency, but no action mintues spent on them".
 
-## Pull requests for transparency, no remote checks
+## Pull requests for transparency, no remote quality checks
 
 - **Every branch has a pull request, for transparency only.** It is opened when the branch is pushed, as a draft while
   the work goes on, and its body carries a `## Purpose` section, the change and the local gate's evidence. Marking it
@@ -13,15 +13,17 @@ allows it to be merged into master." Then: "we need to make this a standard and 
   public repository.
 - **GitHub runs no quality check, only its own security checks**: code scanning, secret scanning, and
   `dependency-review.yml`, which fails a pull request that brings in a package with a known vulnerability. A pull
-  request merges only once they pass too. Dependency review follows GitHub's list of known vulnerabilities, so it may
-  fail with no change of ours: then the package is updated, or the approver names the finding and accepts it. No
-  workflow runs tests, linters or type checks, and none builds on a pull request, a schedule or a push to any branch but
-  master. A repository's workflows are its release (on a push to master, or a version tag pushed by hand) and its deploy
-  dispatches (`standards/docs/deploy.md`), nothing else.
+  request merges only once they have passed too: whoever asks for the green light reads them first, at that commit, and
+  names any that failed or still runs. Dependency review follows GitHub's list of known vulnerabilities, so it may fail
+  with no change of ours: then the package is updated, or the approver names the finding and accepts it. No workflow
+  runs tests, linters or type checks, and none builds on a pull request, a schedule or a push to any branch but master.
+  A repository's workflows are this one, its release (on a push to master, or a version tag pushed by hand) and its
+  deploy dispatches (`standards/docs/deploy.md`), nothing else.
 - **No Dependabot version updates**: each would be a pull request nobody's gate ran on. GitHub opens one only for a
   package with a known vulnerability and a fixed version, and it goes through the gate and the approver like any other
-  branch. A dependency update is a branch like any other, and the local gate's vulnerability checks (`govulncheck`, `npm
-  audit` and the like) are what notice one is due.
+  branch. Its commit is a `build`, which releases nothing: it ships with the next release, or gets a `fix(deps)` commit
+  when that cannot wait. A dependency update is a branch like any other, and the local gate's vulnerability checks
+  (`govulncheck`, `npm audit` and the like) are what notice one is due.
 
 ## When builds, tests and reviews run
 
