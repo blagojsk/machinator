@@ -1,45 +1,27 @@
 #!/usr/bin/env bash
 # Checks what no build would notice in the website: what Cloudflare publishes, its redirects and its headers.
 #   check-site.sh [root]
-# But for blank lines and lines that are only a comment, wrangler.jsonc, site/_redirects and site/_headers are, word for
-# word, what openspec/specs/website/spec.md says; the two pages they serve are there.
+# openspec/specs/website/spec.md holds the text of wrangler.jsonc, site/_redirects and site/_headers, each in a code
+# block named after its file. A file is that text, plus blank lines and comment lines (`//` in the first, `#` in the
+# others). The two pages the rules serve are there.
 set -euo pipefail
 
 cd "${1:-.}"
+spec=openspec/specs/website/spec.md
 errs=0
 bad() { echo "check-site: $1" >&2; errs=1; }
 
-# same <file> <comment mark>: standard input is what the file must hold.
+# same <file> <comment mark>
 same() {
   local want have
-  want=$(cat)
+  want=$(awk -v open="\`\`\`$1" '$0 == "```" { on = 0 } on; $0 == open { on = 1 }' "$spec")
+  [ -n "$want" ] || { bad "$spec holds no code block named $1"; return; }
   have=$(grep -vE "^[[:space:]]*($2|\$)" "$1") || true
-  [ "$have" = "$want" ] || bad "$1 does not hold what openspec/specs/website/spec.md says"
+  [ "$have" = "$want" ] || bad "$1 does not hold what $spec says"
 }
-
-same wrangler.jsonc // <<'END'
-{
-  "name": "machinator-io",
-  "compatibility_date": "2026-12-16",
-  "assets": {
-    "directory": "./site",
-    "not_found_handling": "404-page"
-  }
-}
-END
-
-same site/_redirects '#' <<'END'
-/ /soon 200
-/index.html / 302
-END
-
-same site/_headers '#' <<'END'
-/*
-  X-Content-Type-Options: nosniff
-  Referrer-Policy: strict-origin-when-cross-origin
-  Content-Security-Policy: default-src 'self'; style-src 'self' fonts.googleapis.com; font-src fonts.gstatic.com
-  Content-Security-Policy: base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'
-END
+same wrangler.jsonc //
+same site/_redirects '#'
+same site/_headers '#'
 
 for page in soon.html 404.html; do
   [ -s "site/$page" ] || bad "site/$page is missing or empty"

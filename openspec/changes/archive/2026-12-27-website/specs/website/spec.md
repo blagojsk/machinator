@@ -3,10 +3,9 @@
 ### Requirement: The website is the files in `site/`, published as they stand
 
 The website, https://machinator.io, SHALL be the files in `site/`, served by a Cloudflare Worker of static assets with
-no build step. The root `wrangler.jsonc` SHALL hold this, and nothing else but blank lines and lines that are only a
-comment. The compatibility date changes here and there together:
+no build step. The root `wrangler.jsonc` SHALL hold this, and nothing else but blank lines and `//` comment lines:
 
-```
+```wrangler.jsonc
 {
   "name": "machinator-io",
   "compatibility_date": "2026-12-16",
@@ -33,8 +32,15 @@ policy blocks both.
 
 ### Requirement: The root serves the coming-soon page
 
-`site/_redirects` SHALL hold two rules and no other: `/ /soon 200`, which rewrites the root and leaves the address at
-`/`, and `/index.html / 302`. The page SHALL carry no form; its one link is the contact address.
+`site/_redirects` SHALL hold these two rules, and nothing else but blank lines and `#` comment lines. The first
+rewrites the root and leaves the address at `/`:
+
+```site/_redirects
+/ /soon 200
+/index.html / 302
+```
+
+The page SHALL carry no form; its one link is the contact address.
 
 #### Scenario: A visitor opens the website
 
@@ -48,9 +54,9 @@ policy blocks both.
 
 ### Requirement: Every page is served with the security headers
 
-`site/_headers` SHALL hold these headers for every path, and no other:
+`site/_headers` SHALL hold these headers for every path, and nothing else but blank lines and `#` comment lines:
 
-```
+```site/_headers
 /*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
@@ -73,9 +79,9 @@ only, not from a `data:` address.
 
 ### Requirement: The gate checks what the website publishes
 
-`make site-check`, part of `make quick`, SHALL fail when `wrangler.jsonc`, `site/_redirects` or `site/_headers` holds
-anything but, word for word, what this spec says, blank lines and lines that are only a comment, or when `soon.html`
-or `404.html` is missing or empty.
+`make site-check`, part of `make quick`, SHALL read the three code blocks above from this file and fail when
+`wrangler.jsonc`, `site/_redirects` or `site/_headers` differs from its block, or when `soon.html` or `404.html` is
+missing or empty. So a change to one of the three is made there and here, in one commit.
 
 #### Scenario: A policy line is lost
 

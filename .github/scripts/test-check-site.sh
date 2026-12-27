@@ -6,6 +6,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+spec=openspec/specs/website/spec.md
 pass=0
 fail=0
 
@@ -14,6 +15,7 @@ check() {
   local name=$1 file=$2 edit=$3 want_rc=$4 want_err=${5:-} rc=0 ok=yes
   rm -rf "$work/copy" && mkdir "$work/copy"
   cp -R "$root/site" "$root/wrangler.jsonc" "$work/copy/"
+  mkdir -p "$work/copy/$(dirname "$spec")" && cp "$root/$spec" "$work/copy/$spec"
   if [ "$file" != - ]; then
     perl -0pi -e "$edit" "$work/copy/$file"
     if [ -e "$root/$file" ] && cmp -s "$root/$file" "$work/copy/$file"; then ok=no; fi
@@ -44,6 +46,8 @@ check "a policy line removed fails" site/_headers 's/^.*base-uri.*\n//m' 1 _head
 check "another origin allowed fails" site/_headers "s/default-src 'self'/default-src */" 1 _headers
 check "headers on one path only fail" site/_headers 's|^/\*|/soon|m' 1 _headers
 check "a header the spec does not name fails" site/_headers 's|\z|  X-Other: y\n|' 1 _headers
+check "a spec that says something else fails" "$spec" 's|^/index.html / 302\n||m' 1 _redirects
+check "a spec without the block fails" "$spec" 's/^```site\/_headers$/```/m' 1 "no code block named site/_headers"
 check "an empty coming-soon page fails" site/soon.html 's/.*//s' 1 soon.html
 check "an empty 404 page fails" site/404.html 's/.*//s' 1 404.html
 
