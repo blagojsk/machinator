@@ -12,7 +12,8 @@ a message that begins `hub: refusing to start` and names the variable, when:
    the path, never the content);
 3. the issuer is not an absolute `https` URL (`http` only for a loopback host), or carries user information, a query or
    a fragment (the message does not repeat the value);
-4. `MACHINATOR_HUB_PUBLIC_URL` is unset: the redirect URI `<public URL>/login/oidc/callback` is built from it;
+4. `MACHINATOR_HUB_PUBLIC_URL` is unset, or is not an absolute `http` or `https` URL without user information, query
+   and fragment: the redirect URI `<public URL>/login/oidc/callback` is built from it;
 5. a subjects entry has no `=` or an empty side, or an email or a subject is repeated;
 6. `--hosted` is on.
 

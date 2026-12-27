@@ -64,6 +64,11 @@ func (a singleSignOnArgs) resolve(publicURL string, hosted bool) (*hub.SingleSig
 	if publicURL == "" {
 		return nil, hubRefusal("%s needs MACHINATOR_HUB_PUBLIC_URL: the redirect URI is built from it", oidcIssuerEnv)
 	}
+	// Only here: the example files' placeholder would otherwise reach the issuer as a redirect URI it refuses.
+	if !validPublicURL(publicURL) {
+		return nil, hubRefusal("MACHINATOR_HUB_PUBLIC_URL must be an http or https URL with no user, query or fragment "+
+			"when %s is set", oidcIssuerEnv)
+	}
 	if hosted {
 		return nil, hubRefusal("%s cannot be set with --hosted", oidcIssuerEnv)
 	}
@@ -83,9 +88,20 @@ func (a singleSignOnArgs) resolve(publicURL string, hosted bool) (*hub.SingleSig
 	return &hub.SingleSignOn{Issuer: issuer, ClientID: clientID, ClientSecret: secret, Subjects: pins}, nil
 }
 
-func validIssuer(raw string) bool {
+func validPublicURL(raw string) bool {
+	u, ok := plainURL(raw)
+	return ok && (u.Scheme == "https" || u.Scheme == "http")
+}
+
+// plainURL parses an absolute URL that has no user, query or fragment.
+func plainURL(raw string) (*url.URL, bool) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
+	return u, err == nil && u.Host != "" && u.User == nil && !strings.ContainsAny(raw, "?#")
+}
+
+func validIssuer(raw string) bool {
+	u, ok := plainURL(raw)
+	if !ok {
 		return false
 	}
 	ip := net.ParseIP(u.Hostname())
