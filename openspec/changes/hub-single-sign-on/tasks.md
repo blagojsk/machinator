@@ -50,7 +50,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
 - [x] 8.8 The whole system (`internal/e2e/singlesignon_test.go`): a consent request started signed-out comes back
       through the test issuer to the consent page, on a hub that requires a second factor and a user with none; an
       unpinned subject ends on the 403 page and stays signed out. Verified in `make check`.
-- [ ] 8.9 Deploy files and docs: the variables in `deploy/hub.env.example`, `deploy/compose.yml` and its copy in
+- [x] 8.9 Deploy files and docs: the variables in `deploy/hub.env.example`, `deploy/compose.yml` and its copy in
       `deploy/install.sh`, `deploy/compose.env.example`; in `README.md` the five rows and a "Single sign-on"
       section (redirect URI, finding subjects, the second factor, outbound HTTPS, the provider being down, rolling
       back). Verified by `make install-check`, a test naming the variables in the files, and `make quick`.

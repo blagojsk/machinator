@@ -167,3 +167,28 @@ func TestHubStartsWithSingleSignOnSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployFilesNameTheSingleSignOnVariables(t *testing.T) {
+	all := []string{oidcIssuerEnv, oidcClientIDEnv, oidcSecretEnv, oidcSubjectsEnv}
+	tests := []struct {
+		file, line string // the line each variable has, with NAME in its place
+		names      []string
+	}{
+		{"hub.env.example", "# NAME=", append([]string{oidcSecretFileEnv}, all...)},
+		{"compose.env.example", "NAME=\n", all},
+		{"compose.yml", "      NAME: ${NAME:-}\n", all},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			data, err := os.ReadFile("../../deploy/" + tt.file)
+			if err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			for _, name := range tt.names {
+				if want := "\n" + strings.ReplaceAll(tt.line, "NAME", name); !strings.Contains("\n"+string(data), want) {
+					t.Errorf("deploy/%s lacks %q", tt.file, want)
+				}
+			}
+		})
+	}
+}

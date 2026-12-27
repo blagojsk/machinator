@@ -1127,7 +1127,12 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 | `MACHINATOR_HUB_PUBLIC_URL` | unset | this hub's own externally reachable URL; required to provision a cloud server (baked into its cloud-init) and to open a checkout (the payment provider's webhook callback) |
 | `MACHINATOR_HUB_INSTALLER_URL` | the released `install.sh` | where cloud-init fetches the installer from |
 | `MACHINATOR_HUB_ALLOW_BYPASSRLS` | unset | `1` to start as a superuser or `BYPASSRLS` role anyway; development only |
-| `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | unset | `1` makes a second factor (TOTP) mandatory for every dashboard sign-in, the platform operator included; needs `MACHINATOR_SECRETS_KEY`, and the hub refuses to start without it. API tokens and MCP are not affected. Only `1`, `0` or empty are accepted; any other value (`true`, `yes`) stops the hub at start. A locked-out person is let back in with `machinator user reset-two-factor --email <e>`, run on the hub's host |
+| `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | unset | `1` makes a second factor (TOTP) mandatory for every dashboard sign-in, the platform operator included, except a [single sign-on](#single-sign-on) one; needs `MACHINATOR_SECRETS_KEY`, and the hub refuses to start without it. API tokens and MCP are not affected. Only `1`, `0` or empty are accepted; any other value (`true`, `yes`) stops the hub at start. A locked-out person is let back in with `machinator user reset-two-factor --email <e>`, run on the hub's host |
+| `MACHINATOR_HUB_OIDC_ISSUER` | unset | the OpenID Connect issuer people may sign in through; unset leaves [single sign-on](#single-sign-on) off. Flag `--oidc-issuer` |
+| `MACHINATOR_HUB_OIDC_CLIENT_ID` | unset | the client id registered at the issuer. Flag `--oidc-client-id` |
+| `MACHINATOR_HUB_OIDC_CLIENT_SECRET_FILE` | unset | a file holding the client secret, read once at start. Flag `--oidc-client-secret-file` |
+| `MACHINATOR_HUB_OIDC_CLIENT_SECRET` | unset | the client secret itself, in place of the file; it has no flag |
+| `MACHINATOR_HUB_OIDC_SUBJECTS` | unset | comma-separated `email=subject` pairs: who may sign in through the issuer, and as whom. Flag `--oidc-subjects` |
 | `MACHINATOR_HUB_HOSTED` | unset | `1` runs the hosted mode: sign-up, plans, billing, the provider webhook |
 | `MACHINATOR_HUB_PAYMENTS_PROVIDER` | empty | `agentaos`; empty leaves the hosted mode without checkout |
 | `MACHINATOR_HUB_AGENTAOS_KEY` | empty | provider API key; never logged |
@@ -1174,9 +1179,9 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 ### Two-factor sign-in: letting a locked-out person back in
 
 A person enrols an authenticator app at `/settings/security`; with `MACHINATOR_HUB_REQUIRE_TWO_FACTOR=1` nobody
-signs in to the dashboard without one. API tokens, the MCP endpoint and host tokens never ask for it. An owner can
-reset a member of their own organization from the same page, but not someone who belongs to another organization
-too, and not the platform operator. For anyone else locked out, the only owner included, the way back in is on the
+signs in to the dashboard without one, except through [single sign-on](#single-sign-on). API tokens, the MCP
+endpoint and host tokens never ask for it. An owner can reset a member of their own organization from the same page,
+but not someone who belongs to another organization too, and not the platform operator. For anyone else locked out, the only owner included, the way back in is on the
 hub's host, run as the hub's user and with the owner's yes, since it ends every session that person has:
 
 ```bash
@@ -1185,6 +1190,46 @@ docker compose -f /opt/machinator/compose.yml exec hub machinator user reset-two
 
 It prints `second factor reset for <email>`, or says the person had none, and records an action event. With the
 requirement on, that person is taken to enrol again at their next sign-in.
+
+### Single sign-on
+
+A self-hosted hub can sign people in through one OpenID Connect provider that you name. The sign-in page then has a
+link, `Sign in with single sign-on`. It is for people who already have an account: the provider creates no user and
+no membership, and a `--hosted` hub refuses to start with one configured.
+
+**Setting it up.**
+
+1. Register a confidential client at the provider with the redirect URI `<public URL>/login/oidc/callback`, the
+   authorization code flow, `client_secret_basic` and RS256-signed ID tokens.
+2. Set `MACHINATOR_HUB_PUBLIC_URL`, `MACHINATOR_HUB_OIDC_ISSUER` (exactly as the provider states it),
+   `MACHINATOR_HUB_OIDC_CLIENT_ID` and `MACHINATOR_HUB_OIDC_CLIENT_SECRET_FILE` (or
+   `MACHINATOR_HUB_OIDC_CLIENT_SECRET`), and restart the hub. The Compose file passes the secret variable, not a
+   file. The hub's host must reach the issuer over HTTPS. Nothing is opened inward.
+3. Each person uses the link once. The hub refuses and shows their subject, which is also in the hub's log beside
+   the email the provider claims for them.
+4. Add `email=subject` for each, comma-separated, to `MACHINATOR_HUB_OIDC_SUBJECTS`, and restart.
+
+The subject is what decides who somebody is: the provider's email claim is never looked up. A subject that holds a
+comma, or begins or ends with a space, cannot be pinned. The platform operator is pinned like anyone else.
+
+**The second factor.** A sign-in through the provider is not asked for this hub's code, whether or not the person has
+one and whether or not the hub requires one: the provider's sign-in stands in for it. So whoever controls the
+provider can sign in as any pinned person. A password sign-in is unchanged.
+
+**Ending it.** The session lasts 30 days like any other. Removing a pin, pinning the email to another subject,
+changing the issuer or turning the provider off ends the sessions made under the old setting at their next request.
+Subjects belong to one issuer, so a new issuer needs new pins. It does not end an MCP grant consented to in such a
+session: that is an API token and stays until it is revoked. The person who consented, or an owner or admin of the
+organization, revokes it at `/settings/tokens`; whoever runs the hub can with `machinator token revoke ID`.
+
+**When the provider is down.** Passwords keep working and sessions already open stay open. The link answers
+`single sign-on is unavailable; sign in with your password`, or, for up to an hour after the hub last read the
+provider's settings, sends the browser to a provider that does not answer.
+
+**Rolling back to an earlier release.** There is nothing in the database to undo. An earlier release ignores the
+variables but refuses the `--oidc-` flags, so drop those first. To it a single sign-on session is an ordinary one:
+with the second factor required it ends the session of a person who has none and keeps the others until they expire.
+To be strict, have the pinned people use "sign out everywhere" at `/settings/sessions` before rolling back.
 
 ## Hosted mode
 
