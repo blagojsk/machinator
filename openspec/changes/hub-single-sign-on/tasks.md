@@ -54,7 +54,7 @@ Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go
       `deploy/install.sh`, `deploy/compose.env.example`; in `README.md` the five rows and a "Single sign-on"
       section (redirect URI, finding subjects, the second factor, outbound HTTPS, the provider being down, rolling
       back). Verified by `make install-check`, a test naming the variables in the files, and `make quick`.
-- [ ] 8.10 The deferred change `single-sign-on`: a paragraph under `## Status` saying what now exists:
+- [x] 8.10 The deferred change `single-sign-on`: a paragraph under `## Status` saying what now exists:
       `internal/oidc` with RS256 only, a hub-wide provider whose precedence over an organization's has to be
       decided there, and a second-factor answer for the hub-wide case only. Verified by `openspec validate`.
 - [ ] 8.11 Browser drive on a scratch database. Start the issuer with
