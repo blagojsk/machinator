@@ -13,7 +13,7 @@ import (
 const hubMigrateLockTimeout = 10 * time.Second
 
 // runHubMigrate is `machinator hub migrate`: the migrations this binary carries, applied before it replaces the one
-// that runs. It has no time limit, because a migration may be long and stopping one half way only undoes it.
+// that runs. Only the wait for a table is limited: a migration may be long, and stopping one half way only undoes it.
 func runHubMigrate(ctx context.Context, e env, args []string) error {
 	fs := newFlagSet(e.stderr, "hub migrate", "[flags]")
 	dsn := databaseFlag(fs)

@@ -308,6 +308,12 @@ keep applying pending migrations when it starts, for installs that do not deploy
 - **WHEN** `machinator hub migrate` is given a superuser's URL
 - **THEN** it exits non-zero, says to use the hub's own role, and nothing is applied
 
+#### Scenario: The connection is lost while a migration commits
+
+- **WHEN** the connection ends before the answer to a migration's commit arrives
+- **THEN** the command exits non-zero, names that migration and says it may have been applied all the same
+- **AND** a later run applies it only if it was not
+
 #### Scenario: Nothing is pending
 
 - **WHEN** `machinator hub migrate` runs against a schema that is current

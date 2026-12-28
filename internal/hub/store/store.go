@@ -295,7 +295,8 @@ func (s *Store) applyMigration(ctx context.Context, conn *pgxpool.Conn, name, bo
 		return fmt.Errorf("store: record migration %s: %w", name, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: commit migration %s: %w", name, err)
+		// A connection lost here may have been lost after the commit; a run after it reads the answer in the ledger.
+		return fmt.Errorf("store: commit migration %s, which may have been applied all the same: %w", name, err)
 	}
 	return nil
 }

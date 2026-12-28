@@ -89,3 +89,32 @@ func TestMigrateWaitsForAnotherRun(t *testing.T) {
 		t.Fatalf("Migrate after the other run: %v", err)
 	}
 }
+
+func TestMigrateSaysACommitMayHaveHeld(t *testing.T) {
+	dsn := storetest.DSN(t)
+	conn, err := pgx.Connect(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	// The trigger runs at the commit, so the connection ends while the runner waits for its answer.
+	if _, err := conn.Exec(context.Background(), `
+		CREATE TABLE schema_migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL);
+		CREATE FUNCTION hang_up() RETURNS trigger LANGUAGE plpgsql AS
+			$$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NULL; END $$;
+		CREATE CONSTRAINT TRIGGER hang_up AFTER INSERT ON schema_migrations
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hang_up()`); err != nil {
+		t.Fatalf("set up the trigger: %v", err)
+	}
+	var applied []string
+	err = store.Migrate(context.Background(), dsn, store.MigrateOptions{
+		Applied:           func(name string) { applied = append(applied, name) },
+		AllowInsecureRole: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "001_initial.sql, which may have been applied all the same") {
+		t.Errorf("Migrate = %v, want it to say the first migration may have been applied", err)
+	}
+	if len(applied) != 0 {
+		t.Errorf("applied %v, want none reported", applied)
+	}
+}
