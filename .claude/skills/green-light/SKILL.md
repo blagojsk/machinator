@@ -12,14 +12,14 @@ session works in. `R=$(gh api repos/{owner}/{repo} --jq .full_name)`. The rules 
    commit than the last gate or review, a failed gate, an open finding) and stop.
 2. `gh pr ready <pr> -R "$R"` (where GitHub's GraphQL is unavailable, skip it: the ask is still made with what
    `pr-record.sh ready` printed), then put the ask `ready` printed to an approver in chat, with the deferred nits, any
-   rejected findings and the version the merge would release (`"$S/next-version.sh" --at <full-sha>` with the flags
-   the release workflow passes, once for each prefix it releases; exit 3 with nothing printed: none). Also name
-   every security check of GitHub's that failed or still runs at that commit (`gh pr checks <pr> -R "$R"`). One green
-   light covers this branch at this commit only. A pull request that changes the approvers or a rule file (`CLAUDE.md`,
-   `.claude/rules/`), a doc under `standards/docs/`, a script under `standards/scripts/` or a skill under
-   `.claude/skills/` takes only the owner's yes, in chat (`.claude/rules/core.md`). Asked by email instead, it goes to
-   an approver as `.claude/rules/core.md`
-   says: the ask `ready` printed and a new one-time code, the code recorded on the pull request with the ask.
+   rejected findings and the version the merge would release (`"$S/next-version.sh" --at <full-sha>` with the flags the
+   release workflow passes, once for each prefix it releases; exit 3 with nothing printed: none). Also name every
+   security check of GitHub's that failed or still runs at that commit (`gh api
+   "repos/$R/commits/<full-sha>/check-runs"`). One green light covers this branch at this commit only. A pull request
+   that changes the approvers or a rule file (`CLAUDE.md`, `.claude/rules/`), a doc under `standards/docs/`, a script
+   under `standards/scripts/` or a skill under `.claude/skills/` takes only the owner's yes, in chat
+   (`.claude/rules/core.md`). Asked by email instead, it goes to an approver as `.claude/rules/core.md` says: the ask
+   `ready` printed and a new one-time code, the code recorded on the pull request with the ask.
 3. Only after an approver's explicit yes for that commit (`.claude/rules/core.md`), first
    `"$S/pr-record.sh" "$R" <pr> greenlight <full-sha> "<the approver's words, verbatim>" --by <approver>
    --via <chat|email message id>`, then

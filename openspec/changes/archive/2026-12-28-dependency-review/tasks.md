@@ -5,3 +5,5 @@
 - [x] 1.2 It fails on a package that only the tests use. Verified with the same file in `blagojsk/payments`, on a draft
       that added commons-text 1.9 in test scope.
 - [x] 1.3 `.claude/rules/gates.md`, `.claude/rules/core.md` and the `green-light` skill name the security checks.
+      Verified by reading them against the workflow and the release specification.
+- [x] 1.4 The ritual: `make check` on the branch, then `openspec validate --all --strict`.

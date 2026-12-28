@@ -35,8 +35,8 @@ the change and the gate's evidence (owner, 2026-11-09).
 
 `dependency-review.yml` SHALL run on every pull request with no permission but to read the repository, and SHALL fail
 one that brings in a package with a known vulnerability, whether the product, the tests or the build use it. It is a
-security check of GitHub's, not a quality gate, and it stands beside code scanning and secret scanning. A branch SHALL merge only
-once these checks have passed at that commit, or the owner has accepted a finding by name.
+security check of GitHub's, not a quality gate, and it stands beside code scanning and secret scanning. A branch SHALL
+merge only once these checks have passed at that commit, or the owner has accepted a finding by name.
 
 #### Scenario: A vulnerable package
 
