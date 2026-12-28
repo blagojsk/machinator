@@ -387,7 +387,9 @@ Give it the URL the hub itself uses: what a migration creates belongs to the rol
 refused, as at the hub's start. The old hub keeps running meanwhile, on the new schema until it is replaced, so take a
 dump first. The command waits for a hub that is migrating at that moment, but a migration that waits more than 10
 seconds for a table fails, because the running hub's queries queue behind it: do not run it during a dump, and run it
-again if it fails that way. It goes on from the migration that failed.
+again if it fails that way. It goes on from the migration that failed. When the connection is lost during a commit, no
+"applied" line is printed and the error names the migration: the table `schema_migrations` says whether it was applied,
+and another run applies it only if it was not.
 
 ### Going back to an older release
 

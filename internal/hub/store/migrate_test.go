@@ -90,7 +90,7 @@ func TestMigrateWaitsForAnotherRun(t *testing.T) {
 	}
 }
 
-func TestMigrateSaysACommitMayHaveHeld(t *testing.T) {
+func TestMigrateSaysWhereAFailedCommitIsAnswered(t *testing.T) {
 	dsn := storetest.DSN(t)
 	conn, err := pgx.Connect(context.Background(), dsn)
 	if err != nil {
@@ -111,8 +111,8 @@ func TestMigrateSaysACommitMayHaveHeld(t *testing.T) {
 		Applied:           func(name string) { applied = append(applied, name) },
 		AllowInsecureRole: true,
 	})
-	if err == nil || !strings.Contains(err.Error(), "001_initial.sql, which may have been applied all the same") {
-		t.Errorf("Migrate = %v, want it to say the first migration may have been applied", err)
+	if err == nil || !strings.Contains(err.Error(), "001_initial.sql (schema_migrations says whether it was applied)") {
+		t.Errorf("Migrate = %v, want it to say where the answer is", err)
 	}
 	if len(applied) != 0 {
 		t.Errorf("applied %v, want none reported", applied)
