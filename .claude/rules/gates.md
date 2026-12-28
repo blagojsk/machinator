@@ -156,7 +156,7 @@ Fable access, say) blocks the green light request; say so by name.
 - **GitHub's security checks are read again right before the merge**, at that commit: `dependency-review` and code
   scanning are there and every check concluded `success`, or failed only on findings it lists and the approver accepted
   by name. A check that is missing, still runs or ended any other way has not passed and cannot be accepted: wait for
-  one that still runs, and start any other again.
+  one that still runs, ask about a finding nobody accepted yet, and start any other again.
   `pr-record.sh` and `pr-merge.sh` do not read them.
 - **One green light covers one branch at one commit.** A new commit on the branch needs a new one; there is no standing
   permission to merge.

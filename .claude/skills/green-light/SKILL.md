@@ -23,9 +23,10 @@ session works in. `R=$(gh api repos/{owner}/{repo} --jq .full_name)`. The rules 
 3. Only after an approver's explicit yes for that commit (`.claude/rules/core.md`), read the security checks of step 2
    again. `dependency-review` and code scanning (`CodeQL`, read once every `Analyze` run has ended) must both be there,
    and every check must have concluded `success`. One exception: a check that failed on findings it lists, when the
-   approver accepted each of them by name. Wait for a check that still runs. One that is missing, or that ended with
-   neither `success` nor such an accepted failure, is started again, waited for and read again, a failure that lists no
-   finding included. Stop and report whatever still does not pass. Only when all of them pass, first
+   approver accepted each of them by name. Wait for a check that still runs. A listed finding nobody accepted goes
+   back to the approver. Any other check that is missing or did not end with `success`, a failure that lists no finding
+   included, is started again, waited for and read again. Stop and report whatever still does not pass. Once every check
+   has passed or is accepted, first
    `"$S/pr-record.sh" "$R" <pr> greenlight <full-sha> "<the approver's words, verbatim>" --by <approver> --via
    <chat|email message id>`, and after it `gh pr merge <pr> -R "$R" --merge --match-head-commit <full-sha>
    --delete-branch`, or, where `gh pr merge` cannot run, `"$S/pr-merge.sh" "$R" <pr> <full-sha>`. Then remove the local
