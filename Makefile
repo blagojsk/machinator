@@ -17,7 +17,7 @@ SLOT := $(shell printf '%s' "$(CURDIR)" | cksum | awk '{print $$1 % 900}')
 TEST_PG := machinator-gate-pg-$(SLOT)
 TEST_PG_PORT := $(shell echo $$((32000 + $(SLOT))))
 
-# Every gate, as nothing runs on GitHub but the release build:
+# Every gate, as GitHub runs only the release build and its own security checks:
 # `mkdir -p logs && make check > logs/check.log 2>&1`, in the background.
 # The quick checks run first, outside the gate lock.
 check: quick
