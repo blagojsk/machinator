@@ -1,6 +1,11 @@
+## RENAMED Requirements
+
+- FROM: `### Requirement: The fleet overview page shows every host with its discovered application count`
+- TO: `### Requirement: The fleet overview page shows every host with its application count`
+
 ## MODIFIED Requirements
 
-### Requirement: The fleet overview page shows every host with its discovered application count
+### Requirement: The fleet overview page shows every host with its application count
 
 The fleet overview (`/`) SHALL list every host as a row carrying the number of applications its host page lists: the
 ones machinator deployed there that the viewer reaches, and the discovered ones. The number SHALL be read for every

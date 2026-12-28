@@ -329,8 +329,9 @@ piece is reported as absence, never as an error, exactly as it is for the agent.
 A host another deployment tool already runs containers on shows that tool's applications, not bare containers,
 read from whatever labels it already leaves behind — Docker Compose's own project label by default, or a custom
 one set with `--app-labels`. An application that runs as a systemd service is listed once the hub is told which services
-are applications, since a backup is a service too: `--app-units 'shop-*.service,billing.service'`, on the hub, for
-every host.
+are applications, since a backup is a service too: `--app-units shop-api.service,billing.service`, on the hub, for
+every host. A name may be a glob, which takes in everything it matches: `shop-*.service` would list
+`shop-backup.service` as an application that is down between its runs.
 
 ### AI agents
 
@@ -1141,7 +1142,7 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 | `MACHINATOR_HUB_TRUSTED_PROXIES` | empty | CIDRs (comma-separated) of reverse proxies trusted to set `X-Forwarded-For` |
 | `MACHINATOR_HUB_PUBLIC_URL` | unset | this hub's own externally reachable URL; required to provision a cloud server (baked into its cloud-init) and to open a checkout (the payment provider's webhook callback) |
 | `MACHINATOR_HUB_INSTALLER_URL` | the released `install.sh` | where cloud-init fetches the installer from |
-| `MACHINATOR_HUB_APP_UNITS` | unset | globs of the systemd services listed as applications, e.g. `shop-*.service` |
+| `MACHINATOR_HUB_APP_UNITS` | unset | the systemd services listed as applications, by name or glob, e.g. `shop-api.service,billing.service` |
 | `MACHINATOR_HUB_ALLOW_BYPASSRLS` | unset | `1` to start as a superuser or `BYPASSRLS` role anyway; development only |
 | `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | unset | `1` makes a second factor (TOTP) mandatory for every dashboard sign-in, the platform operator included, except a [single sign-on](#single-sign-on) one; needs `MACHINATOR_SECRETS_KEY`, and the hub refuses to start without it. API tokens and MCP are not affected. Only `1`, `0` or empty are accepted; any other value (`true`, `yes`) stops the hub at start. A locked-out person is let back in with `machinator user reset-two-factor --email <e>`, run on the hub's host |
 | `MACHINATOR_HUB_OIDC_ISSUER` | unset | the OpenID Connect issuer people may sign in through; unset leaves [single sign-on](#single-sign-on) off. Flag `--oidc-issuer` |

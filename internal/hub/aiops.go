@@ -208,7 +208,11 @@ func (s *Service) FleetOverview(ctx context.Context, p model.Principal) (FleetOv
 	if err != nil {
 		return FleetOverview{}, err
 	}
-	discovered, err := s.discoverOnHosts(ctx, org, hosts)
+	apps, err := org.ListApplications(ctx, store.ApplicationFilter{})
+	if err != nil {
+		return FleetOverview{}, err
+	}
+	discovered, err := s.discoverOnHosts(ctx, org, hosts, apps)
 	if err != nil {
 		return FleetOverview{}, err
 	}

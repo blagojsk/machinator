@@ -2,8 +2,10 @@ package hub
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/blagojsk/machinator/internal/model"
 )
@@ -317,12 +319,14 @@ func TestUnitHealth(t *testing.T) {
 		"activating": model.ApplicationDegraded, "deactivating": model.ApplicationDegraded,
 		"maintenance": model.ApplicationDegraded, "failed": model.ApplicationDown, "inactive": model.ApplicationDown,
 	} {
-		if got := unitHealth(model.Unit{ActiveState: state}, false); got != want {
-			t.Errorf("%s: health = %s, want %s", state, got, want)
-		}
-		if got := unitHealth(model.Unit{ActiveState: state}, true); got != model.ApplicationUnknown {
-			t.Errorf("%s on an offline host: health = %s, want unknown", state, got)
-		}
+		t.Run(state, func(t *testing.T) {
+			if got := unitHealth(model.Unit{ActiveState: state}, false); got != want {
+				t.Errorf("health = %s, want %s", got, want)
+			}
+			if got := unitHealth(model.Unit{ActiveState: state}, true); got != model.ApplicationUnknown {
+				t.Errorf("on an offline host: health = %s, want unknown", got)
+			}
+		})
 	}
 }
 
@@ -381,9 +385,75 @@ func TestOverviewCountsWhatTheHostLists(t *testing.T) {
 		p    model.Principal
 		want int
 	}{"every project": {p, 3}, "no project": {limited, 2}} {
-		counts, err := f.ApplicationCounts(ctx, tt.p, hosts)
-		if err != nil || counts[host.ID] != tt.want || counts[empty.ID] != 0 {
-			t.Errorf("%s: ApplicationCounts = %v, %v, want %d and 0", name, counts, err, tt.want)
+		t.Run(name, func(t *testing.T) {
+			counts, err := f.ApplicationCounts(ctx, tt.p, hosts)
+			if err != nil || counts[host.ID] != tt.want || counts[empty.ID] != 0 {
+				t.Errorf("ApplicationCounts = %v, %v, want %d and 0", counts, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestServicesOfAnOfflineHostAreUnknown(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.AppUnits, c.OfflineAfter = []string{"shop-api.service"}, time.Minute })
+	ctx := context.Background()
+	host := f.addHost(t, "web-1")
+	r := report()
+	r.Units = []model.Unit{unit("shop-api.service", "active", "running")}
+	f.ingest(t, host, r)
+	health := func() model.ApplicationHealth {
+		t.Helper()
+		got, err := f.DiscoveredApplications(ctx, f.principal(""), host.ID)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("DiscoveredApplications = %+v, %v, want one", got, err)
 		}
+		return got[0].Health
+	}
+	if got := health(); got != model.ApplicationHealthy {
+		t.Errorf("online: health = %s, want healthy", got)
+	}
+	f.clock.advance(time.Hour)
+	f.checkOffline(ctx)
+	if got := health(); got != model.ApplicationUnknown {
+		t.Errorf("offline: health = %s, want unknown", got)
+	}
+}
+
+// TestApplicationCountsReadInBulk: the overview's counts take a constant number of statements, however many hosts.
+func TestApplicationCountsReadInBulk(t *testing.T) {
+	f, counter := newCountedFixture(t)
+	f.appUnits = []string{"shop-api.service"}
+	ctx := context.Background()
+	p := f.principal("claude")
+	counted := func(want int) int {
+		t.Helper()
+		hosts, err := f.ListHosts(ctx, p)
+		if err != nil {
+			t.Fatalf("ListHosts: %v", err)
+		}
+		before := counter.total()
+		counts, err := f.ApplicationCounts(ctx, p, hosts)
+		made := counter.total() - before
+		sum := 0
+		for _, n := range counts {
+			sum += n
+		}
+		if err != nil || sum != want {
+			t.Fatalf("ApplicationCounts = %v, %v, want %d in all", counts, err, want)
+		}
+		return made
+	}
+	add := func(name string) {
+		r := report()
+		r.Units = []model.Unit{unit("shop-api.service", "active", "running")}
+		f.ingest(t, f.addHost(t, name), r)
+	}
+	add("web-0")
+	one := counted(1)
+	for i := 1; i < 10; i++ {
+		add(fmt.Sprintf("web-%d", i))
+	}
+	if ten := counted(10); ten != one {
+		t.Errorf("counting on ten hosts made %d statements, on one %d, want the same", ten, one)
 	}
 }

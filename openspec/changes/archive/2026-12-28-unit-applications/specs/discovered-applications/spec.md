@@ -1,5 +1,18 @@
 ## MODIFIED Requirements
 
+### Requirement: Machinator's own applications and managed databases are excluded rather than shown twice
+
+A container whose compose project label carries an application id this organization actually deployed there,
+or a managed database id it actually runs there, SHALL be excluded from discovered applications rather than
+shown twice, since it is machinator's own and not a discovery. `Service.DiscoveredApplications` SHALL read the
+exclusion set from the applications actually deployed on the host and the databases actually running there — see the
+`deploys` spec for where the first id lands in the project name, and the `databases` spec for the second.
+
+#### Scenario: A container's compose project name is an application this organization deployed
+- **WHEN** a container's `com.docker.compose.project` value is an application id this organization actually
+  deployed on that host
+- **THEN** the container is excluded from discovered applications rather than shown as a discovery
+
 ### Requirement: Discovered applications are surfaced through the API, MCP, and the dashboard
 
 Discovered applications SHALL be surfaced as `GET /api/hosts/{host}/discovered`, as `get_host`'s own
@@ -26,7 +39,8 @@ one classified by a configured label key and from a unit.
 ### Requirement: A systemd service the operator names is a discovered application
 
 `MACHINATOR_HUB_APP_UNITS` (`--app-units`) SHALL be a comma-separated list of `path.Match` globs, empty by default,
-and a hub given a malformed one SHALL refuse to start. Every unit a host reports whose name ends in `.service` and
+and a hub given a malformed one, or one that ends in neither
+`.service` nor `*` and so matches no service, SHALL refuse to start. Every unit a host reports whose name ends in `.service` and
 matches a glob SHALL be a discovered application: its `Name` is the unit's name without `.service`, its `Source` is
 `systemd`, its `Environment` is empty, its `Containers` is empty and never null, and `unit` carries the unit. A unit
 systemd knows by name alone, with load state `not-found`, SHALL NOT be one.
@@ -42,6 +56,11 @@ did not have.
 - **WHEN** the hub runs with `--app-units 'shop-*.service'` and a host reports `shop-api.service` and `backup.service`
 - **THEN** `shop-api` is a discovered application with source `systemd` and its unit
 - **AND** `backup.service` is a unit and nothing more
+
+#### Scenario: A glob takes in a job
+
+- **WHEN** a glob also matches a service that a timer runs, such as `shop-backup.service` for `shop-*.service`
+- **THEN** it is a discovered application like any other, `down` between its runs, and the documentation says so
 
 #### Scenario: The setting is empty
 

@@ -54,7 +54,7 @@ streams SHALL be open per signed-in user at once; a sixth answers 429.
 - **WHEN** a signed-in user already has five streams open and opens a sixth
 - **THEN** it answers 429
 
-### Requirement: The fleet overview page shows every host with its discovered application count
+### Requirement: The fleet overview page shows every host with its application count
 
 The fleet overview (`/`) SHALL list every host as a row carrying the number of applications its host page lists: the
 ones machinator deployed there that the viewer reaches, and the discovered ones. The number SHALL be read for every

@@ -49,13 +49,17 @@ func (s *Service) DiscoveredApplications(ctx context.Context, p model.Principal,
 	if err != nil {
 		return nil, err
 	}
-	byHost, err := s.discoverOnHosts(ctx, s.org(p), []model.Host{host})
+	apps, err := s.org(p).ApplicationsOnHost(ctx, hostID)
+	if err != nil {
+		return nil, err
+	}
+	byHost, err := s.discoverOnHosts(ctx, s.org(p), []model.Host{host}, apps)
 	return byHost[host.ID], err
 }
 
 // discoverOnHosts is DiscoveredApplications for several hosts, keyed by host id, in a constant number of reads. Every
-// host given has an entry.
-func (s *Service) discoverOnHosts(ctx context.Context, org *store.OrgStore, hosts []model.Host) (map[string][]model.DiscoveredApplication, error) {
+// host given has an entry. apps holds at least every application deployed to one of them.
+func (s *Service) discoverOnHosts(ctx context.Context, org *store.OrgStore, hosts []model.Host, apps []model.Application) (map[string][]model.DiscoveredApplication, error) {
 	ids := make([]string, 0, len(hosts))
 	for _, h := range hosts {
 		ids = append(ids, h.ID)
@@ -69,10 +73,6 @@ func (s *Service) discoverOnHosts(ctx context.Context, org *store.OrgStore, host
 		if units, err = org.UnitsOnHosts(ctx, ids); err != nil {
 			return nil, err
 		}
-	}
-	apps, err := org.ListApplications(ctx, store.ApplicationFilter{})
-	if err != nil {
-		return nil, err
 	}
 	databases, err := org.ListDatabases(ctx, "")
 	if err != nil {
@@ -110,11 +110,11 @@ func (s *Service) discoverOnHosts(ctx context.Context, org *store.OrgStore, host
 // ApplicationCounts says how many applications each host runs, keyed by host id: the deployed ones the principal
 // reaches and the discovered ones, which is what the host's page lists.
 func (s *Service) ApplicationCounts(ctx context.Context, p model.Principal, hosts []model.Host) (map[string]int, error) {
-	discovered, err := s.discoverOnHosts(ctx, s.org(p), hosts)
+	apps, err := s.org(p).ListApplications(ctx, store.ApplicationFilter{})
 	if err != nil {
 		return nil, err
 	}
-	apps, err := s.org(p).ListApplications(ctx, store.ApplicationFilter{})
+	discovered, err := s.discoverOnHosts(ctx, s.org(p), hosts, apps)
 	if err != nil {
 		return nil, err
 	}

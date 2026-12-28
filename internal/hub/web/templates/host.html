@@ -54,7 +54,7 @@
 <td>{{if .Unit}}<a href="/hosts/{{$.HostParam}}/units/{{.Unit.Name}}/tail">{{.Unit.Name}}</a>{{else}}{{range $i, $c := .Containers}}{{if $i}}, {{end}}{{$c.Name}}{{else}}-{{end}}{{end}}</td>
 </tr>
 {{else}}
-<tr><td colspan="8" class="empty">no applications: none is deployed here, and none was found in a container's labels or among the hub's --app-units</td></tr>
+<tr><td colspan="8" class="empty">no applications: none you can see is deployed here, and none was found in a container's labels or among the hub's --app-units</td></tr>
 {{end}}
 </tbody>
 </table>

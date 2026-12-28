@@ -220,7 +220,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 		return usagef(fs.Usage, "--trusted-proxies: %v", err)
 	}
 	appLabels := parseAppLabels(*appLabelsFlag)
-	appUnits, err := collect.ParseUnitGlobs(*appUnitsFlag)
+	appUnits, err := parseAppUnits(*appUnitsFlag)
 	if err != nil {
 		return usagef(fs.Usage, "--app-units: %v", err)
 	}
@@ -497,6 +497,20 @@ func parseAppLabels(list string) []string {
 		}
 	}
 	return keys
+}
+
+// parseAppUnits reads the globs of the services that are applications and refuses one that can match no service.
+func parseAppUnits(list string) ([]string, error) {
+	globs, err := collect.ParseUnitGlobs(list)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range globs {
+		if !strings.HasSuffix(g, ".service") && !strings.HasSuffix(g, "*") {
+			return nil, fmt.Errorf("unit glob %q matches no service: end it in .service", g)
+		}
+	}
+	return globs, nil
 }
 
 // hubRefusal is how a hub says it will not start.
