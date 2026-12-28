@@ -499,7 +499,8 @@ func parseAppLabels(list string) []string {
 	return keys
 }
 
-// parseAppUnits reads the globs of the services that are applications and refuses one that can match no service.
+// parseAppUnits reads the globs of the services that are applications and refuses one that ends in neither .service nor *,
+// since a bare name such as shop-api matches nothing.
 func parseAppUnits(list string) ([]string, error) {
 	globs, err := collect.ParseUnitGlobs(list)
 	if err != nil {
@@ -507,7 +508,7 @@ func parseAppUnits(list string) ([]string, error) {
 	}
 	for _, g := range globs {
 		if !strings.HasSuffix(g, ".service") && !strings.HasSuffix(g, "*") {
-			return nil, fmt.Errorf("unit glob %q matches no service: end it in .service", g)
+			return nil, fmt.Errorf("unit glob %q must end in .service or *", g)
 		}
 	}
 	return globs, nil

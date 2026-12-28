@@ -254,7 +254,7 @@ func TestUsageErrors(t *testing.T) {
 			[]string{"hub", "--database-url", "postgres://x/y", "--app-units", "shop-[.service"}, `--app-units: unit glob "shop-[.service"`},
 		{"an application unit that is no service",
 			[]string{"hub", "--database-url", "postgres://x/y", "--app-units", "shop-*,shop-api"},
-			`--app-units: unit glob "shop-api" matches no service`},
+			`--app-units: unit glob "shop-api" must end in .service or *`},
 		{"hub with a --security-updates-max that is no duration",
 			[]string{"hub", "--database-url", "postgres://x/y", "--security-updates-max", "soon"}, "soon"},
 		{"agent with a --certs address without a port",

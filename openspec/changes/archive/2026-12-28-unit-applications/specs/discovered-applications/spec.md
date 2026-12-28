@@ -39,11 +39,11 @@ one classified by a configured label key and from a unit.
 ### Requirement: A systemd service the operator names is a discovered application
 
 `MACHINATOR_HUB_APP_UNITS` (`--app-units`) SHALL be a comma-separated list of `path.Match` globs, empty by default,
-and a hub given a malformed one, or one that ends in neither `.service` nor `*` and so matches no service, SHALL
-refuse to start. Every unit a host reports whose name ends in `.service` and matches a glob SHALL be a discovered
-application: its `Name` is the unit's name without `.service`, its `Source` is `systemd`, its `Environment` is
-empty, its `Containers` is empty and never null, and `unit` carries the unit. A unit systemd knows by name alone,
-with load state `not-found`, SHALL NOT be one.
+and a hub given a malformed one, or one that ends in neither `.service` nor `*`, SHALL refuse to start. Every unit a
+host reports whose name ends in `.service` and matches a glob SHALL be a discovered application: its `Name` is the
+unit's name without `.service`, its `Source` is `systemd`, its `Environment` is empty, its `Containers` is empty and
+never null, and `unit` carries the unit. A unit systemd knows by name alone, with load state `not-found`, SHALL NOT
+be one.
 
 No unit SHALL be one because of its name alone: a backup and a certificate renewal are services too, and nothing in a
 unit says which is an application. The setting is the hub's, holds for every host and changes nothing about what an
