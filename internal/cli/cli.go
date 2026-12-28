@@ -122,6 +122,8 @@ func dispatch(ctx context.Context, e env, args []string) error {
 		}
 		if len(args) > 1 {
 			switch args[1] {
+			case "migrate":
+				return runHubMigrate(ctx, e, args[2:])
 			case "backup":
 				return runHubBackup(ctx, e, args[2:])
 			case "restore":
@@ -366,6 +368,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintf(w, "  %s hub [flags]                  serve the API, MCP endpoint and dashboard\n", Program)
 	fmt.Fprintf(w, "  %s hub update [--version V]      binary installs only; see -h for containers\n", Program)
+	fmt.Fprintf(w, "  %s hub migrate                  apply this binary's database migrations and exit\n", Program)
 	fmt.Fprintf(w, "  %s hub backup                   dump, encrypt and upload this hub's database; see -h\n", Program)
 	fmt.Fprintf(w, "  %s hub restore [--key K] [--file F]   write a dump, or a backed up file, to standard output\n",
 		Program)

@@ -57,6 +57,9 @@ var (
 	DecoyHash         = decoyHash
 )
 
+// MigrationLock is the advisory lock a migration run holds.
+const MigrationLock = migrationLock
+
 // PasswordIterations is the count new hashes are being made with in this
 // binary, read rather than copied so the test sees what storetest.Main set.
 func PasswordIterations() int { return passwordIterations }

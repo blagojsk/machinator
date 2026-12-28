@@ -124,9 +124,23 @@ type Store struct {
 // postgres://user:password@host:5432/database?sslmode=disable -- and applies
 // every migration that database has not yet seen.
 func Open(ctx context.Context, dsn string) (*Store, error) {
+	s, err := connect(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.migrate(ctx, 0, nil); err != nil {
+		s.pool.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// connect opens the pool and checks that the database answers; it applies nothing.
+func connect(ctx context.Context, dsn string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("store: parse database url: %w", err)
+		// The cause is left out: it quotes the string, and pgx does not hide a password written with spaces.
+		return nil, errors.New("store: the database URL cannot be parsed")
 	}
 	// ParseConfig has already applied pool_max_conns when the URL carries one,
 	// and a deployment that tunes the pool means it; only the unset case is
@@ -157,12 +171,36 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("store: connect: %w", err)
 	}
-	s := &Store{Clock: time.Now, pool: pool}
-	if err := s.migrate(ctx); err != nil {
-		pool.Close()
-		return nil, err
+	return &Store{Clock: time.Now, pool: pool}, nil
+}
+
+// MigrateOptions is what [Migrate] does beside applying the migrations.
+type MigrateOptions struct {
+	// Applied, when set, is called with each migration's file name once it is committed.
+	Applied func(name string)
+
+	// LockTimeout is how long a statement waits for a table another session holds before the migration fails; zero
+	// means for ever. Every later query on that table queues behind the wait.
+	LockTimeout time.Duration
+
+	// AllowInsecureRole skips the check [Store.CheckRoleSecurity] makes.
+	AllowInsecureRole bool
+}
+
+// Migrate applies the embedded migrations to the database at dsn and disconnects. It refuses a role the hub would
+// refuse to start as, before anything is applied: what a migration creates belongs to the role that ran it.
+func Migrate(ctx context.Context, dsn string, opts MigrateOptions) error {
+	s, err := connect(ctx, dsn)
+	if err != nil {
+		return err
 	}
-	return s, nil
+	defer s.pool.Close()
+	if !opts.AllowInsecureRole {
+		if err := s.CheckRoleSecurity(ctx); err != nil {
+			return err
+		}
+	}
+	return s.migrate(ctx, opts.LockTimeout, opts.Applied)
 }
 
 // Close releases every connection in the pool. The error is there for a caller
@@ -174,7 +212,7 @@ func (s *Store) Close() error {
 
 // migrate applies the embedded migrations that schema_migrations has not
 // recorded, in name order.
-func (s *Store) migrate(ctx context.Context) error {
+func (s *Store) migrate(ctx context.Context, lockTimeout time.Duration, applied func(name string)) error {
 	// One connection for the whole run: a session-level advisory lock lives on
 	// the connection that took it, so acquiring it from the pool and letting the
 	// next statement land on a different connection would leave the lock held by
@@ -193,6 +231,14 @@ func (s *Store) migrate(ctx context.Context) error {
 	// the property session-level advisory locks are chosen for.
 	defer func() { _, _ = conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, migrationLock) }()
 
+	// Set only now, so that it does not cut short the wait for another run above.
+	if lockTimeout > 0 {
+		if _, err := conn.Exec(ctx, `SELECT set_config('lock_timeout', $1, false)`,
+			fmt.Sprintf("%dms", lockTimeout.Milliseconds())); err != nil {
+			return fmt.Errorf("store: set the lock timeout: %w", err)
+		}
+	}
+
 	// The ledger is created here rather than in 001_initial.sql: the runner has
 	// to read it before it can decide whether 001 has run.
 	const ledger = `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -202,7 +248,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if _, err := conn.Exec(ctx, ledger); err != nil {
 		return fmt.Errorf("store: create schema_migrations: %w", err)
 	}
-	applied, err := appliedMigrations(ctx, conn)
+	recorded, err := appliedMigrations(ctx, conn)
 	if err != nil {
 		return err
 	}
@@ -214,7 +260,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".sql") || applied[name] {
+		if e.IsDir() || !strings.HasSuffix(name, ".sql") || recorded[name] {
 			continue
 		}
 		body, err := migrationFiles.ReadFile("migrations/" + name)
@@ -223,6 +269,9 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 		if err := s.applyMigration(ctx, conn, name, string(body)); err != nil {
 			return err
+		}
+		if applied != nil {
+			applied(name)
 		}
 	}
 	return nil
@@ -246,7 +295,8 @@ func (s *Store) applyMigration(ctx context.Context, conn *pgxpool.Conn, name, bo
 		return fmt.Errorf("store: record migration %s: %w", name, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("store: commit migration %s: %w", name, err)
+		// A connection lost here may have been lost after the commit.
+		return fmt.Errorf("store: commit migration %s (schema_migrations says whether it was applied): %w", name, err)
 	}
 	return nil
 }

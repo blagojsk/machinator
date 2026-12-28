@@ -1,7 +1,7 @@
 ## Status
 
-Planned, not built. The owner asked for the deploy rules to be met in full; this is the part that belongs to the
-binary. How an operator's own deploy script uses it is outside this repository.
+Built 2026-12-28. The owner asked for the deploy rules to be met in full; this is the part that belongs to the binary.
+How an operator's own deploy script uses it is outside this repository.
 
 ## Why
 
