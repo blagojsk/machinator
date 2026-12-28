@@ -103,6 +103,9 @@ type Store struct {
 	// LockWait is how long a step at start waits for the secrets rotation lock; zero means 30 seconds.
 	LockWait time.Duration
 
+	// Migrated names the migrations [Open] applied, in order; it is empty when the schema was already current.
+	Migrated []string
+
 	pool *pgxpool.Pool
 
 	// secretsKey is the master key every variable's value is encrypted under,
@@ -224,6 +227,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		if err := s.applyMigration(ctx, conn, name, string(body)); err != nil {
 			return err
 		}
+		s.Migrated = append(s.Migrated, name)
 	}
 	return nil
 }
