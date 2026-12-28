@@ -95,10 +95,10 @@ Discovered applications SHALL be surfaced as `GET /api/hosts/{host}/discovered`,
 "Applications" table, beside the applications machinator deployed there. The fleet overview's own host rows SHALL
 carry `discovered`, a plain count of the same applications; one derivation answers all of them.
 
-Each discovered application SHALL carry `health`, derived from its own containers, or its unit, with no bound check — see the
-`application-health` spec — and one whose `Source` is `compose` SHALL also carry `state`, the `running`, `partial`
-or `stopped` of the stack it is the same grouping as — see the `compose-stacks` spec; `state` is absent from one
-classified by a configured label key and from a unit.
+Each discovered application SHALL carry `health`, derived from its own containers, or its unit, with no bound check —
+see the `application-health` spec — and one whose `Source` is `compose` SHALL also carry `state`, the `running`,
+`partial` or `stopped` of the stack it is the same grouping as — see the `compose-stacks` spec; `state` is absent from
+one classified by a configured label key and from a unit.
 
 #### Scenario: A client reads a host's discovered applications
 - **WHEN** a client calls `GET /api/hosts/{host}/discovered`, reads `get_host`'s `discovered_applications`, or

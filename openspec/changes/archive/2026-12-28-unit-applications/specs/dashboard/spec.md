@@ -13,17 +13,17 @@ host in a constant number of statements.
 ### Requirement: The host page shows one host's metrics, units, containers, mounts and network posture
 
 One host (`/hosts/{host}`) SHALL show CPU, memory and disk charts over the last hour or day — re-fetched on the
-stream's own sample notice for that host, not on a timer — plus its units, its raw containers, each with its latest CPU, memory, restart count and health (empty where not known, `none` shown as
-`none`), and mounts, the latter badged when at the disk
-threshold, its top processes and listening ports from the last report, its cleanup schedules, its proxy — whether
-the hub drives one there, the address it gives a certificate authority, and the routes it is serving — see the
-proxy spec — its wildcard domain — see the wildcard-domains spec — its tunnel, when it has no public address of
-its own: whether one is attached, what it is reached through (the Cloudflare credential, or the relay host and
-the socket its forward lands on) and the names it carries, read-only, since attaching one is `mach host tunnel
-attach`, the API and MCP — see the tunnels spec — and one table of the applications that run on it: the ones
-machinator deployed, with the project each belongs to and, for the ones with an instant address on this host, a link
-to it, and the discovered ones — see the discovered-applications spec — with how each was found and the containers or
-the unit it runs as, a unit linked to its log.
+stream's own sample notice for that host, not on a timer — plus its units, its raw containers, each with its latest
+CPU, memory, restart count and health (empty where not known, `none` shown as `none`), and mounts, the latter badged
+when at the disk threshold, its top processes and listening ports from the last report, its cleanup schedules, its
+proxy — whether the hub drives one there, the address it gives a certificate authority, and the routes it is serving —
+see the proxy spec — its wildcard domain — see the wildcard-domains spec — its tunnel, when it has no public address
+of its own: whether one is attached, what it is reached through (the Cloudflare credential, or the relay host and the
+socket its forward lands on) and the names it carries, read-only, since attaching one is `mach host tunnel attach`,
+the API and MCP — see the tunnels spec — and one table of the applications that run on it: the ones machinator
+deployed, with the project each belongs to and, for the ones with an instant address on this host, a link to it, and
+the discovered ones — see the discovered-applications spec — with how each was found and the containers or the unit it
+runs as, a unit linked to its log.
 
 The page SHALL also show the host's compose stacks, with their state and `health`, above its raw containers, with
 no verb — see the `compose-stacks` spec; a `health` beside each application and discovered application, and in the
