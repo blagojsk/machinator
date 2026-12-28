@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -219,9 +220,33 @@ func newFlagSet(w io.Writer, name, operands string) *flag.FlagSet {
 	fs.SetOutput(w)
 	fs.Usage = func() {
 		fmt.Fprintln(w, strings.TrimSpace("Usage: "+Program+" "+name+" "+operands))
+		hideEnvironment(fs)
 		fs.PrintDefaults()
 	}
 	return fs
+}
+
+// envName matches the variable a flag's usage names.
+var envName = regexp.MustCompile(`MACHINATOR_[A-Z0-9_]+`)
+
+// hideEnvironment keeps PrintDefaults from showing a value that came from the environment: envOr makes the variable
+// the flag's default, and a usage text is no place for a database password or a token. All of them are hidden, not a
+// list of the secret ones, so that a new secret needs no entry anywhere.
+func hideEnvironment(fs *flag.FlagSet) {
+	fs.VisitAll(func(f *flag.Flag) {
+		g, ok := f.Value.(flag.Getter)
+		if !ok {
+			return
+		}
+		if _, isString := g.Get().(string); !isString {
+			return
+		}
+		for _, key := range envName.FindAllString(f.Usage, -1) {
+			if v, ok := os.LookupEnv(key); ok && v == f.DefValue {
+				f.DefValue = ""
+			}
+		}
+	})
 }
 
 // parseArgs parses flags and positional arguments in any order and returns the
