@@ -269,3 +269,121 @@ func TestServiceDiscoveredApplications(t *testing.T) {
 		t.Errorf("DiscoveredApplications() = %+v, want %+v", discovered, want)
 	}
 }
+
+func TestDiscoverUnits(t *testing.T) {
+	service := func(name, load, active string) model.Unit {
+		return model.Unit{Name: name, LoadState: load, ActiveState: active}
+	}
+	units := []model.Unit{
+		service("shop-api.service", "loaded", "active"),
+		service("shop-worker.service", "loaded", "failed"),
+		service("shop-gone.service", "not-found", "inactive"),
+		service("shop-nightly.timer", "loaded", "active"),
+		service("backup.service", "loaded", "active"),
+	}
+	names := func(apps []model.DiscoveredApplication) []string {
+		out := []string{}
+		for _, a := range apps {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		name  string
+		globs []string
+		want  []string
+	}{
+		{"no glob is no application", nil, []string{}},
+		{"loaded services that match", []string{"shop-*"}, []string{"shop-api", "shop-worker"}},
+		{"any glob may match", []string{"backup.service", "shop-api.service"}, []string{"shop-api", "backup"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := names(discoverUnits(units, tt.globs, false)); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("discoverUnits = %v, want %v", got, tt.want)
+			}
+		})
+	}
+	got := discoverUnits(units[:1], []string{"shop-api.service"}, false)
+	want := []model.DiscoveredApplication{{Name: "shop-api", Source: model.SourceSystemd, Health: model.ApplicationHealthy,
+		Containers: []model.Container{}, Unit: &units[0]}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("discoverUnits = %+v, want %+v", got, want)
+	}
+}
+
+func TestUnitHealth(t *testing.T) {
+	for state, want := range map[string]model.ApplicationHealth{
+		"active": model.ApplicationHealthy, "reloading": model.ApplicationHealthy, "refreshing": model.ApplicationHealthy,
+		"activating": model.ApplicationDegraded, "deactivating": model.ApplicationDegraded,
+		"maintenance": model.ApplicationDegraded, "failed": model.ApplicationDown, "inactive": model.ApplicationDown,
+	} {
+		if got := unitHealth(model.Unit{ActiveState: state}, false); got != want {
+			t.Errorf("%s: health = %s, want %s", state, got, want)
+		}
+		if got := unitHealth(model.Unit{ActiveState: state}, true); got != model.ApplicationUnknown {
+			t.Errorf("%s on an offline host: health = %s, want unknown", state, got)
+		}
+	}
+}
+
+// TestOverviewCountsWhatTheHostLists: the overview, the counts and the host's own list agree, a managed database is in
+// none of them, and an application of a project the caller does not reach is not counted.
+func TestOverviewCountsWhatTheHostLists(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.AppUnits = []string{"shop-*.service"} })
+	if err := f.st.UseSecretsKey(testSecretsKey(t)); err != nil {
+		t.Fatalf("UseSecretsKey: %v", err)
+	}
+	ctx := context.Background()
+	p := f.principal("claude")
+	host, empty := f.addHost(t, "web-1"), f.addHost(t, "web-2")
+	project, err := f.AddProject(ctx, p, "shop", "")
+	if err != nil {
+		t.Fatalf("AddProject: %v", err)
+	}
+	env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
+	if err != nil {
+		t.Fatalf("ResolveEnvironment: %v", err)
+	}
+	app, err := f.AddApplication(ctx, p, model.Application{ProjectID: project.ID, EnvironmentID: env.ID,
+		Name: "storefront", Kind: model.KindCompose, Hosts: []string{host.ID}})
+	if err != nil {
+		t.Fatalf("AddApplication: %v", err)
+	}
+	db, err := f.org.AddDatabase(ctx, model.Database{ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID,
+		Name: "cache", Engine: model.EnginePostgreSQL, Version: "18-alpine"}, "s3cr3tpassword")
+	if err != nil {
+		t.Fatalf("AddDatabase: %v", err)
+	}
+	labelled := func(id, project string) model.Container {
+		return model.Container{ID: id, Name: id, State: containerRunning, Labels: map[string]string{composeProjectLabel: project}}
+	}
+	r := report()
+	r.Units = []model.Unit{unit("shop-api.service", "active", "running"), unit("nginx.service", "active", "running")}
+	r.Containers = []model.Container{labelled("own", "shop-production-storefront-"+app.ID),
+		labelled("owndb", "shop-production-db-"+db.ID), labelled("blog", "blog")}
+	f.ingest(t, host, r)
+
+	discovered, err := f.DiscoveredApplications(ctx, p, host.ID)
+	if err != nil || len(discovered) != 2 || discovered[0].Name != "blog" || discovered[1].Name != "shop-api" {
+		t.Fatalf("DiscoveredApplications = %+v, %v, want blog and shop-api", discovered, err)
+	}
+	overview, err := f.FleetOverview(ctx, p)
+	if err != nil || len(overview.Hosts) != 2 || overview.Hosts[0].Discovered != 2 || overview.Hosts[1].Discovered != 0 {
+		t.Errorf("FleetOverview = %+v, %v, want 2 discovered and 0", overview.Hosts, err)
+	}
+	hosts, err := f.ListHosts(ctx, p)
+	if err != nil {
+		t.Fatalf("ListHosts: %v", err)
+	}
+	limited := p
+	limited.Reach = model.Reach{}
+	for name, tt := range map[string]struct {
+		p    model.Principal
+		want int
+	}{"every project": {p, 3}, "no project": {limited, 2}} {
+		counts, err := f.ApplicationCounts(ctx, tt.p, hosts)
+		if err != nil || counts[host.ID] != tt.want || counts[empty.ID] != 0 {
+			t.Errorf("%s: ApplicationCounts = %v, %v, want %d and 0", name, counts, err, tt.want)
+		}
+	}
+}

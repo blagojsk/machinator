@@ -219,12 +219,16 @@ func underPrefix(file, prefix string) bool {
 	return file == prefix || strings.HasPrefix(file, prefix+"/")
 }
 
-// DiscoveredApplication is one application an existing deployment tool has
-// already grouped containers into on a host, found from whatever labels
-// that tool leaves on them rather than defined through machinator itself --
-// see the discovered-applications spec. Source names how it was found:
-// "compose" for Docker Compose's own project label, or the custom label key
-// an operator configured otherwise.
+// SourceSystemd is the Source of a discovered application that is a systemd service.
+const SourceSystemd = "systemd"
+
+// DiscoveredApplication is one application on a host that machinator did not
+// deploy: containers an existing deployment tool has already grouped, found
+// from whatever labels that tool leaves on them, or a systemd service the
+// operator named as an application -- see the discovered-applications spec.
+// Source names how it was found: "compose" for Docker Compose's own project
+// label, the custom label key an operator configured otherwise, or
+// [SourceSystemd].
 type DiscoveredApplication struct {
 	Name        string `json:"name"`
 	Environment string `json:"environment"`
@@ -233,6 +237,8 @@ type DiscoveredApplication struct {
 	State      StackState        `json:"state,omitempty"`
 	Health     ApplicationHealth `json:"health"`
 	Containers []Container       `json:"containers"`
+	// Unit is the service when Source is [SourceSystemd], and nil otherwise.
+	Unit *Unit `json:"unit,omitempty"`
 }
 
 // StackOwner says which of machinator's own records a compose stack is.

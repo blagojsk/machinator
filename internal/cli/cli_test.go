@@ -250,6 +250,8 @@ func TestUsageErrors(t *testing.T) {
 			[]string{"hub", "--database-url", "postgres://x/y", "--security-updates-max", "0s"}, "--security-updates-max: 0s"},
 		{"hub with a negative --reboot-max",
 			[]string{"hub", "--database-url", "postgres://x/y", "--reboot-max", "-1h"}, "--reboot-max: -1h0m0s"},
+		{"a malformed application unit",
+			[]string{"hub", "--database-url", "postgres://x/y", "--app-units", "shop-[.service"}, `--app-units: unit glob "shop-[.service"`},
 		{"hub with a --security-updates-max that is no duration",
 			[]string{"hub", "--database-url", "postgres://x/y", "--security-updates-max", "soon"}, "soon"},
 		{"agent with a --certs address without a port",

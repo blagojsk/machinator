@@ -137,6 +137,8 @@ type fleetHostRow struct {
 	DiskPct  float64
 	Load1    float64
 	LastSeen time.Time
+	// Applications is how many the host's page lists.
+	Applications int
 }
 
 // newFleetHostRow reads a host's latest sample, if it has reported one yet. A
@@ -169,9 +171,16 @@ func (s *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
+	applications, err := s.svc.ApplicationCounts(ctx, viewer.Principal(), hosts)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
 	rows := make([]fleetHostRow, 0, len(hosts))
 	for _, h := range hosts {
-		rows = append(rows, newFleetHostRow(h))
+		row := newFleetHostRow(h)
+		row.Applications = applications[h.ID]
+		rows = append(rows, row)
 	}
 	s.render(w, "fleet", fleetPage{
 		page:   s.newPage(ctx, "fleet", viewer),
@@ -181,15 +190,13 @@ func (s *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 }
 
 // hostPage is what "/hosts/{host}" renders: the host's header, the
-// applications that run on it, the applications an existing deployment tool
-// has already grouped its containers into, its compose stacks, its units, containers, mounts,
+// applications that run on it, deployed by machinator or discovered, its compose stacks, its units, containers, mounts,
 // processes, listeners and cleanup schedules, and what the inline chart
 // script needs in order to fetch metrics.
 type hostPage struct {
 	page
 	Host         model.Host
 	Applications []hostApplicationRow
-	Discovered   []model.DiscoveredApplication
 	Stacks       []model.Stack
 	Units        []model.Unit
 	Containers   []hub.ContainerStatus
@@ -232,6 +239,25 @@ type hostApplicationRow struct {
 	// for an application with none -- no wildcard domain on the host yet, or
 	// no deploy since one was set.
 	InstantAddress string
+	// Found is how a discovered application was found, and empty for one machinator deployed.
+	Found string
+	// State is a discovered compose application's, and empty for every other.
+	State model.StackState
+	// Containers and Unit are what a discovered application runs as: the one or the other.
+	Containers []model.Container
+	Unit       *model.Unit
+}
+
+// discoveredRows are the rows of the applications machinator did not deploy, which belong to no project.
+func discoveredRows(found []model.DiscoveredApplication) []hostApplicationRow {
+	rows := make([]hostApplicationRow, 0, len(found))
+	for _, d := range found {
+		rows = append(rows, hostApplicationRow{
+			Name: d.Name, Environment: d.Environment, Health: d.Health, Found: d.Source, State: d.State,
+			Containers: d.Containers, Unit: d.Unit,
+		})
+	}
+	return rows
 }
 
 // mountRow is one row of the mounts table, with its percentage and whether
@@ -350,8 +376,7 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "host", hostPage{
 		page:         s.newPage(ctx, "", viewer),
 		Host:         host,
-		Applications: appRows,
-		Discovered:   discovered,
+		Applications: append(appRows, discoveredRows(discovered)...),
 		Stacks:       stacks,
 		Units:        units,
 		Containers:   containers,

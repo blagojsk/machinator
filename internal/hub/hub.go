@@ -285,6 +285,8 @@ type Config struct {
 	// existing deployment tool already manages -- see DiscoverApplications.
 	// Empty means only the compose label is recognised.
 	AppLabels []string
+	// AppUnits are path.Match globs of the systemd services that are applications; empty means none is.
+	AppUnits []string
 
 	// GitHubAPIBase is where a GitHub App source's installation tokens are
 	// minted; "" means [DefaultGitHubAPIBase]. GitHubClient is what that
@@ -347,6 +349,7 @@ type Service struct {
 	streamMax   time.Duration
 	streamGrace time.Duration
 	appLabels   []string
+	appUnits    []string
 
 	// The restart tracker, in restarts.go. A lock of its own, never held across a store call or an emit.
 	restartMu     sync.Mutex
@@ -588,6 +591,7 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		streamGrace:            streamStartGrace,
 		proxyTimeout:           cfg.ProxyTimeout,
 		appLabels:              cfg.AppLabels,
+		appUnits:               cfg.AppUnits,
 		githubAPIBase:          cfg.GitHubAPIBase,
 		github:                 cfg.GitHubClient,
 		hosts:                  make(map[string]*hostQueue),

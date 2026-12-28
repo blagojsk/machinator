@@ -168,7 +168,7 @@ type FleetHostOverview struct {
 	Load1          float64   `json:"load1"`
 	UnitsFailed    int       `json:"units_failed"`
 	ContainersDown int       `json:"containers_down"`
-	Discovered     int       `json:"discovered"` // applications an existing deployment tool's labels group this host's containers into
+	Discovered     int       `json:"discovered"` // applications on this host that machinator did not deploy
 	LastSeen       time.Time `json:"last_seen"`
 }
 
@@ -208,6 +208,10 @@ func (s *Service) FleetOverview(ctx context.Context, p model.Principal) (FleetOv
 	if err != nil {
 		return FleetOverview{}, err
 	}
+	discovered, err := s.discoverOnHosts(ctx, org, hosts)
+	if err != nil {
+		return FleetOverview{}, err
+	}
 	now := s.now()
 	overview := FleetOverview{
 		GeneratedAt: now,
@@ -243,15 +247,7 @@ func (s *Service) FleetOverview(ctx context.Context, p model.Principal) (FleetOv
 				row.ContainersDown++
 			}
 		}
-		ownApps, err := org.ApplicationsOnHost(ctx, h.ID)
-		if err != nil {
-			return FleetOverview{}, err
-		}
-		ownIDs := make(map[string]bool, len(ownApps))
-		for _, a := range ownApps {
-			ownIDs[a.ID] = true
-		}
-		row.Discovered = len(DiscoverApplications(containers, s.appLabels, ownIDs))
+		row.Discovered = len(discovered[h.ID])
 		overview.Hosts = append(overview.Hosts, row)
 	}
 

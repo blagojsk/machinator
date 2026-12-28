@@ -403,8 +403,8 @@ func (a *api) table() []endpoint {
 		},
 		{
 			Method: http.MethodGet, Pattern: "/api/hosts/{host}/discovered", Handler: a.hostDiscovered,
-			Summary: "Applications an existing deployment tool already groups this host's containers into, " +
-				"from the labels it leaves on them.",
+			Summary: "Applications on this host that machinator did not deploy: containers grouped by the labels " +
+				"another tool leaves on them, and the systemd services the hub was told are applications.",
 			Door:     doorRead,
 			Params:   []param{pathParam("host", "the host's id or name")},
 			Response: reflect.TypeOf([]model.DiscoveredApplication{}),
