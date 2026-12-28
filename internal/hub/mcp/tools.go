@@ -440,10 +440,10 @@ func (t *toolset) listContainers(ctx context.Context, _ *mcp.CallToolRequest, in
 	return nil, containers, nil
 }
 
-const descListDiscoveredApplications = "List the applications an existing deployment tool already manages on a " +
-	"host, grouped from the labels it left on its containers -- Docker Compose's own project label, or a custom " +
-	"key the hub was configured with. Use this on a host reached over SSH or with the agent that another tool " +
-	"already deploys to, to see its applications rather than bare containers."
+const descListDiscoveredApplications = "List the applications on a host that machinator did not deploy: the ones " +
+	"another tool's labels group its containers into -- Docker Compose's own project label, or a custom key the hub " +
+	"was configured with -- and the systemd services the hub was told are applications, each with its unit. Use this " +
+	"on a host reached over SSH or with the agent, to see its applications rather than bare containers and units."
 
 // listDiscoveredApplications resolves host and returns the applications
 // discovered on it.

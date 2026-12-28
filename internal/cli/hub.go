@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/blagojsk/machinator/internal/collect"
 	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/alert"
 	"github.com/blagojsk/machinator/internal/hub/api"
@@ -157,6 +158,9 @@ func runHub(ctx context.Context, e env, args []string) error {
 	appLabelsFlag := fs.String("app-labels", envOr("MACHINATOR_HUB_APP_LABELS", ""),
 		"comma-separated container label keys that group a host's containers into an existing tool's applications, "+
 			"beyond Docker Compose's own project label; empty means compose only (MACHINATOR_HUB_APP_LABELS)")
+	appUnitsFlag := fs.String("app-units", envOr("MACHINATOR_HUB_APP_UNITS", ""),
+		"comma-separated path.Match globs of the systemd services listed as applications; empty means none "+
+			"(MACHINATOR_HUB_APP_UNITS)")
 	requireTwoFactorDefault, err := requireTwoFactorFromEnv()
 	if err != nil {
 		return err
@@ -216,6 +220,10 @@ func runHub(ctx context.Context, e env, args []string) error {
 		return usagef(fs.Usage, "--trusted-proxies: %v", err)
 	}
 	appLabels := parseAppLabels(*appLabelsFlag)
+	appUnits, err := parseAppUnits(*appUnitsFlag)
+	if err != nil {
+		return usagef(fs.Usage, "--app-units: %v", err)
+	}
 	sso, err := singleSignOn.resolve(*publicURL, *hosted)
 	if err != nil {
 		return err
@@ -336,6 +344,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 		Version:                version,
 		Releases:               releases,
 		AppLabels:              appLabels,
+		AppUnits:               appUnits,
 	}, notifier)
 	checker := uptime.New(st, svc, uptime.Config{Logger: logger, UserAgent: "machinator/" + version})
 	// SSH hosts are collected from here rather than reported to here. The
@@ -488,6 +497,21 @@ func parseAppLabels(list string) []string {
 		}
 	}
 	return keys
+}
+
+// parseAppUnits reads the globs of the services that are applications and refuses one that ends in neither .service nor *,
+// since a bare name such as shop-api matches nothing.
+func parseAppUnits(list string) ([]string, error) {
+	globs, err := collect.ParseUnitGlobs(list)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range globs {
+		if !strings.HasSuffix(g, ".service") && !strings.HasSuffix(g, "*") {
+			return nil, fmt.Errorf("unit glob %q must end in .service or *", g)
+		}
+	}
+	return globs, nil
 }
 
 // hubRefusal is how a hub says it will not start.

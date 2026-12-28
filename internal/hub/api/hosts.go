@@ -205,9 +205,8 @@ func (a *api) hostListeners(w http.ResponseWriter, r *http.Request) {
 	writeList(w, http.StatusOK, listeners)
 }
 
-// hostDiscovered handles GET /api/hosts/{host}/discovered: the applications
-// an existing deployment tool has already grouped this host's containers
-// into, from whatever labels it left on them.
+// hostDiscovered handles GET /api/hosts/{host}/discovered: the applications on
+// this host that machinator did not deploy.
 func (a *api) hostDiscovered(w http.ResponseWriter, r *http.Request) {
 	host, ok := a.resolveHost(w, r)
 	if !ok {

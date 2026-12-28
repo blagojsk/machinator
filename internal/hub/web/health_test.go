@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -102,8 +103,61 @@ func TestDiscoveredHealthOnHostPage(t *testing.T) {
 		t.Fatalf("Ingest: %v", err)
 	}
 	body := f.get(t, "/hosts/"+f.hostName, f.signIn(t, f.owner)).Body.String()
-	discovered := body[strings.Index(body, "<h2>Discovered applications</h2>"):strings.Index(body, "<h2>Stacks</h2>")]
-	if !strings.Contains(discovered, "<td>blog</td>") || !strings.Contains(discovered, `health-degraded">degraded`) {
-		t.Errorf("the Discovered applications table = %s, want blog degraded", discovered)
+	table := applicationsTable(t, body)
+	if !strings.Contains(table, "<td>blog</td>") || !strings.Contains(table, `health-degraded">degraded`) ||
+		!strings.Contains(table, "<td>compose</td>") || !strings.Contains(table, "<td>blog-web-1</td>") {
+		t.Errorf("the Applications table = %s, want blog degraded, from compose, as blog-web-1", table)
+	}
+}
+
+// applicationsTable cuts the Applications table out of a host page.
+func applicationsTable(t *testing.T, body string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(body, "<h2>Applications</h2>")
+	table, _, closed := strings.Cut(after, "</table>")
+	if !ok || !closed {
+		t.Fatalf("no Applications table in %s", body)
+	}
+	return table
+}
+
+// TestServicesAreApplications: a service the hub was told is an application is one on the host page and in the
+// overview's count, and every other unit stays among the units alone.
+func TestServicesAreApplications(t *testing.T) {
+	f := newFixture(t, func(c *hub.Config) { c.AppUnits = []string{"shop-*.service"} })
+	ctx := context.Background()
+	principal := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "seed"}, Reach: model.ReachAll()}
+	host, err := f.svc.ResolveHost(ctx, principal, f.hostName)
+	if err != nil {
+		t.Fatalf("ResolveHost: %v", err)
+	}
+	if _, err := f.svc.Ingest(ctx, host, model.Report{
+		Host: model.HostInfo{Hostname: "web-1.example.com"}, Docker: true, Systemd: true,
+		Units: []model.Unit{
+			{Name: "shop-api.service", LoadState: "loaded", ActiveState: "active", SubState: "running"},
+			{Name: "backup.service", LoadState: "loaded", ActiveState: "inactive", SubState: "dead"},
+		},
+		Containers: []model.Container{
+			{ID: "d1", Name: "blog-web-1", State: "running", Labels: map[string]string{"com.docker.compose.project": "blog"}},
+		},
+	}); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	session := f.signIn(t, f.owner)
+	body := f.get(t, "/hosts/"+f.hostName, session).Body.String()
+	table := applicationsTable(t, body)
+	for _, want := range []string{
+		"<td>shop-api</td>", "<td>systemd</td>", "<td>active/running</td>", `health-healthy">healthy`, "<td>blog</td>",
+		`<a href="/hosts/` + f.hostName + `/units/shop-api.service/tail">shop-api.service</a>`,
+	} {
+		if !strings.Contains(table, want) {
+			t.Errorf("the Applications table does not contain %s:\n%s", want, table)
+		}
+	}
+	if strings.Contains(table, "backup") || !strings.Contains(body, "<td>backup.service</td>") {
+		t.Error("backup.service should be among the units and not the applications")
+	}
+	if fleet := f.get(t, "/", session).Body.String(); !strings.Contains(fleet, "</span></td>\n<td>2</td>") {
+		t.Errorf("the overview does not count 2 applications:\n%s", fleet)
 	}
 }

@@ -176,7 +176,7 @@ func connect(ctx context.Context, dsn string) (*Store, error) {
 
 // MigrateOptions is what [Migrate] does beside applying the migrations.
 type MigrateOptions struct {
-	// Applied, when set, is called with each migration's file name once it is committed.
+	// Applied, when set, is called with each migration's file name once its commit is confirmed.
 	Applied func(name string)
 
 	// LockTimeout is how long a statement waits for a table another session holds before the migration fails; zero

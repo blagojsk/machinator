@@ -98,6 +98,36 @@ func (o *OrgStore) Units(ctx context.Context, hostID, activeState string) ([]mod
 	return units, nil
 }
 
+// UnitsOnHosts returns the units of several hosts in one read, keyed by host id and sorted by name. A host that is not
+// the organization's, or has none, is absent.
+func (o *OrgStore) UnitsOnHosts(ctx context.Context, hostIDs []string) (map[string][]model.Unit, error) {
+	out := make(map[string][]model.Unit)
+	if len(hostIDs) == 0 {
+		return out, nil
+	}
+	err := o.within(ctx, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT host_id, `+unitColumns+` FROM units
+			WHERE org_id = $1 AND host_id = ANY($2) ORDER BY host_id, name`, o.orgID, hostIDs)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hostID string
+			var u model.Unit
+			if err := rows.Scan(&hostID, &u.Name, &u.Description, &u.LoadState, &u.ActiveState, &u.SubState); err != nil {
+				return err
+			}
+			out[hostID] = append(out[hostID], u)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: units on hosts: %w", err)
+	}
+	return out, nil
+}
+
 // readUnits is the one unit query, run on whichever scoped transaction its
 // caller opened.
 func (o *OrgStore) readUnits(ctx context.Context, q querier, hostID, activeState string) ([]model.Unit, error) {

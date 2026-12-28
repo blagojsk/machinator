@@ -310,3 +310,34 @@ func TestMigration031(t *testing.T) {
 		}
 	})
 }
+
+func TestUnitsOnHosts(t *testing.T) {
+	s, org := newStore(t)
+	ctx := context.Background()
+	one := addHost(t, org, "web-1")
+	two := addHost(t, org, "web-2")
+	for host, names := range map[string][]string{one: {"b.service", "a.service"}, two: {"c.service"}} {
+		var units []model.Unit
+		for _, n := range names {
+			units = append(units, model.Unit{Name: n, Description: "d", LoadState: "loaded", ActiveState: "active", SubState: "running"})
+		}
+		if _, err := org.ReplaceUnits(ctx, host, units); err != nil {
+			t.Fatalf("ReplaceUnits: %v", err)
+		}
+	}
+	got, err := org.UnitsOnHosts(ctx, []string{one})
+	want := model.Unit{Name: "a.service", Description: "d", LoadState: "loaded", ActiveState: "active", SubState: "running"}
+	if err != nil || len(got) != 1 || len(got[one]) != 2 || got[one][0] != want {
+		t.Errorf("UnitsOnHosts = %+v, %v, want host one alone, sorted", got, err)
+	}
+	if got, err := org.UnitsOnHosts(ctx, nil); err != nil || len(got) != 0 {
+		t.Errorf("UnitsOnHosts of none = %+v, %v", got, err)
+	}
+	other, err := s.AddOrganization(ctx, "other")
+	if err != nil {
+		t.Fatalf("AddOrganization: %v", err)
+	}
+	if got, err := s.Org(other.ID).UnitsOnHosts(ctx, []string{one}); err != nil || len(got) != 0 {
+		t.Errorf("another organization reads %+v, %v", got, err)
+	}
+}

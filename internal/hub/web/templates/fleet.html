@@ -10,12 +10,13 @@
 <div class="tile"><span class="tile-value">{{.Status.OpenAlerts}}</span><span class="tile-label">open alerts</span></div>
 </section>
 <table>
-<thead><tr><th>Host</th><th>Status</th><th>OS</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Load</th><th>Last seen</th></tr></thead>
+<thead><tr><th>Host</th><th>Status</th><th>Applications</th><th>OS</th><th>CPU</th><th>Memory</th><th>Disk</th><th>Load</th><th>Last seen</th></tr></thead>
 <tbody>
 {{range .Hosts}}
 <tr>
 <td><a href="/hosts/{{.Name}}">{{.Name}}</a></td>
 <td><span class="badge {{if .Online}}ok{{else}}bad{{end}}">{{if .Online}}online{{else}}offline{{end}}</span></td>
+<td>{{.Applications}}</td>
 <td>{{.OS}}</td>
 <td>{{percent .CPU}}</td>
 <td>{{bytes .MemUsed}} / {{bytes .MemTotal}} ({{percent .MemPct}})</td>
@@ -24,7 +25,7 @@
 <td>{{relTime .LastSeen}}</td>
 </tr>
 {{else}}
-<tr><td colspan="8" class="empty">no hosts yet</td></tr>
+<tr><td colspan="9" class="empty">no hosts yet</td></tr>
 {{end}}
 </tbody>
 </table>

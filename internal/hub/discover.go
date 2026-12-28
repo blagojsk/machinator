@@ -1,10 +1,14 @@
 package hub
 
 import (
+	"cmp"
 	"context"
+	"path"
 	"regexp"
-	"sort"
+	"slices"
+	"strings"
 
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -37,40 +41,126 @@ func composeProjectTrailingID(project string) (string, bool) {
 	return m[1], true
 }
 
-// DiscoveredApplications groups a host's containers into the applications an
-// existing deployment tool already manages, from the labels it leaves on
-// them, excluding whatever machinator itself deployed there -- an
-// application and a managed database alike.
+// DiscoveredApplications returns the applications on a host that machinator did not deploy: the ones an existing
+// deployment tool's labels group its containers into, an application and a managed database of machinator's own
+// excluded, and the systemd services the hub was told are applications.
 func (s *Service) DiscoveredApplications(ctx context.Context, p model.Principal, hostID string) ([]model.DiscoveredApplication, error) {
-	org := s.org(p)
-	containers, err := org.Containers(ctx, hostID, "")
+	host, err := s.org(p).HostByID(ctx, hostID)
 	if err != nil {
 		return nil, err
 	}
-	ownApps, err := org.ApplicationsOnHost(ctx, hostID)
+	apps, err := s.org(p).ApplicationsOnHost(ctx, hostID)
 	if err != nil {
 		return nil, err
 	}
-	ownDatabases, err := org.DatabasesOnHost(ctx, hostID)
+	byHost, err := s.discoverOnHosts(ctx, s.org(p), []model.Host{host}, apps)
+	return byHost[host.ID], err
+}
+
+// discoverOnHosts is DiscoveredApplications for several hosts, keyed by host id, in a constant number of reads. Every
+// host given has an entry. apps holds at least every application deployed to one of them.
+func (s *Service) discoverOnHosts(ctx context.Context, org *store.OrgStore, hosts []model.Host, apps []model.Application) (map[string][]model.DiscoveredApplication, error) {
+	ids := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		ids = append(ids, h.ID)
+	}
+	containers, err := org.ContainersOnHosts(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	ownIDs := make(map[string]bool, len(ownApps)+len(ownDatabases))
-	for _, a := range ownApps {
-		ownIDs[a.ID] = true
+	var units map[string][]model.Unit
+	if len(s.appUnits) > 0 {
+		if units, err = org.UnitsOnHosts(ctx, ids); err != nil {
+			return nil, err
+		}
 	}
-	for _, d := range ownDatabases {
-		ownIDs[d.ID] = true
-	}
-	online, err := s.hostOnline(ctx, p, hostID)
+	databases, err := org.ListDatabases(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	discovered := DiscoverApplications(containers, s.appLabels, ownIDs)
-	for i := range discovered {
-		discovered[i].Health = ApplicationHealth(discovered[i].Containers, nil, !online)
+	own := make(map[string]map[string]bool, len(hosts))
+	for _, h := range hosts {
+		own[h.ID] = make(map[string]bool)
 	}
-	return discovered, nil
+	for _, a := range apps {
+		for _, h := range a.Hosts {
+			if own[h] != nil {
+				own[h][a.ID] = true
+			}
+		}
+	}
+	for _, d := range databases {
+		if own[d.HostID] != nil {
+			own[d.HostID][d.ID] = true
+		}
+	}
+	out := make(map[string][]model.DiscoveredApplication, len(hosts))
+	for _, h := range hosts {
+		found := DiscoverApplications(containers[h.ID], s.appLabels, own[h.ID])
+		for i := range found {
+			found[i].Health = ApplicationHealth(found[i].Containers, nil, !h.Online)
+		}
+		found = append(found, discoverUnits(units[h.ID], s.appUnits, !h.Online)...)
+		sortDiscovered(found)
+		out[h.ID] = found
+	}
+	return out, nil
+}
+
+// ApplicationCounts says how many applications each host runs, keyed by host id: the deployed ones the principal
+// reaches and the discovered ones, which is what the host's page lists.
+func (s *Service) ApplicationCounts(ctx context.Context, p model.Principal, hosts []model.Host) (map[string]int, error) {
+	apps, err := s.org(p).ListApplications(ctx, store.ApplicationFilter{})
+	if err != nil {
+		return nil, err
+	}
+	discovered, err := s.discoverOnHosts(ctx, s.org(p), hosts, apps)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(hosts))
+	for id, found := range discovered {
+		counts[id] = len(found)
+	}
+	for _, a := range reachableApplications(p, apps) {
+		for _, h := range a.Hosts {
+			counts[h]++
+		}
+	}
+	return counts, nil
+}
+
+// discoverUnits returns one application per service that matches a glob, named after the unit. A unit systemd only
+// knows by name, because another one mentions it, is not one.
+func discoverUnits(units []model.Unit, globs []string, offline bool) []model.DiscoveredApplication {
+	var out []model.DiscoveredApplication
+	for _, u := range units {
+		name, service := strings.CutSuffix(u.Name, ".service")
+		if !service || u.LoadState == "not-found" || !slices.ContainsFunc(globs, func(g string) bool {
+			ok, _ := path.Match(g, u.Name)
+			return ok
+		}) {
+			continue
+		}
+		out = append(out, model.DiscoveredApplication{
+			Name: name, Source: model.SourceSystemd, Health: unitHealth(u, offline), Containers: []model.Container{}, Unit: &u,
+		})
+	}
+	return out
+}
+
+// unitHealth derives a service's health from its own state. A unit that restarts, starts or stops is degraded.
+func unitHealth(u model.Unit, offline bool) model.ApplicationHealth {
+	if offline {
+		return model.ApplicationUnknown
+	}
+	switch u.ActiveState {
+	case "active", "reloading", "refreshing":
+		return model.ApplicationHealthy
+	case "activating", "deactivating", "maintenance":
+		return model.ApplicationDegraded
+	}
+	return model.ApplicationDown
 }
 
 // DiscoverApplications groups containers into the applications an existing
@@ -120,16 +210,15 @@ func DiscoverApplications(containers []model.Container, appLabelKeys []string, o
 		}
 		out = append(out, g)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Name != out[j].Name {
-			return out[i].Name < out[j].Name
-		}
-		if out[i].Environment != out[j].Environment {
-			return out[i].Environment < out[j].Environment
-		}
-		return out[i].Source < out[j].Source
-	})
+	sortDiscovered(out)
 	return out
+}
+
+// sortDiscovered orders applications by name, then environment, then source.
+func sortDiscovered(apps []model.DiscoveredApplication) {
+	slices.SortFunc(apps, func(a, b model.DiscoveredApplication) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Environment, b.Environment), cmp.Compare(a.Source, b.Source))
+	})
 }
 
 // classifyContainer decides which discovered application, if any, a

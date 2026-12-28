@@ -232,13 +232,13 @@ under this rule, without refusing the summary: `logs_available` SHALL still say 
 answered, and the container SHALL still be listed among those that are down.
 
 Listing a host's containers and stacks and reading a container's resource metrics SHALL stay
-organization-scoped: they carry names, images, states and labels, and no environment, file or output. A
-unit's journal SHALL stay with the organization role, because no application is a systemd unit; a host whose
-Docker daemon writes container output to the journal exposes that output there, and this capability does not
-narrow it. A host's process list SHALL stay with the organization role as well: it carries each process's
-command line, a container's processes included, so a secret passed as a container argument is readable there,
-and this capability does not narrow that either. What machinator itself puts on a
-command line is the `secrets-off-argv` spec's rule, not this one's.
+organization-scoped: they carry names, images, states and labels, and no environment, file or output. A unit's
+journal SHALL stay with the organization role, because no application of a project is a systemd unit, and a
+discovered one belongs to no project; a host whose Docker daemon writes container output to the journal
+exposes that output there, and this capability does not narrow it. A host's process list SHALL stay with the
+organization role as well: it carries each process's command line, a container's processes included, so a
+secret passed as a container argument is readable there, and this capability does not narrow that either. What
+machinator itself puts on a command line is the `secrets-off-argv` spec's rule, not this one's.
 
 The limit SHALL NOT extend to a token restricted to one project. Such a token SHALL be refused every write
 that is not on its project or on something that hangs off it — every write named in the paragraph above, the
