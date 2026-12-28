@@ -379,6 +379,21 @@ has not stayed healthy for two minutes across as many as three restarts. `MACHIN
 `gh auth token` if the GitHub CLI is set up) is needed for either path only with a private repository, or to lift
 GitHub's anonymous rate limit.
 
+The hub applies the database migrations a new release carries when it starts. A deploy script of your own can apply
+them before it swaps the binary, so a migration that fails stops the deploy while the old hub still runs:
+
+```bash
+MACHINATOR_DATABASE_URL=... ./machinator-new hub migrate    # "applied <file>" for each, or "no migration to apply"
+```
+
+Give it the URL the hub itself uses: what a migration creates belongs to the role that ran it, so a superuser is
+refused, as at the hub's start. The old hub keeps running meanwhile, on the new schema until it is replaced, so take a
+dump first. The command waits for a hub that is migrating at that moment, but a migration that waits more than 10
+seconds for a table fails, because the running hub's queries queue behind it: do not run it during a dump, and run it
+again if it fails that way. It goes on from the migration that failed. When the connection is lost during a commit, no
+"applied" line is printed and the error names the migration: the table `schema_migrations` says whether it was applied,
+and another run applies it only if it was not.
+
 ### Going back to an older release
 
 A release before previews knows neither their tables nor the command that removes one: a preview would look like an
