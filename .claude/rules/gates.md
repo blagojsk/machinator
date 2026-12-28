@@ -14,11 +14,11 @@ allows it to be merged into master." Then: "we need to make this a standard and 
 - **GitHub runs no quality check, only its own security checks**: code scanning, secret scanning, and
   `dependency-review.yml`, which fails a pull request that brings in a package with a known vulnerability. A pull
   request merges only once they have passed too: whoever asks for the green light reads them first, at that commit, and
-  names any that failed or still runs. Dependency review follows GitHub's list of known vulnerabilities, so it may fail
-  with no change of ours: then the package is updated, or the approver names the finding and accepts it. No workflow
-  runs tests, linters or type checks, and none builds on a pull request, a schedule or a push to any branch but master.
-  A repository's workflows are this one, its release (on a push to master, or a version tag pushed by hand) and its
-  deploy dispatches (`standards/docs/deploy.md`), nothing else.
+  names any that did not pass or still runs. Dependency review follows GitHub's list of known vulnerabilities, so it may
+  fail with no change of ours: then the package is updated, or the approver names the finding and accepts it. No
+  workflow runs tests, linters or type checks, and none builds on a pull request, a schedule or a push to any branch but
+  master. A repository's workflows are this one, its release (on a push to master, or a version tag pushed by hand) and
+  its deploy dispatches (`standards/docs/deploy.md`), nothing else.
 - **No Dependabot version updates**: each would be a pull request nobody's gate ran on. GitHub opens one only for a
   package with a known vulnerability and a fixed version, and it goes through the gate and the approver like any other
   branch. Its commit is a `build`, which releases nothing: it ships with the next release. When that cannot wait, the
