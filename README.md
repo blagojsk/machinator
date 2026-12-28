@@ -380,7 +380,7 @@ The hub applies the database migrations a new release carries when it starts. A 
 them before it swaps the binary, so a migration that fails stops the deploy while the old hub still runs:
 
 ```bash
-MACHINATOR_DATABASE_URL=... ./machinator-new hub migrate     # prints "applied <file>" for each, or "no migration to apply"
+MACHINATOR_DATABASE_URL=... ./machinator-new hub migrate    # "applied <file>" for each, or "no migration to apply"
 ```
 
 It waits for a hub that is migrating at that moment, and has no time limit of its own. Take a dump first: the old hub
