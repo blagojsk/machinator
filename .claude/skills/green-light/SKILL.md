@@ -21,13 +21,13 @@ session works in. `R=$(gh api repos/{owner}/{repo} --jq .full_name)`. The rules 
    (`.claude/rules/core.md`). Asked by email instead, it goes to an approver as `.claude/rules/core.md` says: the ask
    `ready` printed and a new one-time code, the code recorded on the pull request with the ask.
 3. Only after an approver's explicit yes for that commit (`.claude/rules/core.md`), read the security checks of step 2
-   again: `dependency-review` and code scanning (`CodeQL`) both ran at that commit, and every check concluded `success`,
-   or `failure` with each finding one the approver accepted by name. A run in progress is waited for, and a missing one
-   or one with any other conclusion, such as cancelled or timed out, is started again: neither can be accepted.
-   Otherwise report it and stop. Then first `"$S/pr-record.sh" "$R" <pr> greenlight <full-sha> "<the approver's words,
-   verbatim>" --by <approver> --via <chat|email message id>`, and after it `gh pr merge <pr> -R "$R" --merge
-   --match-head-commit <full-sha> --delete-branch`, or, where `gh pr merge` cannot run, `"$S/pr-merge.sh" "$R" <pr>
-   <full-sha>`. Then remove the local branch with its worktree, and close each issue it resolved with a comment naming
-   the pull request.
+   again. `dependency-review` and code scanning (`CodeQL`, read once every `Analyze` run has ended) must both be there,
+   and every check must have concluded `success`. One exception: a check that failed on findings it lists, when the
+   approver accepted each of them by name. Wait for a check that still runs, start again one that is missing or ended
+   any other way, a failure that lists no finding included, and stop and report what does not pass then. Then first
+   `"$S/pr-record.sh" "$R" <pr> greenlight <full-sha> "<the approver's words, verbatim>" --by <approver> --via
+   <chat|email message id>`, and after it `gh pr merge <pr> -R "$R" --merge --match-head-commit <full-sha>
+   --delete-branch`, or, where `gh pr merge` cannot run, `"$S/pr-merge.sh" "$R" <pr> <full-sha>`. Then remove the local
+   branch with its worktree, and close each issue it resolved with a comment naming the pull request.
 4. Never rebase, squash or force-push. A refused or failed merge is reported, never retried by another route, except
    `pr-merge.sh` after `gh pr merge` failed only because GraphQL is unavailable.
