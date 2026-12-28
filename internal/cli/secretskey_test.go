@@ -88,6 +88,37 @@ func TestSecretsKeyFile(t *testing.T) {
 		}
 	})
 
+	t.Run("a systemd credential is warned about only when everybody can read it", func(t *testing.T) {
+		dsn := storetest.DSN(t)
+		tests := []struct {
+			name        string
+			mode        os.FileMode
+			credentials func(path string) string
+			warned      bool
+		}{
+			{"the mode systemd gives it", 0o440, filepath.Dir, false},
+			{"readable by everybody", 0o444, filepath.Dir, true},
+			{"the same mode with no credentials", 0o440, func(string) string { return "" }, true},
+			{"the same mode in another directory", 0o440, func(string) string { return t.TempDir() }, true},
+			{"below the credentials directory", 0o440, func(path string) string {
+				return filepath.Dir(filepath.Dir(path))
+			}, true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				path := keyFile(t, randomKey(t), tt.mode)
+				t.Setenv("CREDENTIALS_DIRECTORY", tt.credentials(path))
+				code, _, stderr := runCLI(t, "var", "list", "--secrets-key-file", path, "--database-url", dsn)
+				if code != exitOK {
+					t.Fatalf("var list: exit %d, stderr: %s", code, stderr)
+				}
+				if got := strings.Contains(stderr, "is readable by others"); got != tt.warned {
+					t.Errorf("warned %v, want %v: %s", got, tt.warned, stderr)
+				}
+			})
+		}
+	})
+
 	t.Run("in direct mode the variable's key wins over the file's", func(t *testing.T) {
 		dsn := storetest.DSN(t)
 		envKey, fileKey := randomKey(t), keyFile(t, randomKey(t), 0o600)
