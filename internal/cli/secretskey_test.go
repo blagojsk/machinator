@@ -88,7 +88,7 @@ func TestSecretsKeyFile(t *testing.T) {
 		}
 	})
 
-	t.Run("a systemd credential is warned about only when everybody can read it", func(t *testing.T) {
+	t.Run("a systemd credential is not warned about, and nothing else is let through", func(t *testing.T) {
 		dsn := storetest.DSN(t)
 		tests := []struct {
 			name        string
@@ -98,6 +98,8 @@ func TestSecretsKeyFile(t *testing.T) {
 		}{
 			{"the mode systemd gives it", 0o440, filepath.Dir, false},
 			{"readable by everybody", 0o444, filepath.Dir, true},
+			{"readable by a group and writable by its owner", 0o640, filepath.Dir, true},
+			{"writable by a group", 0o460, filepath.Dir, true},
 			{"the same mode with no credentials", 0o440, func(string) string { return "" }, true},
 			{"the same mode in another directory", 0o440, func(string) string { return t.TempDir() }, true},
 			{"below the credentials directory", 0o440, func(path string) string {
@@ -114,6 +116,29 @@ func TestSecretsKeyFile(t *testing.T) {
 				}
 				if got := strings.Contains(stderr, "is readable by others"); got != tt.warned {
 					t.Errorf("warned %v, want %v: %s", got, tt.warned, stderr)
+				}
+			})
+		}
+	})
+
+	t.Run("a link or a relative name in the credentials directory is warned about", func(t *testing.T) {
+		dsn := storetest.DSN(t)
+		target, dir := keyFile(t, randomKey(t), 0o440), t.TempDir()
+		link := filepath.Join(dir, "secrets-key")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		tests := []struct{ name, workDir, credentials, path string }{
+			{"a link to a file elsewhere", dir, dir, link},
+			{"a relative directory", filepath.Dir(target), ".", filepath.Base(target)},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Chdir(tt.workDir)
+				t.Setenv("CREDENTIALS_DIRECTORY", tt.credentials)
+				code, _, stderr := runCLI(t, "var", "list", "--secrets-key-file", tt.path, "--database-url", dsn)
+				if code != exitOK || !strings.Contains(stderr, "is readable by others") {
+					t.Errorf("exit %d and no warning: %s", code, stderr)
 				}
 			})
 		}

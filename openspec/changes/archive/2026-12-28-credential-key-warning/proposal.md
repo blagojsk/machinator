@@ -11,7 +11,7 @@ and always wrong teaches people to ignore the real one.
 
 ## What Changes
 
-- For a file directly in systemd's credentials directory only the bits for others count.
+- A regular file of mode 0440 directly in systemd's credentials directory is not warned about.
 
 ## Capabilities
 
@@ -21,4 +21,5 @@ and always wrong teaches people to ignore the real one.
 
 ## Impact
 
-No other file is judged differently, and a credential that everybody can read is still warned about.
+Every other file, mode and link is judged as before. The hub believes `CREDENTIALS_DIRECTORY`: whoever sets the hub's
+environment also names its key file.
