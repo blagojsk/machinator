@@ -15,8 +15,10 @@ is standard base64 of exactly 32 bytes. The file SHALL be read once, when the co
 be read, is not base64 or does not decode to 32 bytes SHALL stop the command with
 `secrets key file <path>: <reason>`, which the hub prefixes with `hub: refusing to start: `; the message SHALL
 name the path and never any part of the content. A file readable or writable by its group or by others SHALL be
-logged at `warn` as `secrets key file <path> is readable by others` and SHALL still be used, because a systemd
-credential and a container secret arrive with modes the hub does not choose.
+logged at `warn` as `secrets key file <path> is readable by others` and SHALL still be used, because a container
+secret arrives with a mode the hub does not choose. A systemd credential SHALL NOT be logged so: a regular file, not a
+link, of mode exactly 0440, directly in the absolute path that `CREDENTIALS_DIRECTORY` names. systemd lets the service's
+user in through an access list there, so the group bit lets no group in.
 
 `--secrets-key` (`MACHINATOR_SECRETS_KEY`) SHALL keep working on a hub in direct mode (next requirement). The hub
 SHALL log at `warn`, at every start where it is set,
@@ -34,6 +36,11 @@ No log line, event, error or command output SHALL carry a key, a wrapped key or 
 - **WHEN** the hub starts with `MACHINATOR_SECRETS_KEY_FILE` naming a file that holds 16 bytes of base64
 - **THEN** it exits with `hub: refusing to start: secrets key file <path>: ` followed by the reason
 - **AND** the message contains no part of the file's content
+
+#### Scenario: The key file is a systemd credential
+
+- **WHEN** the hub runs under systemd with `LoadCredential=` and `MACHINATOR_SECRETS_KEY_FILE` naming that credential
+- **THEN** it logs no warning about who can read the file
 
 #### Scenario: The environment variable is still set
 

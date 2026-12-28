@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 )
@@ -58,6 +59,20 @@ func (a *secretsKeyArgs) resolve() (secretsKeys, error) {
 	return keys, err
 }
 
+// openToOthers says whether somebody else can get at a key file. systemd gives a credential the mode 0440 and lets the
+// service's user in through an access list, which the group bit then stands for: no group can read it. Only exactly
+// that is let through, a link or any other mode is not.
+func openToOthers(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm()&0o077 == 0 {
+		return false
+	}
+	dir := os.Getenv("CREDENTIALS_DIRECTORY")
+	entry, err := os.Lstat(path)
+	credential := err == nil && entry.Mode() == 0o440 && filepath.IsAbs(dir) && filepath.Dir(path) == filepath.Clean(dir)
+	return !credential
+}
+
 // readSecretsKeyFile reads a key file: base64 of 32 bytes with white space around it. An error names the path and
 // the rule and never any part of the content.
 func readSecretsKeyFile(path string, logger *slog.Logger) ([]byte, error) {
@@ -69,7 +84,7 @@ func readSecretsKeyFile(path string, logger *slog.Logger) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("secrets key file %s: %w", path, err)
 	}
-	if info, err := os.Stat(path); err == nil && logger != nil && info.Mode().Perm()&0o077 != 0 {
+	if logger != nil && openToOthers(path) {
 		logger.Warn(fmt.Sprintf("secrets key file %s is readable by others", path))
 	}
 	key, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(body)))
