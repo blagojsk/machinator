@@ -21,9 +21,10 @@ session works in. `R=$(gh api repos/{owner}/{repo} --jq .full_name)`. The rules 
    (`.claude/rules/core.md`). Asked by email instead, it goes to an approver as `.claude/rules/core.md` says: the ask
    `ready` printed and a new one-time code, the code recorded on the pull request with the ask.
 3. Only after an approver's explicit yes for that commit (`.claude/rules/core.md`), read the security checks of step 2
-   again: `dependency-review` and code scanning (`CodeQL`) both ran at that commit, and every check concluded `success`.
-   A missing run or any other conclusion, a cancelled or timed-out one included, is one the approver accepted by name;
-   else report it and stop. Then first `"$S/pr-record.sh" "$R" <pr> greenlight <full-sha> "<the approver's words,
+   again: `dependency-review` and code scanning (`CodeQL`) both ran at that commit, and every check concluded `success`,
+   or `failure` with each finding one the approver accepted by name. A run in progress is waited for, and a missing one
+   or one with any other conclusion, such as cancelled or timed out, is started again: neither can be accepted.
+   Otherwise report it and stop. Then first `"$S/pr-record.sh" "$R" <pr> greenlight <full-sha> "<the approver's words,
    verbatim>" --by <approver> --via <chat|email message id>`, and after it `gh pr merge <pr> -R "$R" --merge
    --match-head-commit <full-sha> --delete-branch`, or, where `gh pr merge` cannot run, `"$S/pr-merge.sh" "$R" <pr>
    <full-sha>`. Then remove the local branch with its worktree, and close each issue it resolved with a comment naming

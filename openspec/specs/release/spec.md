@@ -254,7 +254,8 @@ repository on the machine, so one heavy gate runs per machine at a time.
 `dependency-review.yml` SHALL run on every pull request with no permission but to read the repository, and SHALL fail
 one that brings in a package with a known vulnerability, whether the product, the tests or the build use it. It is a
 security check of GitHub's, not a quality gate, and it stands beside code scanning and secret scanning. A branch SHALL
-merge only once these checks have passed at that commit, or the owner has accepted a finding by name.
+merge only once these checks have passed at that commit, or an approver has accepted each finding by name. A check that
+is missing, still runs or did not finish has not passed and cannot be accepted.
 
 #### Scenario: A vulnerable package
 
@@ -264,7 +265,7 @@ merge only once these checks have passed at that commit, or the owner has accept
 #### Scenario: The green light is asked for
 
 - **WHEN** the owner's green light is asked for
-- **THEN** the ask names every security check that failed or still runs at that commit
+- **THEN** the ask names every security check that is missing or did not conclude `success` at that commit
 
 ### Requirement: A branch merges only on the owner's green light
 

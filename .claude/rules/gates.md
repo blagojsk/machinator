@@ -153,6 +153,10 @@ Fable access, say) blocks the green light request; say so by name.
   with the text `pr-record.sh ready` prints, and the version the merge would release, or that it releases none:
   `standards/scripts/next-version.sh --at <commit>` previews it, with the flags the release workflow passes, once for
   each prefix it releases.
+- **GitHub's security checks are read again right before the merge**, at that commit: `dependency-review` and code
+  scanning ran and passed, or the approver accepted each finding by name. A run in progress is waited for, and one that
+  is missing or did not finish is started again; neither can be accepted. `pr-record.sh` and `pr-merge.sh` do not read
+  them.
 - **One green light covers one branch at one commit.** A new commit on the branch needs a new one; there is no standing
   permission to merge.
 - **The approver's green light is recorded** on the pull request with `pr-record.sh greenlight <sha> "<the
