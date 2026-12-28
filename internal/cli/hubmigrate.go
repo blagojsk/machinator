@@ -2,10 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 )
+
+// hubMigrateLockTimeout is how long a migration may wait for a table: the hub that still runs waits behind it.
+const hubMigrateLockTimeout = 10 * time.Second
 
 // runHubMigrate is `machinator hub migrate`: the migrations this binary carries, applied before it replaces the one
 // that runs. It has no time limit, because a migration may be long and stopping one half way only undoes it.
@@ -22,16 +27,24 @@ func runHubMigrate(ctx context.Context, e env, args []string) error {
 	if *dsn == "" {
 		return usagef(fs.Usage, "--database-url is required (or MACHINATOR_DATABASE_URL)")
 	}
-	st, err := store.Open(ctx, *dsn)
+	applied := 0
+	err = store.Migrate(ctx, *dsn, store.MigrateOptions{
+		Applied: func(name string) {
+			applied++
+			fmt.Fprintln(e.stdout, "applied", name)
+		},
+		LockTimeout:       hubMigrateLockTimeout,
+		AllowInsecureRole: envOr("MACHINATOR_HUB_ALLOW_BYPASSRLS", "") == "1",
+	})
+	if errors.Is(err, store.ErrInsecureRole) {
+		return fmt.Errorf("hub migrate: use the hub's own role: %w (set MACHINATOR_HUB_ALLOW_BYPASSRLS=1 for development)",
+			err)
+	}
 	if err != nil {
 		return fmt.Errorf("hub migrate: %w", err)
 	}
-	defer st.Close()
-	if len(st.Migrated) == 0 {
+	if applied == 0 {
 		fmt.Fprintln(e.stdout, "no migration to apply")
-	}
-	for _, name := range st.Migrated {
-		fmt.Fprintln(e.stdout, "applied", name)
 	}
 	return nil
 }

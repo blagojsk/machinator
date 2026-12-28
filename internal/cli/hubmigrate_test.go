@@ -43,6 +43,7 @@ func migrateLedger(t *testing.T, dsn string) []string {
 }
 
 func TestHubMigrate(t *testing.T) {
+	t.Setenv("MACHINATOR_HUB_ALLOW_BYPASSRLS", "1") // the fixture's role is a superuser
 	dsn := storetest.DSN(t)
 
 	code, stdout, stderr := runCLI(t, "hub", "migrate", "--database-url", dsn)
@@ -73,6 +74,7 @@ func TestHubMigrate(t *testing.T) {
 }
 
 func TestHubMigrateFails(t *testing.T) {
+	t.Setenv("MACHINATOR_HUB_ALLOW_BYPASSRLS", "1")
 	const failing = "039_secrets_keys.sql"
 	dsn := storetest.DSN(t)
 	// The migration's index cannot be made on a view that took its table's name.
@@ -89,6 +91,9 @@ func TestHubMigrateFails(t *testing.T) {
 	if len(before) == 0 || before[len(before)-1] >= failing {
 		t.Fatalf("recorded %v, want every migration before %s and no later one", before, failing)
 	}
+	if want := "applied " + strings.Join(before, "\napplied ") + "\n"; stdout != want {
+		t.Errorf("stdout = %q, want what stayed applied, %q", stdout, want)
+	}
 
 	migrateExec(t, dsn, `DROP VIEW secrets_keys`)
 	code, stdout, stderr = runCLI(t, "hub", "migrate", "--database-url", dsn)
@@ -97,6 +102,32 @@ func TestHubMigrateFails(t *testing.T) {
 	}
 	if !strings.HasPrefix(stdout, "applied "+failing+"\n") {
 		t.Errorf("stdout = %q, want it to go on from %s", stdout, failing)
+	}
+}
+
+func TestHubMigrateRefusesASuperuser(t *testing.T) {
+	t.Setenv("MACHINATOR_HUB_ALLOW_BYPASSRLS", "")
+	dsn := storetest.DSN(t)
+	code, stdout, stderr := runCLI(t, "hub", "migrate", "--database-url", dsn)
+	if code != exitError || !strings.Contains(stderr, "use the hub's own role") {
+		t.Errorf("exit %d, want %d and the reason; stderr: %s", code, exitError, stderr)
+	}
+	if stdout != "" {
+		t.Errorf("stdout = %q, want nothing applied", stdout)
+	}
+	migrateExec(t, dsn, `CREATE TABLE schema_migrations (proof INT)`) // fails if the run had created it
+}
+
+func TestHubMigrateHidesTheURL(t *testing.T) {
+	_, _, stderr := runCLI(t, "hub", "migrate", "--database-url", "host=127.0.0.1 port=x password = hunter2")
+	if !strings.Contains(stderr, "the database URL cannot be parsed") || strings.Contains(stderr, "hunter2") {
+		t.Errorf("stderr = %q, want the refusal without the string", stderr)
+	}
+}
+
+func TestHubMigrateIsListed(t *testing.T) {
+	if _, stdout, _ := runCLI(t, "help"); !strings.Contains(stdout, "hub migrate ") {
+		t.Error("help does not name hub migrate")
 	}
 }
 

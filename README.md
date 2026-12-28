@@ -383,8 +383,11 @@ them before it swaps the binary, so a migration that fails stops the deploy whil
 MACHINATOR_DATABASE_URL=... ./machinator-new hub migrate    # "applied <file>" for each, or "no migration to apply"
 ```
 
-It waits for a hub that is migrating at that moment, and has no time limit of its own. Take a dump first: the old hub
-keeps running on the new schema until it is replaced.
+Give it the URL the hub itself uses: what a migration creates belongs to the role that ran it, so a superuser is
+refused, as at the hub's start. The old hub keeps running meanwhile, on the new schema until it is replaced, so take a
+dump first. The command waits for a hub that is migrating at that moment, but a migration that waits more than 10
+seconds for a table fails, because the running hub's queries queue behind it: do not run it during a dump, and run it
+again if it fails that way. It goes on from the migration that failed.
 
 ### Going back to an older release
 

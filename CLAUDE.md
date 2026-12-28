@@ -43,6 +43,8 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 # The store
 
+- The hub applies pending migrations when it starts, an exception to `.claude/rules/go.md`: a hub installed by hand has
+  no deploy script that runs `hub migrate` first.
 - `last_used` on a token moves only when what is stored is older than five minutes: a credential used in a loop must
   not put a row write on every call.
 
