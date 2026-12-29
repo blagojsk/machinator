@@ -166,6 +166,7 @@ type fakeDocker struct {
 	statsFail    map[string]bool
 	exitCodes    map[string]int
 	exitPolicies map[string]string
+	runPolicies  map[string]string
 	exitFail     map[string]bool
 	exitCalls    []string
 	// gate, when set, holds every Stats and ExitCode call until the test lets it go.
@@ -202,19 +203,19 @@ func (f *fakeDocker) Containers(context.Context) ([]model.Container, error) {
 	return f.containers, f.containersErr
 }
 
-func (f *fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, string, error) {
+func (f *fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, model.ContainerInspect, error) {
 	f.mu.Lock()
 	f.statCalls = append(f.statCalls, id)
 	f.mu.Unlock()
 	f.gate.pass()
 	if f.statsErr != nil || f.statsFail[id] {
-		return model.ContainerSample{}, "", errors.New("stats failed")
+		return model.ContainerSample{}, model.ContainerInspect{}, errors.New("stats failed")
 	}
 	// collect.Docker.Stats always fills in ContainerID itself; the fake does
 	// the same so a caller does not have to repeat the id in every fixture.
 	sample := f.stats[id]
 	sample.ContainerID = id
-	return sample, f.healths[id], nil
+	return sample, model.ContainerInspect{Health: f.healths[id], RestartPolicy: f.runPolicies[id]}, nil
 }
 
 func (f *fakeDocker) Exit(_ context.Context, id string) (model.ContainerExit, error) {
@@ -692,6 +693,15 @@ func TestBuildReportContainerHealth(t *testing.T) {
 			containers: []model.Container{{ID: "a", Name: "a", State: "running"}},
 			docker:     &fakeDocker{healths: map[string]string{"a": "none"}},
 			wantHealth: map[string]string{"a": "none"},
+		},
+		{
+			name: "a running container carries its restart policy, and one whose inspect failed carries none",
+			containers: []model.Container{
+				{ID: "a", Name: "a", State: "running"}, {ID: "b", Name: "b", State: "running"},
+			},
+			docker: &fakeDocker{statsFail: map[string]bool{"b": true},
+				runPolicies: map[string]string{"a": "no", "b": "always"}},
+			wantPolicy: map[string]string{"a": "no", "b": ""},
 		},
 		{
 			name: "a stopped container has no health and is never asked",

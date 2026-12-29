@@ -372,14 +372,14 @@ func (d fakeDocker) Containers(context.Context) ([]model.Container, error) {
 	}, nil
 }
 
-func (d fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, string, error) {
+func (d fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, model.ContainerInspect, error) {
 	if id != "storefront-web" {
-		return model.ContainerSample{}, "", nil
+		return model.ContainerSample{}, model.ContainerInspect{}, nil
 	}
 	if d.webUnhealthy != nil && d.webUnhealthy.Load() {
-		return model.ContainerSample{}, model.HealthUnhealthy, nil
+		return model.ContainerSample{}, model.ContainerInspect{Health: model.HealthUnhealthy}, nil
 	}
-	return model.ContainerSample{}, model.HealthHealthy, nil
+	return model.ContainerSample{}, model.ContainerInspect{Health: model.HealthHealthy}, nil
 }
 
 func (fakeDocker) Exit(context.Context, string) (model.ContainerExit, error) {
