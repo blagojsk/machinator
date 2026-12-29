@@ -2,12 +2,12 @@
 
 ### Requirement: A hub told to stop ends what is only waiting, and exits cleanly
 
-When the hub is told to stop it SHALL accept no new connection and SHALL end at once every request that only waits for
-something to happen: an agent's parked command poll SHALL be answered with what is queued for its host, an empty list
-when nothing is, and a `/ui/stream` feed that names no stream SHALL end. A command poll received after that SHALL be
-answered at once. Every other request, a feed that follows a tail or a terminal included, SHALL have up to 10 seconds to
-finish. The hub SHALL exit 0 when every request finished in that time, and SHALL exit non-zero, naming the deadline,
-when one did not.
+When the hub is told to stop it SHALL accept no new connection and SHALL end at once every request that only waits
+for something to happen: an agent's parked command poll SHALL be answered with what is queued for its host, an empty
+list when nothing is, and a `/ui/stream` feed that names no stream SHALL end. A command poll received after that
+SHALL be answered at once. Every other request, a feed that follows a tail or a terminal included, SHALL have up to
+10 seconds to finish. The hub SHALL exit 0 when every request finished in that time, and SHALL exit non-zero, naming
+the deadline, when one did not.
 
 #### Scenario: Agents are waiting for a command
 - **WHEN** the hub receives SIGTERM while agents have parked polls and no other request is open
@@ -24,10 +24,10 @@ when one did not.
 ### Requirement: An open alert is closed by hand only once its problem is gone
 
 `Service` SHALL list the organization's open alerts, oldest first, and SHALL close one by its id. Alerts are
-organization-scoped, as events are: every member and every token of the organization with `read` lists them, and closing
-one needs what any other organization-scoped write needs. A token restricted to a project SHALL be refused the close. An
-alert of another organization, or an id that does not exist, SHALL be not found. Closing an alert that is already
-resolved SHALL answer it as it is and write nothing.
+organization-scoped, as events are: every member and every token of the organization with `read` lists them, and
+closing one needs what any other organization-scoped write needs. A token restricted to a project SHALL be refused
+the close. An alert of another organization, or an id that does not exist, SHALL be not found. Closing an alert that
+is already resolved SHALL answer it as it is and write nothing.
 
 A close SHALL be refused with `the problem is still there`, and what the hub sees, while the hub's last word on the
 alert's subject shows its cause:
@@ -51,8 +51,8 @@ alert's subject shows its cause:
 The last report is the last one since the hub started; before the first one nothing is known and the close is allowed.
 `runbook_pending` and `subscription_lapsed` SHALL be refused with `this alert waits on a decision and closes with it`.
 
-An alert SHALL NOT end closed because its cause arrived while it was being closed. A cause that is there, or comes back,
-after a close SHALL open a new alert at the next report, probe or rule evaluation that shows it.
+An alert SHALL NOT end closed because its cause arrived while it was being closed. A cause that is there, or comes
+back, after a close SHALL open a new alert at the next report, probe or rule evaluation that shows it.
 
 A close SHALL write one `action` event naming the actor, the kind, the host and the subject, and SHALL NOT write the
 resolving event of the alert's pair, since nothing recovered. It SHALL notify once, as a resolution, every channel a
@@ -105,21 +105,22 @@ SHALL become an event:
 - a report's `HostInfo.AgentVersion` differing from the one the host last reported → `agent_updated`, which is
   what a `self_update` command's restart looks like from here
 
-A container that disappears while running SHALL be `container_exited`, unless its stored restart policy is `no`: nothing
-was meant to bring that one back, so it SHALL be `container_removed` (info), which opens no alert, and
+A container that disappears while running SHALL be `container_exited`, unless its stored restart policy is `no`:
+nothing was meant to bring that one back, so it SHALL be `container_removed` (info), which opens no alert, and
 `container_healthy` as well when its `container_unhealthy` alert is open. A restart policy that is not known, or any
 other, SHALL be `container_exited`. A container that disappears while stopped SHALL be `container_recovered`, so its
 alert resolves, and `container_healthy` as well when its `container_unhealthy` alert is open; a stack that disappears
 while `running` SHALL be `stack_degraded`, unless every container of it had the restart policy `no`, and one that
-disappears while `partial` or `stopped` `stack_recovered`. A report with Docker absent SHALL clear the snapshot without
-raising anything. A report with `containers_failed` `true` says nothing about containers: ingest SHALL leave the
-container snapshot, the open container alerts and the container restart clocks as they are. A report with `units_failed`
-`true` says nothing about units: ingest SHALL leave the unit snapshot, the open unit alerts and the unit restart clocks
-as they are. A report with a non-empty `units_unknown` says the agent could not compute some unit rows this time: ingest
-SHALL carry the previous row of each unit `units_unknown` names, and of no other unit, that the report has no row for
-into the new snapshot, so it is neither replaced by a guess nor read as gone, and a name with no previous row SHALL stay
-absent. A name the report has a row for SHALL NOT be duplicated. The process snapshot SHALL NOT be diffed: an inventory
-of what is running is not a state machine, and there is no `process_failed` to raise.
+disappears while `partial` or `stopped` `stack_recovered`. A report with Docker absent SHALL clear the snapshot
+without raising anything. A report with `containers_failed` `true` says nothing about containers: ingest SHALL leave
+the container snapshot, the open container alerts and the container restart clocks as they are. A report with
+`units_failed` `true` says nothing about units: ingest SHALL leave the unit snapshot, the open unit alerts and the
+unit restart clocks as they are. A report with a non-empty `units_unknown` says the agent could not compute some unit
+rows this time: ingest SHALL carry the previous row of each unit `units_unknown` names, and of no other unit, that
+the report has no row for into the new snapshot, so it is neither replaced by a guess nor read as gone, and a name
+with no previous row SHALL stay absent. A name the report has a row for SHALL NOT be duplicated. The process snapshot
+SHALL NOT be diffed: an inventory of what is running is not a state machine, and there is no `process_failed` to
+raise.
 
 #### Scenario: A container disappears while it was running
 - **WHEN** a running container is absent from the next report
