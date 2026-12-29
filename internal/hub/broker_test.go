@@ -918,3 +918,34 @@ func TestStackVerbsLeaveTheOwnersRecordAlone(t *testing.T) {
 		t.Errorf("applications after = %+v, %v, want the one still there", apps, err)
 	}
 }
+
+// TestWaitCommandsWhenTheHubStops covers a poll that is parked when the hub is told to stop, and one that comes after.
+func TestWaitCommandsWhenTheHubStops(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("a parked poll is answered with an empty list", func(t *testing.T) {
+		f := newFixture(t)
+		host := f.online(t, "web-1")
+		time.AfterFunc(50*time.Millisecond, f.Stop)
+		start := time.Now()
+		got, err := f.WaitCommands(ctx, host.ID, 20*time.Second)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("WaitCommands = %#v, %v; want an empty list", got, err)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("the poll took %s, so the stop did not end it", took)
+		}
+	})
+
+	t.Run("a queued command is still handed out", func(t *testing.T) {
+		f := newFixture(t)
+		host := f.online(t, "web-1")
+		f.Stop()
+		f.Stop()
+		cmd := queueOne(t, f, host.ID, "nginx.service")
+		got, err := f.WaitCommands(ctx, host.ID, 20*time.Second)
+		if err != nil || len(got) != 1 || got[0].ID != cmd.ID {
+			t.Fatalf("WaitCommands = %+v, %v; want the queued command", got, err)
+		}
+	})
+}

@@ -415,6 +415,10 @@ type Service struct {
 	mu    sync.Mutex
 	hosts map[string]*hostQueue
 
+	// stopping is closed by Stop: whatever only waits for something to happen selects on it and ends.
+	stopping chan struct{}
+	stopOnce sync.Once
+
 	// The proxy's own locks, in proxy.go: one per host, so a host's route
 	// set is read and sent under the same lock and the last change is the
 	// one that stays. Never taken while mu or subMu is held.
@@ -595,6 +599,7 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		githubAPIBase:          cfg.GitHubAPIBase,
 		github:                 cfg.GitHubClient,
 		hosts:                  make(map[string]*hostQueue),
+		stopping:               make(chan struct{}),
 		proxyLocks:             make(map[string]*sync.Mutex),
 		reapplying:             make(map[string]bool),
 		engineGuards:           make(map[string]*engineGuard),

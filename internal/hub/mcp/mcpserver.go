@@ -404,6 +404,19 @@ func HandlerWithOptions(svc *hub.Service, version string, logger *slog.Logger, o
 		verified := auth.RequireBearerToken(func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
 			return info, nil
 		}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})
+		// A GET only waits for what the server may have to say, so it ends with the hub.
+		if r.Method == http.MethodGet {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			go func() {
+				select {
+				case <-svc.Stopping():
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+			r = r.WithContext(ctx)
+		}
 		verified(mcpHandler).ServeHTTP(w, r)
 	})
 }

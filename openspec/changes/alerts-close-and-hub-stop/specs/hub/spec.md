@@ -4,10 +4,10 @@
 
 When the hub is told to stop it SHALL accept no new connection and SHALL end at once every request that only waits
 for something to happen: an agent's parked command poll SHALL be answered with what is queued for its host, an empty
-list when nothing is, and a `/ui/stream` feed that names no stream SHALL end. A command poll received after that
-SHALL be answered at once. Every other request, a feed that follows a tail or a terminal included, SHALL have up to
-10 seconds to finish. The hub SHALL exit 0 when every request finished in that time, and SHALL exit non-zero, naming
-the deadline, when one did not.
+list when nothing is, a `/ui/stream` feed that names no stream SHALL end, and so SHALL the `GET /mcp` an MCP client
+keeps open. A command poll received after that SHALL be answered at once. Every other request, a feed that follows a
+tail or a terminal included, SHALL have up to 10 seconds to finish. The hub SHALL exit 0 when every request finished
+in that time, and SHALL exit non-zero, naming the deadline, when one did not.
 
 #### Scenario: Agents are waiting for a command
 - **WHEN** the hub receives SIGTERM while agents have parked polls and no other request is open

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -228,5 +229,46 @@ func TestStreamIgnoresWorkNotices(t *testing.T) {
 				t.Errorf("a work notice wrote %q to the stream", buf.String())
 			}
 		})
+	}
+}
+
+// TestStreamEndsWhenTheHubStops covers an open dashboard tab: the feed that only waits ends with the hub, and one that
+// follows a tail stays for its last lines.
+func TestStreamEndsWhenTheHubStops(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewServer(f.handler)
+	defer srv.Close()
+	session := f.signIn(t, f.owner)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	rec := f.get(t, "/hosts/"+f.hostName+"/units/api.service/tail", session)
+	_, rest, found := strings.Cut(rec.Body.String(), `/ui/stream?stream=`)
+	if !found {
+		t.Fatalf("the tail page names no stream:\n%s", rec.Body)
+	}
+	id, _, _ := strings.Cut(rest, `"`)
+
+	idle := openStream(t, ctx, srv.Client(), srv.URL+"/ui/stream", session)
+	defer idle.Body.Close()
+	tail := openStream(t, ctx, srv.Client(), srv.URL+"/ui/stream?stream="+id, session)
+	defer tail.Body.Close()
+	idleEnded, tailEnded := make(chan error, 1), make(chan error, 1)
+	go func() { _, err := io.Copy(io.Discard, idle.Body); idleEnded <- err }()
+	go func() { _, err := io.Copy(io.Discard, tail.Body); tailEnded <- err }()
+
+	f.svc.Stop()
+	select {
+	case err := <-idleEnded:
+		if err != nil {
+			t.Errorf("the idle feed ended with %v, want a clean end", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the idle feed did not end with the hub")
+	}
+	select {
+	case err := <-tailEnded:
+		t.Errorf("the feed that follows a tail ended at once (%v), want it to keep the grace", err)
+	case <-time.After(300 * time.Millisecond):
 	}
 }

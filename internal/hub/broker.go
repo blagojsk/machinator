@@ -48,7 +48,8 @@ func (s *Service) queue(hostID string) *hostQueue {
 // WaitCommands hands an agent whatever is queued for it. When the queue is
 // empty it parks until a command is queued or wait elapses, whichever comes
 // first; wait is capped at 30 seconds. A poll that timed out returns an empty
-// slice and no error, which is the ordinary case and not a failure.
+// slice and no error, which is the ordinary case and not a failure. So does one
+// that finds the hub stopping: the agent polls the next hub instead.
 func (s *Service) WaitCommands(ctx context.Context, hostID string, wait time.Duration) ([]model.Command, error) {
 	cmds, wake := s.drainOrWake(hostID)
 	if len(cmds) > 0 {
@@ -69,12 +70,23 @@ func (s *Service) WaitCommands(ctx context.Context, hostID string, wait time.Dur
 		// take the lock takes the command. An empty answer sends the agent
 		// straight back into its next poll, which is what it wanted anyway.
 		return s.drain(hostID), nil
+	case <-s.stopping:
+		return s.drain(hostID), nil
 	case <-timer.C:
 		return []model.Command{}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
+
+// Stop ends every request that only waits for something to happen, now and from here on. The hub calls it once it
+// has stopped its own loops, which would otherwise poll without a pause.
+func (s *Service) Stop() {
+	s.stopOnce.Do(func() { close(s.stopping) })
+}
+
+// Stopping is closed once Stop was called.
+func (s *Service) Stopping() <-chan struct{} { return s.stopping }
 
 // drainOrWake takes everything queued for a host and, in the same lock, the
 // channel the next enqueue will close.

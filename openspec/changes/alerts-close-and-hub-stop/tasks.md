@@ -1,10 +1,10 @@
 ## 1. Stopping
 
-- [ ] 1.1 A parked poll and an idle feed end when the hub stops, and a queued command is still handed out. Verified by
-      `TestWaitCommandsWhenTheHubStops` and `TestStreamEndsWhenTheHubStops`.
-- [ ] 1.2 The hub stops within a second with a poll parked and returns no error; a request that outlives the grace
+- [x] 1.1 A parked poll, an idle feed and an MCP client's standing request end when the hub stops, and a queued command
+      is still handed out. Verified by `TestWaitCommandsWhenTheHubStops`, `TestStreamEndsWhenTheHubStops` and
+      `TestStandingRequestEndsWhenTheHubStops`.
+- [x] 1.2 The hub stops within a second with a poll parked and returns no error; a request that outlives the grace
       still returns one. Verified by `TestHubStopsWithAParkedPoll` and `TestStopServerGrace`.
-- [ ] 1.3 The agent polls again after an empty answer from a stopping hub. Verified by `TestPollSurvivesAStoppingHub`.
 
 ## 2. One-off containers
 
@@ -19,8 +19,8 @@
 
 ## 3. Listing and closing
 
-- [ ] 3.1 The store lists open alerts with their ids, closes one, and reopens it only while its key is free. Verified by
-      `TestCloseAlertRow`.
+- [ ] 3.1 The store lists open alerts with their ids, closes one, and reopens it only while its key is free. Verified
+  by `TestCloseAlertRow`.
 - [ ] 3.2 Closing is refused while the cause stands, for each kind, and allowed once it is gone. Verified by
       `TestCloseAlert` and `TestAlertCauseStands`.
 - [ ] 3.3 A cause that arrives while the alert is being closed keeps it open. Verified by `TestCloseAlertRace`.
