@@ -717,6 +717,9 @@ const (
 	EventUnitRecovered      = "unit_recovered"
 	EventContainerExited    = "container_exited"
 	EventContainerRecovered = "container_recovered"
+	// EventContainerRemoved is a running container that is gone and that nothing was meant to restart. It opens no
+	// alert.
+	EventContainerRemoved = "container_removed"
 	// EventContainerUnhealthy is raised for a container whose Docker health check fails; EventContainerHealthy
 	// resolves it.
 	EventContainerUnhealthy = "container_unhealthy"

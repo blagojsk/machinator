@@ -289,7 +289,11 @@ func (s *Service) diffContainers(ctx context.Context, host model.Host, r model.R
 		// whatever state it is in. A host joining the fleet with a year of
 		// stopped containers on it would otherwise open an alert for every one
 		// of them.
+		// One that is running again after a report without it still answers the alert its going opened.
 		if !seen {
+			if err := s.resolveExited(ctx, host, c, now); err != nil {
+				return err
+			}
 			if err := s.diffHealth(ctx, host, c, old, false, now); err != nil {
 				return err
 			}
@@ -338,7 +342,9 @@ func (s *Service) diffContainers(ctx context.Context, host model.Host, r model.R
 				// only the event is withheld.
 				continue
 			}
-			s.emitGoneUnlessRemoved(ctx, host, old, now)
+			if err := s.emitGoneUnlessRemoved(ctx, host, old, now); err != nil {
+				return err
+			}
 			continue
 		}
 		s.emit(ctx, host.OrgID, model.Event{
@@ -349,12 +355,8 @@ func (s *Service) diffContainers(ctx context.Context, host model.Host, r model.R
 			Message:  fmt.Sprintf("%s was removed", old.Name),
 			Severity: model.Info,
 		})
-		open, err := s.unhealthyAlertOpen(ctx, host, old.Name)
-		if err != nil {
+		if err := s.resolveUnhealthy(ctx, host, old.Name, fmt.Sprintf("%s was removed", old.Name), now); err != nil {
 			return err
-		}
-		if open {
-			s.emitHealth(ctx, host, model.EventContainerHealthy, old.Name, fmt.Sprintf("%s was removed", old.Name), now)
 		}
 	}
 	if !r.Docker {
@@ -363,13 +365,52 @@ func (s *Service) diffContainers(ctx context.Context, host model.Host, r model.R
 	return s.diffStacks(ctx, host, previous, containers, now)
 }
 
+// resolveExited raises container_recovered for a running container the hub does not remember when a container_exited
+// alert is open for its name: it was removed while running and created again.
+func (s *Service) resolveExited(ctx context.Context, host model.Host, c model.Container, now time.Time) error {
+	if c.State != containerRunning {
+		return nil
+	}
+	open, err := s.st.Org(host.OrgID).AlertOpen(ctx, model.EventContainerExited, host.ID, c.Name)
+	if err != nil || !open {
+		return err
+	}
+	s.emit(ctx, host.OrgID, model.Event{
+		At:       now,
+		HostID:   host.ID,
+		Kind:     model.EventContainerRecovered,
+		Subject:  c.Name,
+		Message:  fmt.Sprintf("%s is running again: %s", c.Name, c.Status),
+		Severity: model.Info,
+	})
+	return nil
+}
+
+// oneOff reports whether nothing was meant to bring a running container back, so its going is no outage. A policy
+// the agent did not report is not one.
+func oneOff(c model.Container) bool {
+	return c.State == containerRunning && c.RestartPolicy == string(model.RestartNo)
+}
+
 // emitGoneUnlessRemoved raises container_exited for a running container that left the report, unless it was removed
-// on purpose. The question and the write are one step under removalEndMu for a database's container.
-func (s *Service) emitGoneUnlessRemoved(ctx context.Context, host model.Host, old model.Container, now time.Time) {
+// on purpose, and container_removed for a one-off. The question and the write are one step under removalEndMu for a
+// database's container.
+func (s *Service) emitGoneUnlessRemoved(ctx context.Context, host model.Host, old model.Container, now time.Time) error {
 	release := s.removalGuard(old)
 	defer release()
 	if s.removedOnPurpose(ctx, host, old) {
-		return
+		return nil
+	}
+	if oneOff(old) {
+		s.emit(ctx, host.OrgID, model.Event{
+			At:       now,
+			HostID:   host.ID,
+			Kind:     model.EventContainerRemoved,
+			Subject:  old.Name,
+			Message:  fmt.Sprintf("%s is gone; it had no restart policy", old.Name),
+			Severity: model.Info,
+		})
+		return s.resolveUnhealthy(ctx, host, old.Name, fmt.Sprintf("%s was removed", old.Name), now)
 	}
 	s.emit(ctx, host.OrgID, model.Event{
 		At:       now,
@@ -379,15 +420,20 @@ func (s *Service) emitGoneUnlessRemoved(ctx context.Context, host model.Host, ol
 		Message:  fmt.Sprintf("%s is gone", old.Name),
 		Severity: model.Warning,
 	})
+	return nil
 }
 
-// everyRemovedOnPurpose reports whether containers is not empty and each of them was removed on purpose. The
-// question is asked afresh for each: an answer given for container_exited earlier in the report is not reused.
-func (s *Service) everyRemovedOnPurpose(ctx context.Context, host model.Host, containers []model.Container) bool {
+// goneWithoutLoss reports whether containers is not empty and none of them is missed: each was a one-off, had
+// finished, or was removed on purpose. The question is asked afresh for each: an answer given for container_exited
+// earlier in the report is not reused.
+func (s *Service) goneWithoutLoss(ctx context.Context, host model.Host, containers []model.Container) bool {
 	if len(containers) == 0 {
 		return false
 	}
 	for _, c := range containers {
+		if oneOff(c) || c.Finished() {
+			continue
+		}
 		if !s.removedOnPurpose(ctx, host, c) {
 			return false
 		}
@@ -449,11 +495,11 @@ func (s *Service) databaseRemoved(ctx context.Context, host model.Host, containe
 	}
 }
 
-// carryHealth returns the reported containers with their health normalised, on a copy, with the last known health
-// kept for a running container whose inspect was skipped, and the last known exit code kept for an exited one whose
-// inspect was: the snapshot is replaced whole on every report, so a gap would otherwise erase what the container
-// last said, and an exit-0 container with no code counts as not running for that report. Only an exited container
-// with a compose project label is one the agent inspects, so only it can have been skipped.
+// carryHealth returns the reported containers with their health normalised, on a copy, with the last known health and
+// restart policy kept for a running container whose inspect was skipped, and the last known exit code kept for an
+// exited one whose inspect was: the snapshot is replaced whole on every report, so a gap would otherwise erase what the
+// container last said, and an exit-0 container with no code counts as not running for that report. Only an exited
+// container with a compose project label is one the agent inspects, so only it can have been skipped.
 func (s *Service) carryHealth(ctx context.Context, host model.Host, reported []model.Container) ([]model.Container, error) {
 	out := make([]model.Container, len(reported))
 	copy(out, reported)
@@ -482,7 +528,7 @@ func (s *Service) carryHealth(ctx context.Context, host model.Host, reported []m
 			continue
 		}
 		if out[i].Health == "" && out[i].State == containerRunning {
-			out[i].Health = old.Health
+			out[i].Health, out[i].RestartPolicy = old.Health, old.RestartPolicy
 		}
 		if out[i].ExitCode == nil && out[i].State == containerExited && old.State == containerExited {
 			out[i].ExitCode = old.ExitCode
@@ -579,6 +625,9 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 				event(model.EventStackRecovered, st.Project, fmt.Sprintf("stack %s is running again", st.Project), model.Info)
 			}
 		case old.State == model.StackRunning && st.State != model.StackRunning:
+			if len(stackServicesNotRunning(st.Containers)) == 0 && everyLeaverOneOff(old, st) {
+				continue
+			}
 			event(model.EventStackDegraded, st.Project, fmt.Sprintf("stack %s is %s: %s not running", st.Project,
 				st.State, strings.Join(stackServicesNotRunning(st.Containers), ", ")), model.Warning)
 		case old.State != model.StackRunning && st.State == model.StackRunning:
@@ -591,7 +640,7 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 		}
 		if old.State == model.StackRunning {
 			release := s.removalGuard(old.Containers...)
-			if !s.everyRemovedOnPurpose(ctx, host, old.Containers) {
+			if !s.goneWithoutLoss(ctx, host, old.Containers) {
 				event(model.EventStackDegraded, old.Project, fmt.Sprintf("stack %s is gone", old.Project), model.Warning)
 			}
 			release()
@@ -600,6 +649,20 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 		event(model.EventStackRecovered, old.Project, fmt.Sprintf("stack %s was removed", old.Project), model.Info)
 	}
 	return nil
+}
+
+// everyLeaverOneOff reports whether each running container of old that now is missing from st was a one-off.
+func everyLeaverOneOff(old, st model.Stack) bool {
+	present := make(map[string]struct{}, len(st.Containers))
+	for _, c := range st.Containers {
+		present[c.Name] = struct{}{}
+	}
+	for _, c := range old.Containers {
+		if _, still := present[c.Name]; !still && c.State == containerRunning && !oneOff(c) {
+			return false
+		}
+	}
+	return true
 }
 
 // listenerKey is a listening socket's identity for the purposes of the

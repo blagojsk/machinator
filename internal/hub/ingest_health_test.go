@@ -47,104 +47,104 @@ func TestIngestContainerHealth(t *testing.T) {
 		steps []step
 	}{
 		{"healthy to unhealthy", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 		}},
 		{"unhealthy to healthy", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(web("a", "running", "healthy")), []string{healthy}, "healthy", 0, 0},
 		}},
 		{"a skipped inspect changes nothing and the next known value is diffed", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "")), nil, "healthy", 0, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 		}},
 		{"a first-seen unhealthy container raises nothing", []step{
-			{with(web("a", "running", "unhealthy")), nil, "unhealthy", 0, 0},
+			{with(web("a", "running", "unhealthy")), nil, "unhealthy", 1, 0},
 		}},
 		{"starting raises nothing", []step{
-			{with(web("a", "running", "starting")), nil, "starting", 0, 0},
+			{with(web("a", "running", "starting")), nil, "starting", 1, 0},
 			{with(web("a", "running", "starting")), nil, "starting", 0, 0},
 		}},
 		{"starting to unhealthy raises", []step{
-			{with(web("a", "running", "starting")), nil, "starting", 0, 0},
+			{with(web("a", "running", "starting")), nil, "starting", 1, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 		}},
 		{"exited, then running and unhealthy, raises", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "exited", "")), []string{exited}, "", 0, 0},
 			{with(web("a", "running", "unhealthy")), []string{back, unhealthy}, "unhealthy", 0, 1},
 		}},
 		{"unhealthy, exited, starting, healthy resolves at the end and not before", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(web("a", "exited", "")), []string{exited}, "", 0, 1},
 			{with(web("a", "running", "starting")), []string{back}, "starting", 0, 1},
 			{with(web("a", "running", "healthy")), []string{healthy}, "healthy", 1, 0},
 		}},
 		{"starting to healthy with no alert open raises nothing and reads once", []step{
-			{with(web("a", "running", "starting")), nil, "starting", 0, 0},
+			{with(web("a", "running", "starting")), nil, "starting", 1, 0},
 			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
 		}},
 		{"an image with no health check reads once, on its first report", []step{
-			{with(web("a", "running", "none")), nil, "none", 1, 0},
+			{with(web("a", "running", "none")), nil, "none", 2, 0},
 			{with(web("a", "running", "none")), nil, "none", 0, 0},
 			{with(web("a", "running", "none")), nil, "none", 0, 0},
 		}},
 		{"a skipped inspect between two none reports changes nothing and reads nothing", []step{
-			{with(web("a", "running", "none")), nil, "none", 1, 0},
+			{with(web("a", "running", "none")), nil, "none", 2, 0},
 			{with(web("a", "running", "")), nil, "none", 0, 0},
 			{with(web("a", "running", "none")), nil, "none", 0, 0},
 		}},
 		{"recreated from an image with no health check closes the alert", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(web("b", "running", "none")), []string{healthy}, "none", 1, 0},
 		}},
 		{"recreated from an image with no health check, no alert open, raises nothing", []step{
-			{with(web("a", "running", "unhealthy")), nil, "unhealthy", 0, 0},
+			{with(web("a", "running", "unhealthy")), nil, "unhealthy", 1, 0},
 			{with(web("b", "running", "none")), nil, "none", 1, 0},
 		}},
 		{"vanished while running and unhealthy, back under a new id healthy, resolves", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(), []string{exited}, "", 0, 1},
-			{with(web("b", "running", "healthy")), []string{healthy}, "healthy", 1, 0},
+			{with(web("b", "running", "healthy")), []string{back, healthy}, "healthy", 2, 0},
 		}},
 		{"vanished while running and unhealthy, back under a new id with no health check, resolves", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(), []string{exited}, "", 0, 1},
-			{with(web("b", "running", "none")), []string{healthy}, "none", 1, 0},
+			{with(web("b", "running", "none")), []string{back, healthy}, "none", 2, 0},
 		}},
 		{"an unseen healthy container with no alert open raises nothing", []step{
 			{with(), nil, "", 0, 0},
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 		}},
 		{"a recreated container with an empty health does not inherit the old one", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("b", "running", "")), nil, "", 0, 0},
 			{with(web("b", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 		}},
 		{"unhealthy, exited, removed raises container_recovered and container_healthy", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(web("a", "exited", "")), []string{exited}, "", 0, 1},
 			{with(), []string{back, healthy}, "", 1, 0},
 		}},
 		{"a container that vanished while running raises neither", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{with(), []string{exited}, "", 0, 1},
 		}},
 		{"a report with docker false raises neither", []step{
-			{with(web("a", "running", "healthy")), nil, "healthy", 1, 0},
+			{with(web("a", "running", "healthy")), nil, "healthy", 2, 0},
 			{with(web("a", "running", "unhealthy")), []string{unhealthy}, "unhealthy", 0, 1},
 			{noDocker(), nil, "", 0, 1},
 		}},
 		{"a health of bogus is stored empty", []step{
-			{with(web("a", "running", "bogus")), nil, "", 0, 0},
+			{with(web("a", "running", "bogus")), nil, "", 1, 0},
 		}},
 	}
 	for _, tt := range tests {
