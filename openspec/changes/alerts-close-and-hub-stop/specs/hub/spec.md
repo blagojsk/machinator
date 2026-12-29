@@ -88,8 +88,8 @@ Ingest SHALL diff the previous unit, container and listener snapshots against th
 SHALL become an event:
 
 - a unit entering `failed` → `unit_failed`; leaving it → `unit_recovered`
-- a container leaving `running` → `container_exited`; returning → `container_recovered`, also for a container the hub
-  does not remember that is `running` while a `container_exited` alert is open for its name
+- a container leaving `running` → `container_exited`; returning → `container_recovered`, also for a container
+  the hub does not remember that is `running` while a `container_exited` alert is open for its name
 - a container becoming `unhealthy` → `container_unhealthy`; leaving it for `healthy` → `container_healthy`, with the
   container's name as Subject — an empty health, which means not known, and `starting` raise nothing, and the
   stored health is kept for a running container of the same id whose inspect was skipped; see the
