@@ -155,7 +155,7 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, hub.ErrEnvironmentNeedsProject):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, hub.ErrServerNotRunning):
+	case errors.Is(err, hub.ErrServerNotRunning), hub.IsAlertRefusal(err):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, hub.ErrWebhookRefused):
 		writeError(w, http.StatusBadRequest, "webhook refused")

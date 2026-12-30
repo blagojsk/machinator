@@ -78,6 +78,8 @@ func TestOneOffStackGone(t *testing.T) {
 	service := withPolicy(labelled("ci-db-1", "running", "ci"), "unless-stopped")
 	finished := withPolicy(labelled("ci-migrate-1", "exited", "ci"), "no")
 	finished.ExitCode = &zero
+	owned := withPolicy(labelled("shop-web-1", "running", "shop-production-web-0a1b2c3d"), "no")
+	preview := withPolicy(labelled("shop-web-1", "running", "shop-preview-x-deadbeef"), "no")
 	degraded := map[string]int{model.EventContainerExited: 1, model.EventStackDegraded: 1}
 	tests := []struct {
 		name          string
@@ -90,6 +92,8 @@ func TestOneOffStackGone(t *testing.T) {
 		{"a service went with it", []model.Container{job, service}, nil, degraded},
 		{"a service went and one that finished stays", []model.Container{job, service, finished},
 			[]model.Container{finished}, degraded},
+		{"a stack named as machinator names its own", []model.Container{owned}, nil, degraded},
+		{"a stack named as a preview's that the hub never removed", []model.Container{preview}, nil, degraded},
 		{"the one-off went and the service runs on", []model.Container{job, service}, []model.Container{service}, nil},
 	}
 	for _, tt := range tests {

@@ -41,6 +41,8 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 		return nil, err
 	}
 
+	hk := hostKey{org: host.OrgID, host: host.ID}
+	s.noteReport(hk, r, now)
 	if err := org.RecordReport(ctx, host.ID, r.Host, now); err != nil {
 		return nil, err
 	}
@@ -78,9 +80,13 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 		}
 	}
 	s.diffRestarts(ctx, host, r, now)
-	s.diffTimers(ctx, host, r, now)
-	s.diffOSUpdates(ctx, host, r, now)
-	s.diffCerts(ctx, host, r, now)
+	if open, err := s.openOnHost(ctx, hk); err != nil {
+		s.log.Error("hub: read open alerts", "host", host.Name, "error", err)
+	} else {
+		s.diffTimers(ctx, host, r, open, now)
+		s.diffOSUpdates(ctx, host, r, open, now)
+		s.diffCerts(ctx, host, r, open, now)
+	}
 	s.diffDisk(ctx, host, prev.Latest, sample, now)
 	if err := s.diffListeners(ctx, host, r, now); err != nil {
 		return nil, err
@@ -387,8 +393,13 @@ func (s *Service) resolveExited(ctx context.Context, host model.Host, c model.Co
 }
 
 // oneOff reports whether nothing was meant to bring a running container back, so its going is no outage. A policy
-// the agent did not report is not one.
+// the agent did not report is not one, and neither is a container of a compose project named as machinator names its
+// own: compose gives a service without a restart line the policy "no", and a deployed application is missed all the
+// same.
 func oneOff(c model.Container) bool {
+	if _, own := composeProjectTrailingID(c.Labels[composeProjectLabel]); own {
+		return false
+	}
 	return c.State == containerRunning && c.RestartPolicy == string(model.RestartNo)
 }
 

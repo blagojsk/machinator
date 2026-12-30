@@ -114,6 +114,8 @@ var toolScopes = map[string]model.Scope{
 	"list_routes":                  model.ScopeRead,
 	"list_runbook_runs":            model.ScopeRead,
 	"list_runbooks":                model.ScopeRead,
+	"list_alerts":                  model.ScopeRead,
+	"close_alert":                  model.ScopeAct,
 	"list_snoozes":                 model.ScopeRead,
 	"list_stacks":                  model.ScopeRead,
 	"list_status_pages":            model.ScopeRead,

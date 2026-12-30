@@ -204,8 +204,8 @@ func (a *AcrossStore) HeldAlertsAcrossOrganizations(ctx context.Context) ([]OrgA
 			var severity string
 			var heldBy *string
 			al := &r.Alert
-			err := rows.Scan(&r.OrgID, &al.Key, &al.Kind, &hostID, &al.Subject, &al.OpenedAt, &resolved, &notified,
-				&severity, &al.Message, &heldBy)
+			err := rows.Scan(&r.OrgID, &al.ID, &al.Key, &al.Kind, &hostID, &al.Subject, &al.OpenedAt, &resolved,
+				&notified, &severity, &al.Message, &heldBy)
 			if err != nil {
 				return err
 			}
@@ -223,7 +223,7 @@ func (a *AcrossStore) HeldAlertsAcrossOrganizations(ctx context.Context) ([]OrgA
 
 // alertColumnsQualified is alertColumns with every column named through the
 // alerts alias a, for a query that joins another table.
-const alertColumnsQualified = `a.key, a.kind, a.host_id, a.subject, a.opened_at, a.resolved_at, a.last_notified,
+const alertColumnsQualified = `a.id, a.key, a.kind, a.host_id, a.subject, a.opened_at, a.resolved_at, a.last_notified,
 		a.severity, a.message, a.held_by`
 
 // scanSnooze reads one row of snoozeColumns. Active is derived from now and

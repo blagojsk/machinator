@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -105,7 +106,7 @@ func (c *Checker) Run(ctx context.Context) error {
 // runCheck probes chk immediately, then again on every tick of its own
 // interval, until ctx is done.
 func (c *Checker) runCheck(ctx context.Context, chk model.Check) {
-	c.probeAndRecord(ctx, chk)
+	c.probeAndRecord(ctx, chk, true)
 	ticker := time.NewTicker(intervalFor(chk))
 	defer ticker.Stop()
 	for {
@@ -113,7 +114,7 @@ func (c *Checker) runCheck(ctx context.Context, chk model.Check) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			c.probeAndRecord(ctx, chk)
+			c.probeAndRecord(ctx, chk, false)
 		}
 	}
 }
@@ -122,7 +123,10 @@ func (c *Checker) runCheck(ctx context.Context, chk model.Check) {
 // check_up against the check's own history. The lookup happens before the
 // store, not after, so "previous" is always the result before this one —
 // never this one read back.
-func (c *Checker) probeAndRecord(ctx context.Context, chk model.Check) {
+//
+// The first probe since the check was started also emits check_down when the check was failing before and no alert
+// says so: its alert may have been closed while it was disabled.
+func (c *Checker) probeAndRecord(ctx context.Context, chk model.Check, first bool) {
 	org := c.store.Org(chk.OrgID)
 	previous, found, err := org.LatestCheckResult(ctx, chk.ID)
 	if err != nil {
@@ -146,11 +150,21 @@ func (c *Checker) probeAndRecord(ctx context.Context, chk model.Check) {
 	}
 
 	switch {
-	case !result.OK && (!found || previous.OK):
+	case !result.OK && (!found || previous.OK || first && c.unalerted(ctx, org, chk)):
 		c.emit(ctx, chk.OrgID, model.EventCheckDown, model.Critical, chk.Name, downMessage(chk.Name, result))
 	case result.OK && found && !previous.OK:
 		c.emit(ctx, chk.OrgID, model.EventCheckUp, model.Info, chk.Name, upMessage(chk.Name, result))
 	}
+}
+
+// unalerted reports whether no check_down alert is open for the check. A failed read counts as one being open.
+func (c *Checker) unalerted(ctx context.Context, org *store.OrgStore, chk model.Check) bool {
+	open, err := org.AlertOpen(ctx, model.EventCheckDown, "", chk.Name)
+	if err != nil {
+		c.logger.Warn("uptime: read the check's alert failed", "check", chk.Name, "error", err)
+		return false
+	}
+	return !open
 }
 
 // emit hands one event to the sink, logging rather than propagating a

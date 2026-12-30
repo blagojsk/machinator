@@ -390,3 +390,40 @@ func TestChecksInEveryOrganization(t *testing.T) {
 		t.Errorf("organization B reads organization A's result: found = %v, err = %v", found, err)
 	}
 }
+
+// TestAFailingCheckWithoutAnAlertIsDownAgain covers a check enabled again after its alert was closed: its first probe
+// says it is down once more, and only when no alert does already.
+func TestAFailingCheckWithoutAnAlertIsDownAgain(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		first bool
+		open  bool
+		want  int
+	}{
+		{"the first probe, no alert open", true, false, 1},
+		{"the first probe, the alert open", true, true, 0},
+		{"a later probe, no alert open", false, false, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := &fakeSink{}
+			c, org := newChecker(t, sink, Config{})
+			ctx := context.Background()
+			chk := addCheck(t, org, model.Check{Name: "api", URL: closedPortURL(t),
+				IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true})
+			at := time.Now().Add(-time.Hour)
+			if err := org.AddCheckResult(ctx, model.CheckResult{CheckID: chk.ID, At: at}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.open {
+				a := store.Alert{Key: "check_down||api", Kind: model.EventCheckDown, Subject: "api"}
+				if _, err := org.OpenAlert(ctx, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c.probeAndRecord(ctx, chk, tt.first)
+			if got := sink.snapshot(); len(got) != tt.want {
+				t.Errorf("events = %+v, want %d", got, tt.want)
+			}
+		})
+	}
+}

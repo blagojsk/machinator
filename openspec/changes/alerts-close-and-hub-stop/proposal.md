@@ -13,17 +13,19 @@ still there cannot be closed.
 
 ## What Changes
 
-- When the hub stops it ends the parked command polls and the dashboard's idle feeds at once, and exits 0.
+- When the hub stops it ends the parked command polls, the live streams, the dashboard's feeds and an MCP client's
+  standing request at once, and exits 0.
 - A container whose restart policy is `no` and that is gone writes `container_removed`, a new event kind that opens no
-  alert, and the stack made only of such containers raises no `stack_degraded`. The agent reports the restart policy of
-  running containers too; an unknown policy alerts as before.
+  alert, and the stack made only of such containers raises no `stack_degraded`. Compose projects
+  machinator runs itself are left as they are. The agent reports the restart policy of running containers too; an
+  unknown policy alerts as before.
 - A container that is running again under a name with an open `container_exited` alert resolves it, also when the hub no
   longer remembers the container.
 - Open alerts can be listed and closed: two routes (`GET /api/alerts`, `POST /api/alerts/{id}/close`), two tools
   (`list_alerts`, `close_alert`) and a dashboard page, `/alerts`. Closing is refused while the hub's last word on the
   subject still shows the problem.
-- An alert the hub remembers as open is checked against the alert's own row, so a cause that returns after a close
-  opens a new alert.
+- Timers, updates and certificates are judged against the host's open alerts themselves, not a memory of them, so a
+  cause that returns after a close opens a new alert. A check that is enabled again and still fails alerts again.
 
 ## Capabilities
 

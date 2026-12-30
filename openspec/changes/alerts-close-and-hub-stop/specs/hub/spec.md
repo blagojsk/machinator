@@ -4,14 +4,18 @@
 
 When the hub is told to stop it SHALL accept no new connection and SHALL end at once every request that only waits
 for something to happen: an agent's parked command poll SHALL be answered with what is queued for its host, an empty
-list when nothing is, a `/ui/stream` feed that names no stream SHALL end, and so SHALL the `GET /mcp` an MCP client
-keeps open. A command poll received after that SHALL be answered at once. Every other request, a feed that follows a
-tail or a terminal included, SHALL have up to 10 seconds to finish. The hub SHALL exit 0 when every request finished
-in that time, and SHALL exit non-zero, naming the deadline, when one did not.
+list when nothing is, every live stream SHALL end with the reason `the hub is stopping`, every `/ui/stream` feed SHALL
+end after what is queued for it is written, and so SHALL the `GET /mcp` an MCP client keeps open. A command poll
+received after that SHALL be answered at once. Every other request SHALL have up to 10 seconds to finish. The hub SHALL
+exit 0 when every request finished in that time, and SHALL exit non-zero, naming the deadline, when one did not.
 
 #### Scenario: Agents are waiting for a command
 - **WHEN** the hub receives SIGTERM while agents have parked polls and no other request is open
 - **THEN** each poll is answered with an empty list, the hub exits 0, and it takes less than a second
+
+#### Scenario: Somebody follows a tail
+- **WHEN** the hub is told to stop while a dashboard page follows a tail
+- **THEN** the page is told `the hub is stopping` and its feed ends at once
 
 #### Scenario: A command is queued as the hub stops
 - **WHEN** a command is queued for a host and the hub is told to stop before the host's poll took it
@@ -25,9 +29,9 @@ in that time, and SHALL exit non-zero, naming the deadline, when one did not.
 
 `Service` SHALL list the organization's open alerts, oldest first, and SHALL close one by its id. Alerts are
 organization-scoped, as events are: every member and every token of the organization with `read` lists them, and
-closing one needs what any other organization-scoped write needs. A token restricted to a project SHALL be refused
-the close. An alert of another organization, or an id that does not exist, SHALL be not found. Closing an alert that
-is already resolved SHALL answer it as it is and write nothing.
+closing one needs the `act` scope of a token, or the role of operator or above of a person. A token restricted to a
+project SHALL be refused the close. An alert of another organization, or an id that does not exist, SHALL be not found.
+Closing an alert that is already resolved SHALL answer it as it is and write nothing.
 
 A close SHALL be refused with `the problem is still there`, and what the hub sees, while the hub's last word on the
 alert's subject shows its cause:
@@ -48,11 +52,21 @@ alert's subject shows its cause:
 | `cert_expiring`, `cert_invalid` | the host's last report lists the certificate and it is not `ok` |
 | `unit_restarted`, `container_restarted` | never: a restart has already happened |
 
-The last report is the last one since the hub started; before the first one nothing is known and the close is allowed.
+No word is not the same as gone. A close SHALL be refused with `the hub cannot tell yet whether the problem is gone`,
+and why, for a container or stack alert while the host's reports have carried no Docker for less than an hour, for a
+container or stack alert and for each kind read from the host's last report (`timers_unknown`, `updates_pending`,
+`reboot_pending`, `cert_expiring`, `cert_invalid`) while the host is online and has not reported since the hub started,
+and for a kind this table does not name. The last report is the last one since the hub started, and an offline host
+that has sent none shows no cause.
+
 `runbook_pending` and `subscription_lapsed` SHALL be refused with `this alert waits on a decision and closes with it`.
 
-An alert SHALL NOT end closed because its cause arrived while it was being closed. A cause that is there, or comes
-back, after a close SHALL open a new alert at the next report, probe or rule evaluation that shows it.
+An alert SHALL NOT end closed because its cause arrived while it was being closed: the cause SHALL be asked for again
+after the close is written, and where it is there the alert SHALL be open, the close refused, and nothing written or
+sent about it. A cause that returns after a close SHALL open a new alert wherever its event is raised: for a kind of a
+lasting state (`timers_unknown`, `updates_pending`, `reboot_pending`, `cert_expiring`, `cert_invalid`, `rule_fired`) at
+the next report or evaluation that shows it past its window, and for any other at the next transition into it. A
+container or a stack that is first seen already stopped raises nothing, as before.
 
 A close SHALL write one `action` event naming the actor, the kind, the host and the subject, and SHALL NOT write the
 resolving event of the alert's pair, since nothing recovered. It SHALL notify once, as a resolution, every channel a
@@ -82,6 +96,48 @@ silent.
 
 ## MODIFIED Requirements
 
+### Requirement: A stream ends for one of a fixed set of reasons, each announced by a final chunk
+
+A stream SHALL end when its last watcher goes away, when nobody ever came to watch it (30 s), when
+`MACHINATOR_HUB_STREAM_MAX` passes, when the hub stops, or when the host is done; every ending SHALL be published as a
+final chunk saying why. A build log's stream SHALL be the one exception to the first two reasons: it SHALL be produced
+whether or not anybody is watching, so it lives as long as the deploy does and somebody opening the page
+halfway through still sees the rest.
+
+#### Scenario: Nobody ever watches a stream
+- **WHEN** a stream is created and 30 seconds pass with no watcher
+- **THEN** the stream ends
+- **AND** a final chunk is published saying why
+
+#### Scenario: A deploy's build log stream has no watcher
+- **WHEN** a deploy's build log stream has no current watcher
+- **THEN** the stream is still produced for as long as the deploy runs
+
+#### Scenario: The hub stops while a stream is watched
+- **WHEN** the hub is told to stop while a stream has a watcher
+- **THEN** the stream ends and its final chunk says `the hub is stopping`
+
+### Requirement: Checks probe their URL on their own interval and raise check_down and check_up
+
+One goroutine per enabled check SHALL probe its URL on its interval with its timeout, record a result, and
+SHALL emit `check_down` on the first failure after a success (or the first probe ever) and `check_up` on
+recovery. The first probe after a check is started SHALL also emit `check_down` when it fails, the check was failing
+before and no `check_down` alert is open for it: the alert may have been closed while the check was disabled. Success
+SHALL be the expected status, or any 2xx when none is set. A probe cut short by shutdown SHALL be discarded, never
+recorded as a failure.
+
+#### Scenario: A check fails for the first time
+- **WHEN** an enabled check fails after a prior success, or fails on its very first probe
+- **THEN** the hub emits `check_down`
+
+#### Scenario: A check that still fails is enabled again
+- **WHEN** a failing check was disabled, its alert closed, and the check is enabled and still fails
+- **THEN** the hub emits `check_down` on its first probe
+
+#### Scenario: A probe is cut short by shutdown
+- **WHEN** a check's probe is cut short by the hub shutting down
+- **THEN** the probe is discarded rather than recorded as a failure
+
 ### Requirement: Ingest diffs the previous snapshot against the new one and turns every difference into an event
 
 Ingest SHALL diff the previous unit, container and listener snapshots against the new ones, and each difference
@@ -105,12 +161,13 @@ SHALL become an event:
 - a report's `HostInfo.AgentVersion` differing from the one the host last reported → `agent_updated`, which is
   what a `self_update` command's restart looks like from here
 
-A container that disappears while running SHALL be `container_exited`, unless its stored restart policy is `no`:
-nothing was meant to bring that one back, so it SHALL be `container_removed` (info), which opens no alert, and
+A container that disappears while running SHALL be `container_exited`, unless it is a one-off: its stored restart policy
+is `no` and it is of no compose project the hub itself runs, an application's, a preview's or a database's. Nothing was
+meant to bring a one-off back, so it SHALL be `container_removed` (info), which opens no alert, and
 `container_healthy` as well when its `container_unhealthy` alert is open. A restart policy that is not known, or any
 other, SHALL be `container_exited`. A container that disappears while stopped SHALL be `container_recovered`, so its
 alert resolves, and `container_healthy` as well when its `container_unhealthy` alert is open; a stack that disappears
-while `running` SHALL be `stack_degraded`, unless every container of it had the restart policy `no`, and one that
+while `running` SHALL be `stack_degraded`, unless every container of it was a one-off, and one that
 disappears while `partial` or `stopped` `stack_recovered`. A report with Docker absent SHALL clear the snapshot
 without raising anything. A report with `containers_failed` `true` says nothing about containers: ingest SHALL leave
 the container snapshot, the open container alerts and the container restart clocks as they are. A report with
@@ -129,6 +186,11 @@ raise.
 #### Scenario: A one-off container ends
 - **WHEN** a running container whose restart policy is `no` is absent from the next report
 - **THEN** ingest raises `container_removed`, and no alert opens and nobody is notified
+
+#### Scenario: A deployed application's container is removed
+- **WHEN** a running container of an application machinator deployed, whose restart policy is `no`, is absent from the
+  next report
+- **THEN** ingest raises `container_exited`
 
 #### Scenario: The restart policy is not known
 - **WHEN** a running container whose agent reported no restart policy is absent from the next report

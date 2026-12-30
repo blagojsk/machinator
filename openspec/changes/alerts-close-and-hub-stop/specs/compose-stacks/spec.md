@@ -37,11 +37,11 @@ or `stopped` SHALL raise `stack_recovered`, its message saying it was removed â€
 better, but because the alert it opened has nothing left to be about, which is what a cleanup schedule's
 prune of a stopped stack would otherwise leave open for good. When the report says Docker itself is
 unavailable, or the container lookup failed, no stack event SHALL be raised at all, exactly as no container
-event is. Two exceptions: a stack whose every container had the restart policy `no`, which raises only the
-`container_removed` of each, and a stack the hub itself removed on purpose, a destroyed database's or a removed
-preview's, raises neither event (the `databases` requirement "A managed stack removed on purpose leaves no alert
-open" and the `preview-deployments` requirement "Removing a preview brings its stack down on the host before its
-records go").
+event is. Two exceptions: a stack whose every container was a one-off, as the `hub` spec's ingest
+requirement defines it, which raises only the `container_removed` of each, and a stack the hub itself removed on
+purpose, a destroyed database's or a removed preview's, raises neither event (the `databases` requirement "A managed
+stack removed on purpose leaves no alert open" and the `preview-deployments` requirement "Removing a preview brings its
+stack down on the host before its records go").
 
 #### Scenario: A running stack loses a container
 - **WHEN** a stack that was `running` has one container exit

@@ -46,7 +46,8 @@ const instructions = "Machinator monitors a fleet of hosts: their systemd units,
 	"container. A runbook is a plan of these same act operations, carried out in order and stopping at the " +
 	"first failure; start_runbook usually answers with a run waiting for a person's approval, and nothing here " +
 	"can approve one. add_snooze and remove_snooze, with the act scope, hold and release notifications, never " +
-	"events: list_snoozes shows each snooze with the open alerts it is holding. " +
+	"events: list_snoozes shows each snooze with the open alerts it is holding. list_alerts shows every open alert, " +
+	"and close_alert, with the act scope, closes one whose problem is gone without the hub having seen it end. " +
 	"deploy_application, rollback_application, create_database, backup_database, restore_backup, " +
 	"provision_server and start_runbook still answer before the work is done and the outcome is read " +
 	"afterwards, but a call that carries a progress token is told as the work moves and answers when it " +
@@ -192,6 +193,8 @@ func NewServerWithOptions(svc *hub.Service, principal model.Principal, version s
 	mcp.AddTool(server, &mcp.Tool{Name: "create_runbook", Description: descCreateRunbook}, t.createRunbook)
 	mcp.AddTool(server, &mcp.Tool{Name: "start_runbook", Description: descStartRunbook}, t.startRunbook)
 	mcp.AddTool(server, &mcp.Tool{Name: "get_runbook_run", Description: descGetRunbookRun}, t.getRunbookRun)
+	mcp.AddTool(server, &mcp.Tool{Name: "list_alerts", Description: descListAlerts}, t.listAlerts)
+	mcp.AddTool(server, &mcp.Tool{Name: "close_alert", Description: descCloseAlert}, t.closeAlert)
 	mcp.AddTool(server, &mcp.Tool{Name: "list_snoozes", Description: descListSnoozes}, t.listSnoozes)
 	mcp.AddTool(server, &mcp.Tool{Name: "add_snooze", Description: descAddSnooze}, t.addSnooze)
 	mcp.AddTool(server, &mcp.Tool{Name: "remove_snooze", Description: descRemoveSnooze}, t.removeSnooze)

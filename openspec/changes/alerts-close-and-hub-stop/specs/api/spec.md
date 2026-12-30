@@ -12,9 +12,9 @@ The API SHALL serve:
 An `Alert` SHALL carry `id`, `kind`, `host_id` (empty for an alert that belongs to no host), `subject`, `severity`,
 `message`, `opened_at`, `resolved_at` (`null` while it is open) and `held_by` (the id of the snooze that held its
 opening notification, empty when none did). A close SHALL take no body. It SHALL answer 409 with the refusal's text
-while the alert's problem is still there or the alert waits on a decision, 404 for an id that is not the organization's,
-and the alert as it is for one already resolved. See the `hub` requirement "An open alert is closed by hand only once
-its problem is gone".
+while the alert's problem is still there, the hub cannot tell yet, or the alert waits on a decision, 404 for an id that
+is not the organization's, and the alert as it is for one already resolved. See the `hub` requirement "An open alert is
+closed by hand only once its problem is gone".
 
 #### Scenario: Without act
 - **WHEN** a read-only token posts to `/api/alerts/7/close`

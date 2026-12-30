@@ -130,7 +130,7 @@ func knownErr(err error, what string) error {
 		// The call asked for something that cannot be done, or not by this caller: a result a model can read and
 		// decide on, exactly as "not found" is.
 		return errors.New(err.Error())
-	case hub.IsRefusal(err), hub.IsProviderOutage(err):
+	case hub.IsRefusal(err), hub.IsProviderOutage(err), hub.IsAlertRefusal(err):
 		return errors.New(err.Error())
 	default:
 		return nil

@@ -117,15 +117,16 @@ alert bookkeeping:
 3. a container the hub has not seen under that name reports `healthy` or `none` — it vanished while running and
    `unhealthy`, and came back under a new id after a `compose down` and `up`, which a snapshot replaced whole no
    longer remembers; the message says it is healthy, or has no health check;
-4. a stopped container, or a running one whose restart policy is `no`, is removed, below.
+4. a stopped container, or a running one-off as the `hub` spec's ingest requirement defines it, is removed, below.
 
 A container reporting `healthy` or `none` in any other transition SHALL raise nothing, and neither read nor
-write the bookkeeping.
+write the bookkeeping. The one other read of it in this pass is for `container_exited`, for a running container the hub
+has not seen under that name.
 
 A container removed after it stopped SHALL close its `container_unhealthy` alert the way it closes its
 `container_exited` one: where ingest raises `container_recovered` because the container was removed, it
 SHALL raise `container_healthy` as well when a `container_unhealthy` alert is open for it, its message saying
-the container was removed. A running container whose restart policy is `no` SHALL close it the same way, beside its
+the container was removed. A running one-off that is removed SHALL close it the same way, beside its
 `container_removed`. Any other container that vanished while running keeps both alerts open.
 
 #### Scenario: A healthy container becomes unhealthy

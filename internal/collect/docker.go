@@ -291,10 +291,6 @@ func (d *Docker) Stats(ctx context.Context, id string) (model.ContainerSample, m
 			health = h
 		}
 	}
-	policy := inspect.HostConfig.RestartPolicy.Name
-	if policy == "" {
-		policy = string(model.RestartNo)
-	}
 
 	var rx, tx uint64
 	for _, n := range stats.Networks {
@@ -312,7 +308,7 @@ func (d *Docker) Stats(ctx context.Context, id string) (model.ContainerSample, m
 		NetRx:    rx,
 		NetTx:    tx,
 		Restarts: inspect.RestartCount,
-	}, model.ContainerInspect{Health: health, RestartPolicy: policy}, nil
+	}, model.ContainerInspect{Health: health, RestartPolicy: inspect.restartPolicy()}, nil
 }
 
 // Exit returns the code an exited container exited with and its restart policy, read from `State.ExitCode` and
@@ -325,7 +321,16 @@ func (d *Docker) Exit(ctx context.Context, id string) (model.ContainerExit, erro
 	if err != nil {
 		return model.ContainerExit{}, fmt.Errorf("exit state %s: %w", id, err)
 	}
-	return model.ContainerExit{Code: inspect.State.ExitCode, RestartPolicy: inspect.HostConfig.RestartPolicy.Name}, nil
+	return model.ContainerExit{Code: inspect.State.ExitCode, RestartPolicy: inspect.restartPolicy()}, nil
+}
+
+// restartPolicy is the container's policy, "no" for the empty name Docker answers when none was set: an empty value on
+// the wire means not known.
+func (i dockerInspect) restartPolicy() string {
+	if name := i.HostConfig.RestartPolicy.Name; name != "" {
+		return name
+	}
+	return string(model.RestartNo)
 }
 
 func (d *Docker) inspect(ctx context.Context, id string) (dockerInspect, error) {

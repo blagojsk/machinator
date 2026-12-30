@@ -1163,14 +1163,15 @@ func TestDockerExit(t *testing.T) {
 		wantErr bool
 	}{
 		{"zero, no policy in the inspect", "docker_inspect_exited_0.json", "Exited (0) 3 hours ago",
-			model.ContainerExit{}, false},
+			model.ContainerExit{RestartPolicy: "no"}, false},
 		{"zero under always", "docker_inspect_exited_0_always.json", "Exited (0) 3 hours ago",
 			model.ContainerExit{Code: 0, RestartPolicy: "always"}, false},
 		{"one under on-failure", "docker_inspect_exited_1_on_failure.json", "Exited (1) 3 hours ago",
 			model.ContainerExit{Code: 1, RestartPolicy: "on-failure"}, false},
-		{"one", "docker_inspect_exited_1.json", "Exited (1) 3 hours ago", model.ContainerExit{Code: 1}, false},
+		{"one", "docker_inspect_exited_1.json", "Exited (1) 3 hours ago",
+			model.ContainerExit{Code: 1, RestartPolicy: "no"}, false},
 		{"the list says 0, the inspect says 1", "docker_inspect_exited_1.json", "Exited (0) 3 hours ago",
-			model.ContainerExit{Code: 1}, false},
+			model.ContainerExit{Code: 1, RestartPolicy: "no"}, false},
 		{"inspect fails", "", "", model.ContainerExit{}, true},
 	}
 	for _, tt := range tests {

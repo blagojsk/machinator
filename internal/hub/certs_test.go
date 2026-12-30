@@ -330,16 +330,11 @@ func TestCertificatesStoreFailureDoesNotAdvanceState(t *testing.T) {
 	f := newFixture(t)
 	// A host the store has never heard of: the event's foreign key refuses the row.
 	ghost := model.Host{ID: "ghost", OrgID: f.orgID, Name: "ghost"}
-	key := certKey{hostKey: hostKey{org: ghost.OrgID, host: ghost.ID}, name: certName}
-
 	if err := f.Emit(context.Background(), ghost.OrgID, model.Event{HostID: ghost.ID, Kind: model.EventCertInvalid,
 		Subject: certName}); err == nil {
 		t.Fatal("an event for an unknown host was stored; the test needs a failing write")
 	}
-	f.diffCerts(context.Background(), ghost, certReport(failing("refused")), f.clock.Now())
-	if st := f.certGet(key); st != (certState{}) {
-		t.Errorf("state after a failed write = %+v, want none", st)
-	}
+	f.diffCerts(context.Background(), ghost, certReport(failing("refused")), nil, f.clock.Now())
 	if got := f.events.take(); len(got) != 0 {
 		t.Errorf("events after a failed write = %v, want none", got)
 	}
