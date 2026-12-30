@@ -21,8 +21,9 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 ## The owner's alone, asked or not
 
 Whoever works here never changes a DNS record, MX, SPF and name servers included, and never sets a key, secret or
-password on a host or in GitHub. Two things are free of this: what the product's own code writes for its operator, and a
-scratch hub.
+password on a host or in GitHub, by hand or by running machinator. What the product does for its operator is not limited
+by this. A scratch hub gets users, tokens and passwords of its own, and never a credential for a real zone, host or
+account.
 
 ## Never, unless explicitly asked
 
