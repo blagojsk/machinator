@@ -7,7 +7,7 @@ owner decides when the old name stops being published (task 3.2).
 
 ## Why
 
-`standards/docs/deploy.md` and `.claude/rules/go.md` name a release's checksum asset `SHA256SUMS`. machinator
+A release's checksum asset is called `SHA256SUMS` by common practice. machinator
 publishes `machinator_<version>_checksums.txt` (`.goreleaser.yaml`), and three readers in this repository ask for that
 name:
 

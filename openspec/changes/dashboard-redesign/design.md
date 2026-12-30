@@ -261,7 +261,7 @@ asserts that no form with a typed input, a `<select>` or a `<textarea>` is insid
 and that every button inside one has an `id`. HTMX restores the focus after a swap to the element with the same
 `id`, which is how a focused Deploy or Restart button survives a refresh; 4.6 drives it. Keyboard order, reflow
 at 320 px and focus are driven in a
-browser at each section's milestone (`.claude/rules/core.md`, "A change that reaches a screen is driven in a
+browser at each section's milestone (`CLAUDE.md`, "A change that reaches a screen is driven in a
 browser").
 
 ### Rolled out by section, not at once
@@ -276,7 +276,7 @@ browser").
 5. **The remaining pages**, then the old rules are deleted from `app.css`.
 
 Each section is a branch from master with its own milestone, or lines of one batch branch if the owner wants one
-release (`.claude/rules/gates.md`). Old and new class names coexist until section 11; no page is half-styled,
+release. Old and new class names coexist until section 11; no page is half-styled,
 because a page moves whole.
 
 ## Risks

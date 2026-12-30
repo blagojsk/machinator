@@ -5,8 +5,7 @@ than a small fix, open an issue first so we can agree on the approach.
 
 ## Before you start
 
-- [CLAUDE.md](CLAUDE.md) holds the repository rules, and `.claude/rules/` the process rules. They apply to people and
-  AI agents alike.
+- [CLAUDE.md](CLAUDE.md) holds the repository's rules. They apply to people and AI agents alike.
 - Behaviour is recorded in [openspec/specs](openspec/specs). A change to it is proposed first, in
   `openspec/changes/<name>/`, with a proposal, spec deltas and tasks.
 - You need Go (the version in [go.mod](go.mod)), Docker, shellcheck, actionlint and the `openspec` CLI. See

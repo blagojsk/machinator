@@ -22,10 +22,13 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 - Commit, push, or tag. A release or deploy is production: it needs the operator's go-ahead for that action.
 - Mark a pull request ready. Each branch has a pull request for transparency only; marking it ready asks for the
-  owner's green light (`.claude/rules/gates.md`).
+  owner's green light ("From a branch to master" below).
 - Modify `go.mod`, or add a migration. The three dependencies on record — `pgx`, the MCP Go SDK and
-  `golang.org/x/crypto` for SSH mode — are the whole list: Docker is spoken to with `net/http` over its socket
-  and systemd through its own CLI on purpose, and HTMX and uPlot are the dashboard's whole front-end toolkit.
+  `golang.org/x/crypto` for SSH mode — are the whole list: Docker is spoken to with `net/http` over its socket and
+  systemd through its own CLI on purpose, and HTMX and uPlot are the dashboard's whole front-end toolkit. An addition is
+  measured against "is this genuinely more than a few hundred lines of well-scoped Go?", not convenience, and its reason
+  is written here.
+- Change this file.
 
 # Working rules
 
@@ -43,16 +46,25 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 # The store
 
+- SQL is hand-written and parameterised, and lives in `internal/hub/store` only.
+- A migration is the next unused number, guards itself (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`), and is never edited
+  once shipped.
+- **Expand, then contract**: a release only adds. A drop or a rename comes in a later one, once no released version uses
+  the old shape, so the previous release still runs on the new schema. A one-way migration is recorded as one in
+  `openspec/`.
 - `last_used` on a token moves only when what is stored is older than five minutes: a credential used in a loop must
   not put a row write on every call.
 
 # Tenancy
 
 - The platform operator is `ADMIN` everywhere — table, type and paths alike.
+- Another organization's resource answers 404, never 403, so its existence does not leak. An action refused on a
+  resource the caller can see is a 403.
 
 # The API and the MCP server
 
 - The endpoint path is spelled where it is mounted and nowhere else.
+- Secrets and signatures are compared in constant time (`hmac.Equal`, `crypto/subtle`), never with `==`.
 
 # Payments
 
@@ -64,7 +76,12 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 - Tests are table-driven with `t.Run`; fixtures live under `testdata/` next to the test; temporary state comes from
   `t.TempDir` and `t.Setenv`; a database comes from `storetest.Open(t)` — a fresh one per test on the fixture's
-  PostgreSQL — never a path under `~` or `/var`, never a real database.
+  PostgreSQL — never a path under `~` or `/var`, never a real database. Fakes stand only at process boundaries.
+- New behaviour comes with a test that fails without it. A slow or flaky test is fixed at its cause, never skipped or
+  given a longer timeout.
+- **A change that reaches a screen is driven in a browser** against a scratch hub (below) before it is offered for a
+  merge: the happy path, the refusal, and the role that must not see it. Green suites are not evidence that a screen
+  works.
 
 # Versioning
 
@@ -75,7 +92,9 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 # Style
 
 **A change is proposed before it is built** (`openspec new change <name>` or `/opsx:propose`: a proposal, delta specs
-and tasks).
+and tasks). One not picked up yet may be its proposal, `## Status` and spec deltas alone, or `skip_specs: true` in its
+`.openspec.yaml` where it changes no spec; its design and tasks come before its first code. A shipped change is archived
+in the commit that ships it.
 
 **Go.** Every exported identifier has a doc comment that starts with its name. One
 name per concept, all the way down: *host* (a machine), *unit* (a systemd service), *container* (Docker), *check* (an
@@ -91,7 +110,8 @@ and `internal/cli` only.
 mkdir -p logs && make check > logs/check.log 2>&1
 ```
 
-`make quick` runs the quick part alone and stops before the heavy part. `deploy/install_test.sh` is not in
+`openspec/specs/release/spec.md` lists every check. `make quick` runs the quick part alone and stops before the heavy
+part, which waits for the machine's one lock (`standards/scripts/gate-lock.sh`). `deploy/install_test.sh` is not in
 `make check`: it needs an OrbStack machine named `ubuntu`.
 
 - `openspec/config.yaml` carries the context and per-artifact rules the opsx skills read.
@@ -108,3 +128,28 @@ mkdir -p logs && make check > logs/check.log 2>&1
   /tmp/machinator hub &
   MACHINATOR_AGENT_TOKEN=<token> /tmp/machinator agent --hub http://127.0.0.1:8080
   ```
+
+# From a branch to master
+
+- Branch from master, with a pull request that says what changes and why. Merge master in; never rebase or force-push.
+  Conventional commits, with no line that credits a tool. Lines are at most 120 characters.
+- **Every pull request is reviewed by someone other than its author**, each finding is checked against the code before
+  it is fixed or rejected, and the fixes are confirmed.
+- **It merges only on the owner's explicit green light, in chat, for that branch at that commit**, once the gate passed
+  there with current master in it, as a merge commit.
+- **GitHub runs only its security checks** (code and secret scanning, `dependency-review.yml`) and the release. They
+  must have passed at that commit too, or the owner names and accepts what they list: read them before you ask. Wait
+  for one that still runs; one that is missing or ended any other way is run again, never accepted.
+- GitHub opens a pull request by itself for a package with a known vulnerability. Its commit is a `build`, which
+  releases nothing, so the raise ships with the next release. Where that cannot wait, raise it on a branch of our own as
+  `fix(deps)` and close GitHub's. Every other dependency is raised by hand.
+- **A merge releases by itself** when its commits call for a version (`openspec/specs/release/spec.md`), so the green
+  light covers that release and the ask names it: `standards/scripts/next-version.sh --at <commit>`. A failed release is
+  run again, never tagged again; a fix is a new version. Every action in a workflow is pinned to a full commit SHA.
+- Never commit or print a secret, a database dump or personal data.
+
+# Deploying a hub
+
+- `deploy/` holds everything a host runs, with its tests. Nothing in it is named after a host.
+- No workflow here deploys a hub: a release is published, and whoever runs a hub installs it. The website in `site/`
+  is Cloudflare's to publish (`wrangler.jsonc`).

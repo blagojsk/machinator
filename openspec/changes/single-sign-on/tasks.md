@@ -8,7 +8,7 @@ the batch's four lines to merge (`project-access/design.md`, "Batch"). Section 1
 changed by the lines before it. Task 4.3 waits on the owner's answer to the
 proposal's open question and on nothing else. Migration `035_single_sign_on.sql`; no change to `go.mod`.
 
-Rules the build must keep (CLAUDE.md and `.claude/rules/`): a secret is sealed with the hub's secrets key or
+Rules the build must keep (CLAUDE.md): a secret is sealed with the hub's secrets key or
 stored as its SHA-256, never in clear, never logged and never shown again; secrets are compared in constant
 time; `Service` is the only door to the store and handlers are parse, call, encode; every action writes an
 `action` event naming the actor; another organization's resource is a 404; no dependency is added; everything
