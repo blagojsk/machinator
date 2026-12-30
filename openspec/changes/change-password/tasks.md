@@ -4,7 +4,7 @@ Line `feat/change-password`, branched from master once batch 4 (`batch/platform`
 branch the owner names, with a draft pull request. No migration; no change to `go.mod`. Order: store, service,
 dashboard, command, guards, record. `design.md` holds the decisions these tasks lean on.
 
-Rules the build must keep (CLAUDE.md, `.claude/rules/core.md`, `.claude/rules/go.md`):
+Rules the build must keep (CLAUDE.md, and for this change):
 
 - `Service` is the only door to the store; handlers are parse, call, encode.
 - Never an action without an `action` event that names the actor.
