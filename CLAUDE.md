@@ -132,11 +132,12 @@ part, which waits for the machine's one lock (`standards/scripts/gate-lock.sh`).
 # From a branch to master
 
 - Branch from master, with a pull request that says what changes and why. Merge master in; never rebase or force-push.
-  Conventional commits, with no line that credits a tool. Lines are at most 120 characters.
+  Conventional commits. No commit, pull request or file credits a tool. Lines are at most 120 characters.
 - **Every pull request is reviewed by someone other than its author**, each finding is checked against the code before
   it is fixed or rejected, and the fixes are confirmed.
 - **It merges only on the owner's explicit green light, in chat, for that branch at that commit**, once the gate passed
-  there with current master in it, as a merge commit.
+  there with current master in it and the review's findings are addressed, as a merge commit. A check that could not run
+  has failed: name it in the ask.
 - **GitHub runs only its security checks** (code and secret scanning, `dependency-review.yml`) and the release. They
   must have passed at that commit too, or the owner names and accepts what they list: read them before you ask. Wait
   for one that still runs; one that is missing or ended any other way is run again, never accepted.
@@ -146,7 +147,8 @@ part, which waits for the machine's one lock (`standards/scripts/gate-lock.sh`).
 - **A merge releases by itself** when its commits call for a version (`openspec/specs/release/spec.md`), so the green
   light covers that release and the ask names it: `standards/scripts/next-version.sh --at <commit>`. A failed release is
   run again, never tagged again; a fix is a new version. Every action in a workflow is pinned to a full commit SHA.
-- Never commit or print a secret, a database dump or personal data.
+- Never commit or print a secret, an `.env` file, a database dump or personal data. A comment gives only a reason that
+  is not obvious, an invariant or a workaround.
 
 # Deploying a hub
 
