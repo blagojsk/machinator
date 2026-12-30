@@ -20,9 +20,9 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 ## The owner's alone, asked or not
 
-The DNS records of the project's own domains, MX, SPF and name servers included, and every key, secret or password on
-the project's own hosts and in GitHub. This binds whoever works here, not the product, which writes both for its
-operator.
+Whoever works here never changes a DNS record, MX, SPF and name servers included, and never sets a key, secret or
+password on a host or in GitHub. Two things are free of this: what the product's own code writes for its operator, and a
+scratch hub.
 
 ## Never, unless explicitly asked
 
@@ -157,8 +157,8 @@ before the heavy part, which waits for the machine's one lock (`standards/script
   names what was rejected and the nits left; without a review there is no ask.
 - **It merges only on the owner's explicit green light, in chat, for that branch at that commit**, once the gate passed
   there with current master in it and the review's findings are addressed, as a merge commit. A check that could not run
-  has failed: name it in the ask. After the merge the branch goes, here and on origin, and the issues it resolved are
-  closed.
+  has failed: name it in the ask. In the same step as the merge the branch goes, here and on origin; then each issue it
+  resolved is closed with a comment that names the pull request or commit.
 - **GitHub runs only its security checks** (code and secret scanning, `dependency-review.yml`) and the release. The
   security checks must have passed at that commit too, or the owner names and accepts what they list: read them before
   you ask, and name any that failed or still runs. Wait for one that still runs; one that is missing or ended any other
@@ -169,7 +169,7 @@ before the heavy part, which waits for the machine's one lock (`standards/script
 - **A merge releases by itself** when its commits call for a version (`openspec/specs/release/spec.md`), so the green
   light covers that release and the ask names it: `standards/scripts/next-version.sh --at <commit>`. A failed release is
   run again, never tagged again; a fix is a new version. Every action in a workflow is pinned to a full commit SHA.
-- This file is the only one with rules; another agent's file points here.
+- This file is the only one with the repository's rules for whoever works here; another agent's file points here.
 - Never commit or print a secret, an `.env` file, a database dump or personal data. A comment gives only a reason that
   is not obvious, an invariant or a workaround.
 
