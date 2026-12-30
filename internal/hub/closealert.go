@@ -48,6 +48,12 @@ type lastReport struct {
 // noteReport records r before anything is written or raised from it, so a close that misses the alert a report opens
 // sees its cause.
 func (s *Service) noteReport(hk hostKey, r model.Report, now time.Time) {
+	if r.OSUpdates != nil {
+		u := *r.OSUpdates
+		s.osMu.Lock()
+		s.osLast[hk] = &u
+		s.osMu.Unlock()
+	}
 	s.reportMu.Lock()
 	defer s.reportMu.Unlock()
 	last := s.lastReports[hk]

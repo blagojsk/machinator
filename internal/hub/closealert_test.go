@@ -423,6 +423,19 @@ func TestCloseAlertRace(t *testing.T) {
 		}
 	})
 
+	t.Run("a report that has not reached its alerts yet", func(t *testing.T) {
+		h := newSnoozeHub(t)
+		h.report(t, nil)
+		row := h.raise(t, model.EventRebootPending, h.host.ID, "")
+		h.beforeCloseCheck = func() {
+			hk := hostKey{org: h.orgID, host: h.host.ID}
+			h.noteReport(hk, osReport(h.clock.Now(), nil, dur(time.Minute)), h.clock.Now())
+		}
+		if _, err := h.CloseAlert(ctx, h.actor, row.ID); !errors.Is(err, ErrAlertStands) {
+			t.Fatalf("CloseAlert = %v, want ErrAlertStands", err)
+		}
+	})
+
 	t.Run("a rule", func(t *testing.T) {
 		h := newSnoozeHub(t)
 		cpu := func(percent float64) func(*model.Report) {
