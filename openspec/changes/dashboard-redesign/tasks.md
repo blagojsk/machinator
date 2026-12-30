@@ -4,7 +4,7 @@ Sections 1 to 11 each ship on their own: a branch `feat/dashboard-<section>` fro
 request, or lines of `batch/dashboard` if the owner wants one release. They are built in order; 6 to 10 need 4 and
 5, and 11 needs all. No migration; no change to `go.mod`; no new file under `static/` but the stylesheet's rewrite.
 
-Rules the build must keep (CLAUDE.md):
+Rules the build must keep (CLAUDE.md, and for this change):
 
 - HTMX and uPlot are the dashboard's whole front-end toolkit: no npm, no build step, no framework, no dependency.
 - `Service` is the only door to the store for the API, MCP and the dashboard; handlers are parse, call, encode.
