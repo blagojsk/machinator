@@ -1,9 +1,9 @@
 ## Status
 
-Planned 2026-12-14, from the standards 2026.12.14 conform pass. Nothing is built. It was planned instead of built on
-the conform branch because it changes Go code (so the merge is a release) and the release pipeline, and the published
-release cannot be exercised locally. The
-owner decides when the old name stops being published (task 3.2).
+Planned 2026-12-14, from the standards 2026.12.14 conform pass. Nothing is built. It was planned instead of built on the
+conform branch because it changes Go code (so the merge is a release) and the release pipeline, and the published
+release cannot be exercised locally. The owner decides when the old name stops being published (task 3.2). The rule that
+asked for the new name is gone since 2026-12-30, so before this is built the owner decides whether it is still wanted.
 
 ## Why
 
