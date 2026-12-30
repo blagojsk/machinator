@@ -636,7 +636,7 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 				event(model.EventStackRecovered, st.Project, fmt.Sprintf("stack %s is running again", st.Project), model.Info)
 			}
 		case old.State == model.StackRunning && st.State != model.StackRunning:
-			if len(stackServicesNotRunning(st.Containers)) == 0 && everyLeaverOneOff(old, st) {
+			if len(stackServicesNotRunning(st.Containers)) == 0 && onlyOneOffsWent(old, st) {
 				continue
 			}
 			event(model.EventStackDegraded, st.Project, fmt.Sprintf("stack %s is %s: %s not running", st.Project,
@@ -662,14 +662,18 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 	return nil
 }
 
-// everyLeaverOneOff reports whether each running container of old that now is missing from st was a one-off.
-func everyLeaverOneOff(old, st model.Stack) bool {
-	present := make(map[string]struct{}, len(st.Containers))
+// onlyOneOffsWent reports whether each container of old that was running either still runs in st or was a one-off that
+// is gone. One that stopped and stayed has not gone.
+func onlyOneOffsWent(old, st model.Stack) bool {
+	state := make(map[string]string, len(st.Containers))
 	for _, c := range st.Containers {
-		present[c.Name] = struct{}{}
+		state[c.Name] = c.State
 	}
 	for _, c := range old.Containers {
-		if _, still := present[c.Name]; !still && c.State == containerRunning && !oneOff(c) {
+		if c.State != containerRunning {
+			continue
+		}
+		if now, still := state[c.Name]; still && now != containerRunning || !still && !oneOff(c) {
 			return false
 		}
 	}

@@ -27,6 +27,7 @@ type alertRow struct {
 	Subject  string
 	Message  string
 	Held     bool
+	Waits    bool // it waits on a decision, so there is nothing to close
 }
 
 // handleAlerts serves "GET /alerts".
@@ -56,6 +57,7 @@ func (s *server) renderAlerts(w http.ResponseWriter, r *http.Request, status int
 		rows = append(rows, alertRow{
 			ID: a.ID, OpenedAt: a.OpenedAt, Severity: a.Severity, Host: dashIfEmpty(names[a.HostID]), Kind: a.Kind,
 			Subject: dashIfEmpty(a.Subject), Message: a.Message, Held: a.HeldBy != "",
+			Waits: hub.AlertWaits(a.Kind),
 		})
 	}
 	s.renderStatus(w, status, "alerts", alertsPage{

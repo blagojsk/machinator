@@ -356,7 +356,8 @@ type Service struct {
 	restartLast   map[restartKey]time.Time
 	restartSeeded map[hostKey]struct{}
 
-	// The update alerts, in osupdates.go: the windows and each host's last reported os_updates. A lock of its own, never held across a store call or an emit.
+	// The update alerts, in osupdates.go: the windows and each host's last reported os_updates. A lock of its own, never
+	// held across a store call or an emit.
 	securityUpdatesMax time.Duration
 	rebootMax          time.Duration
 	osMu               sync.Mutex

@@ -20,7 +20,7 @@ func TestAlertsPage(t *testing.T) {
 		t.Errorf("an empty page does not say so:\n%s", body)
 	}
 	for _, a := range []store.Alert{
-		{Key: "a", Kind: model.EventUnitRestarted, Subject: "gone.service", Message: "<b>restarted</b>"},
+		{Key: "a", Kind: model.EventCheckDown, Subject: "gone.example", Message: "<b>down</b>"},
 		{Key: "b", Kind: model.EventRunbookPending, Subject: "restart-web"},
 	} {
 		a.Severity = model.Warning
@@ -38,13 +38,16 @@ func TestAlertsPage(t *testing.T) {
 		t.Error("the open alerts tile does not lead to the page")
 	}
 	body := f.get(t, "/alerts", operator).Body.String()
-	for _, want := range []string{"gone.service", "&lt;b&gt;restarted", `action="` + gone + `"`} {
+	for _, want := range []string{"gone.example", "&lt;b&gt;down", `action="` + gone + `"`, "restart-web"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("an operator's page lacks %q:\n%s", want, body)
 		}
 	}
+	if strings.Contains(body, waits) {
+		t.Errorf("the page offers to close an alert that waits on a decision:\n%s", body)
+	}
 	body = f.get(t, "/alerts", viewer).Body.String()
-	if !strings.Contains(body, "gone.service") || strings.Contains(body, "/close") {
+	if !strings.Contains(body, "gone.example") || strings.Contains(body, "/close") {
 		t.Errorf("a viewer's page lacks the alert or offers to close it:\n%s", body)
 	}
 
@@ -63,7 +66,7 @@ func TestAlertsPage(t *testing.T) {
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/alerts" {
 		t.Errorf("a close = %d to %q, want 303 to /alerts", rec.Code, rec.Header().Get("Location"))
 	}
-	if body := f.get(t, "/alerts", operator).Body.String(); strings.Contains(body, "gone.service") {
+	if body := f.get(t, "/alerts", operator).Body.String(); strings.Contains(body, "gone.example") {
 		t.Errorf("the closed alert is still listed:\n%s", body)
 	}
 }

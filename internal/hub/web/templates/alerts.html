@@ -17,7 +17,7 @@ and the hub never saw that, such as a container that was removed.</p>
 <td>{{.Kind}}{{if .Held}} <span class="badge muted">snoozed</span>{{end}}</td>
 <td>{{.Subject}}</td>
 <td>{{.Message}}</td>
-{{if $.CanOperate}}<td><form method="post" action="/alerts/{{.ID}}/close"><button type="submit">Close</button></form></td>{{end}}
+{{if $.CanOperate}}<td>{{if not .Waits}}<form method="post" action="/alerts/{{.ID}}/close"><button type="submit">Close</button></form>{{end}}</td>{{end}}
 </tr>
 {{else}}
 <tr><td colspan="7" class="empty">no open alerts</td></tr>

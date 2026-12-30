@@ -47,17 +47,23 @@ alert's subject shows its cause:
 | `check_down` | the check exists, is enabled, and its latest result is a failure |
 | `rule_fired` | the rule exists, is enabled, covers the host, and the host's latest value breaches it |
 | `timers_unknown` | the host's last report with units names unknown units |
-| `updates_pending` | the update state the host last reported has a `security_since` |
-| `reboot_pending` | the update state the host last reported has a `reboot_required_since` |
+| `updates_pending` | the host's last report carries a `security_since` |
+| `reboot_pending` | the host's last report carries a `reboot_required_since` |
 | `cert_expiring`, `cert_invalid` | the host's last report lists the certificate and it is not `ok` |
-| `unit_restarted`, `container_restarted` | never: a restart has already happened |
+| `unit_restarted`, `container_restarted` | the last restart the hub saw is within the restart quiet window |
 
 No word is not the same as gone. A close SHALL be refused with `the hub cannot tell yet whether the problem is gone`,
-and why, for a container or stack alert while the host's reports have carried no Docker for less than an hour, for a
-container or stack alert and for each kind read from the host's last report (`timers_unknown`, `updates_pending`,
-`reboot_pending`, `cert_expiring`, `cert_invalid`) while the host is online and has not reported since the hub started,
-and for a kind this table does not name. The last report is the last one since the hub started, and an offline host
-that has sent none shows no cause.
+and why:
+
+- for a container or stack alert while the host's reports have carried no Docker for less than an hour, and for
+  `cert_expiring` and `cert_invalid` while they have said nothing about certificates for less than an hour
+- for `updates_pending` while the host's last report carries `os_updates` with a null `security`
+- for a container or stack alert, and for each kind read from the host's reports (`timers_unknown`, `updates_pending`,
+  `reboot_pending`, `cert_expiring`, `cert_invalid`, `unit_restarted`, `container_restarted`), while the host is online
+  and has not reported since the hub started
+- for a kind this table does not name
+
+The last report is the last one since the hub started, and an offline host that has sent none shows no cause.
 
 `runbook_pending` and `subscription_lapsed` SHALL be refused with `this alert waits on a decision and closes with it`.
 
@@ -80,6 +86,15 @@ silent.
 #### Scenario: The problem is still there
 - **WHEN** an operator closes the `unit_failed` alert of a unit whose stored state is `failed`
 - **THEN** it is refused with `the problem is still there`, the alert stays open and no event is written
+
+#### Scenario: The agent has just started
+- **WHEN** an operator closes the `cert_invalid` alert of a host whose restarted agent has not looked up its
+  certificates yet
+- **THEN** it is refused with `the hub cannot tell yet whether the problem is gone`
+
+#### Scenario: A unit keeps restarting
+- **WHEN** an operator closes the `unit_restarted` alert of a unit whose last restart is within the quiet window
+- **THEN** it is refused with `the problem is still there`
 
 #### Scenario: The cause comes back
 - **WHEN** a `reboot_pending` alert is closed while its host reports no update state, and the host later reports a

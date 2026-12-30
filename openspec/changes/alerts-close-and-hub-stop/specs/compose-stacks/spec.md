@@ -48,6 +48,10 @@ stack down on the host before its records go").
 - **THEN** `stack_degraded` (warning) is emitted with the stack's project name as Subject, naming the service
 - **AND** `container_exited` is still emitted for that container
 
+#### Scenario: A stack's only container finishes and stays
+- **WHEN** the only container of a `running` stack exits with code 0 and stays in the report
+- **THEN** `stack_degraded` is emitted, whatever its restart policy
+
 #### Scenario: A degraded stack gets worse
 - **WHEN** a stack already `partial` becomes `stopped`
 - **THEN** no second notification is sent, since the alert opened by the first `stack_degraded` is still open

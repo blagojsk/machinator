@@ -349,7 +349,8 @@ func (f *fakeSystemd) logLineRequests() []logCall {
 //
 // The compose project has two containers, and dbDown, when set, exits the second: that is how a test takes a stack
 // from running to partial. The web container answers a Docker health check, healthy until webUnhealthy is set.
-// While extras is set two more containers run: job, a one-off without a restart policy, and cache, which has one.
+// While extras is set three more containers run: job, a one-off without a restart policy, and cache and queue, which
+// have one.
 type fakeDocker struct{ dbDown, webUnhealthy, extras *atomic.Bool }
 
 func (fakeDocker) Available(context.Context) bool { return true }
@@ -372,7 +373,7 @@ func (d fakeDocker) Containers(context.Context) ([]model.Container, error) {
 			}},
 	}
 	if d.extras != nil && d.extras.Load() {
-		for _, name := range []string{"job", "cache"} {
+		for _, name := range []string{"job", "cache", "queue"} {
 			containers = append(containers, model.Container{ID: name, Name: name, Image: "alpine", State: "running",
 				Status: "Up 3 seconds"})
 		}
@@ -384,7 +385,7 @@ func (d fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, 
 	switch id {
 	case "job":
 		return model.ContainerSample{}, model.ContainerInspect{RestartPolicy: "no"}, nil
-	case "cache":
+	case "cache", "queue":
 		return model.ContainerSample{}, model.ContainerInspect{RestartPolicy: "always"}, nil
 	case "storefront-db":
 		return model.ContainerSample{}, model.ContainerInspect{}, nil
@@ -1855,7 +1856,7 @@ func TestEndToEnd(t *testing.T) {
 				exited[a.Subject] = a.ID
 			}
 		}
-		return exited["cache"] != 0
+		return exited["cache"] != 0 && exited["queue"] != 0
 	})
 	if exited["job"] != 0 || exited["storefront-db"] == 0 {
 		t.Errorf("container_exited alerts = %v, want cache and storefront-db", exited)
@@ -3429,6 +3430,28 @@ func TestEndToEnd(t *testing.T) {
 	runbooksPage := getWithSession(t, server.URL+"/runbooks", operatorSession)
 	if !strings.Contains(runbooksPage, runbook.Name) {
 		t.Errorf("the runbooks page does not mention %q", runbook.Name)
+	}
+
+	// The alerts page: the operator closes what step 8f left of the gone containers, and reads why the other stays.
+	closePath := func(subject string) string { return fmt.Sprintf("/alerts/%d/close", exited[subject]) }
+	alertsPage := getWithSession(t, server.URL+"/alerts", operatorSession)
+	for _, subject := range []string{"queue", "storefront-db"} {
+		if !strings.Contains(alertsPage, subject) || !strings.Contains(alertsPage, `action="`+closePath(subject)+`"`) {
+			t.Errorf("the alerts page does not offer to close %s", subject)
+		}
+	}
+	if got := postWithSession(t, server.URL+closePath("queue"), session); got != http.StatusForbidden {
+		t.Errorf("a viewer's close = %d, want 403", got)
+	}
+	status, refusal := postFormWithSession(t, server.URL+closePath("storefront-db"), nil, operatorSession)
+	if status != http.StatusConflict || !strings.Contains(refusal, "Not closed: the problem is still there") {
+		t.Errorf("closing an alert that stands on the page = %d %s, want 409 with the reason", status, refusal)
+	}
+	if got := postWithSession(t, server.URL+closePath("queue"), operatorSession); got != http.StatusSeeOther {
+		t.Errorf("an operator's close = %d, want 303", got)
+	}
+	if strings.Contains(getWithSession(t, server.URL+"/alerts", operatorSession), closePath("queue")) {
+		t.Error("the alerts page still lists the closed alert")
 	}
 
 	// 19. Deviation: offline detection is not exercised here. The hub's

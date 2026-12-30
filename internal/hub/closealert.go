@@ -27,47 +27,59 @@ func IsAlertRefusal(err error) bool {
 	return errors.Is(err, ErrAlertStands) || errors.Is(err, ErrAlertUnclear) || errors.Is(err, ErrAlertWaits)
 }
 
+// AlertWaits reports whether an alert of this kind is resolved by a person's decision, and so is never closed by hand.
+func AlertWaits(kind string) bool {
+	return kind == model.EventRunbookPending || kind == model.EventSubscriptionLapsed
+}
+
 // AlertCloser notifies that a person closed an alert. The alert notifier implements it, and the service finds it as it
 // finds an [AlertReleaser].
 type AlertCloser interface {
 	Closed(ctx context.Context, orgID string, a store.Alert, by string)
 }
 
-// dockerGoneAfter is how long a host may report no Docker before its containers count as gone. Until then a close waits:
-// a restarting daemon empties the snapshot of everything that is wrong in it.
-const dockerGoneAfter = time.Hour
+// silenceMeansGone is how long a host's reports may say nothing about Docker, or about its certificates, before what it
+// said of them counts as gone. Until then a close waits: a restarting daemon empties the snapshot of everything that is
+// wrong in it, and an agent that has just started has looked up no certificate yet.
+const silenceMeansGone = time.Hour
 
 // lastReport is what the hub keeps in memory of a host's last report since the hub started: the causes of alerts that
-// no stored row shows. Its update state is in osLast.
+// no stored row shows.
 type lastReport struct {
 	unitsUnknown []string
+	osUpdates    *model.OSUpdates
 	certificates []model.Certificate
 	dockerAway   time.Time // since when the reports carry no Docker, zero while they do
+	certsAway    time.Time // the same for certificates
 }
 
 // noteReport records r before anything is written or raised from it, so a close that misses the alert a report opens
 // sees its cause.
 func (s *Service) noteReport(hk hostKey, r model.Report, now time.Time) {
-	if r.OSUpdates != nil {
-		u := *r.OSUpdates
-		s.osMu.Lock()
-		s.osLast[hk] = &u
-		s.osMu.Unlock()
-	}
 	s.reportMu.Lock()
 	defer s.reportMu.Unlock()
 	last := s.lastReports[hk]
 	if !r.UnitsFailed {
 		last.unitsUnknown = r.UnitsUnknown
 	}
-	last.certificates = r.Certificates
-	switch {
-	case r.Docker || r.ContainersFailed:
-		last.dockerAway = time.Time{}
-	case last.dockerAway.IsZero():
-		last.dockerAway = now
-	}
+	last.osUpdates, last.certificates = r.OSUpdates, r.Certificates
+	last.dockerAway = awaySince(last.dockerAway, r.Docker || r.ContainersFailed, now)
+	last.certsAway = awaySince(last.certsAway, r.Certificates != nil, now)
 	s.lastReports[hk] = last
+}
+
+func awaySince(since time.Time, here bool, now time.Time) time.Time {
+	switch {
+	case here:
+		return time.Time{}
+	case since.IsZero():
+		return now
+	}
+	return since
+}
+
+func (s *Service) awayTooShort(since time.Time) bool {
+	return !since.IsZero() && s.now().Sub(since) < silenceMeansGone
 }
 
 // openAlerts is a host's open alerts, by kind and subject.
@@ -226,12 +238,10 @@ func unclear(format string, args ...any) error {
 // alertCause returns why an alert may not be closed: its cause as the hub last saw it, or that the hub cannot see. It
 // returns nil once the cause is gone. Every kind that opens an alert has its own case.
 func (s *Service) alertCause(ctx context.Context, org *store.OrgStore, a store.Alert) error {
-	switch a.Kind {
-	case model.EventRunbookPending, model.EventSubscriptionLapsed:
+	switch {
+	case AlertWaits(a.Kind):
 		return ErrAlertWaits
-	case model.EventUnitRestarted, model.EventContainerRestarted:
-		return nil // the restart has already happened
-	case model.EventCheckDown:
+	case a.Kind == model.EventCheckDown:
 		return checkCause(ctx, org, a.Subject)
 	}
 
@@ -269,7 +279,7 @@ func (s *Service) alertCause(ctx context.Context, org *store.OrgStore, a store.A
 	case model.EventRuleFired:
 		return s.ruleCause(ctx, org, host, a.Subject)
 	case model.EventTimersUnknown, model.EventUpdatesPending, model.EventRebootPending, model.EventCertExpiring,
-		model.EventCertInvalid:
+		model.EventCertInvalid, model.EventUnitRestarted, model.EventContainerRestarted:
 		return s.reportCause(host, a)
 	}
 	return unclear("it does not know what ends %s", a.Kind)
@@ -301,7 +311,7 @@ func (s *Service) containerCause(ctx context.Context, org *store.OrgStore, host 
 	switch {
 	case !reported && host.Online:
 		return unclear("%s has not reported since the hub started", host.Name)
-	case !last.dockerAway.IsZero() && s.now().Sub(last.dockerAway) < dockerGoneAfter:
+	case s.awayTooShort(last.dockerAway):
 		return unclear("Docker does not answer on %s", host.Name)
 	}
 	containers, err := org.Containers(ctx, host.ID, "")
@@ -354,7 +364,7 @@ func (s *Service) reportOf(host model.Host) (lastReport, bool) {
 	return last, ok
 }
 
-// reportCause answers for the kinds whose cause only the host's last report shows.
+// reportCause answers for the kinds whose cause only the host's reports since the hub started show.
 func (s *Service) reportCause(host model.Host, a store.Alert) error {
 	last, reported := s.reportOf(host)
 	if !reported {
@@ -369,15 +379,27 @@ func (s *Service) reportCause(host model.Host, a store.Alert) error {
 			return stands("%s cannot read %s", host.Name, strings.Join(slices.Sorted(slices.Values(last.unitsUnknown)), ", "))
 		}
 	case model.EventUpdatesPending, model.EventRebootPending:
-		u := s.withOSUpdates(host).OSUpdates
+		u := last.osUpdates
 		switch {
 		case u == nil:
+		case a.Kind == model.EventUpdatesPending && u.Security == nil:
+			return unclear("%s does not know its updates right now", host.Name)
 		case a.Kind == model.EventUpdatesPending && u.SecuritySince != nil:
 			return stands("%s has had security updates waiting since %s", host.Name, sinceText(u.SecuritySince))
 		case a.Kind == model.EventRebootPending && u.RebootRequiredSince != nil:
 			return stands("%s has needed a reboot since %s", host.Name, sinceText(u.RebootRequiredSince))
 		}
+	case model.EventUnitRestarted, model.EventContainerRestarted:
+		s.restartMu.Lock()
+		rose, ok := s.restartLast[restartKey{hostKey{host.OrgID, host.ID}, a.Kind, a.Subject}]
+		s.restartMu.Unlock()
+		if ok && s.now().Sub(rose) < s.restartQuiet {
+			return stands("%s restarted at %s, less than %s ago", a.Subject, sinceText(&rose), s.restartQuiet)
+		}
 	default:
+		if s.awayTooShort(last.certsAway) {
+			return unclear("%s has not looked up its certificates", host.Name)
+		}
 		for _, c := range last.certificates {
 			if c.Name != a.Subject {
 				continue

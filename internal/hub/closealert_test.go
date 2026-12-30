@@ -111,6 +111,28 @@ func TestAlertCause(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	noCerts := func(after time.Duration) func(*testing.T, *snoozeHub) {
+		return func(t *testing.T, h *snoozeHub) {
+			certs(failing("refused"))(t, h)
+			h.report(t, nil)
+			h.clock.advance(after)
+			h.report(t, nil)
+		}
+	}
+	unknownUpdates := func(t *testing.T, h *snoozeHub) {
+		h.report(t, func(r *model.Report) { r.OSUpdates = &model.OSUpdates{RebootPackages: []string{}} })
+	}
+	restarts := func(ago time.Duration) func(*testing.T, *snoozeHub) {
+		return func(t *testing.T, h *snoozeHub) {
+			h.report(t, func(r *model.Report) {
+				u := unit("api.service", "active", "running")
+				u.RestartsSince = 1
+				r.Units = []model.Unit{u}
+				r.ContainerSamples = []model.ContainerSample{{ContainerID: "c0ffee", Name: "web", RestartsSince: 1}}
+			})
+			h.clock.advance(ago)
+		}
+	}
 	noDocker := func(after time.Duration) func(*testing.T, *snoozeHub) {
 		return func(t *testing.T, h *snoozeHub) {
 			h.report(t, func(r *model.Report) { r.Docker = false })
@@ -139,7 +161,7 @@ func TestAlertCause(t *testing.T) {
 		{"the container runs", model.EventContainerExited, "web", containers(container("web", "running")), nil},
 		{"the container is gone", model.EventContainerExited, "web", reported, nil},
 		{"Docker has just gone", model.EventContainerExited, "web", noDocker(time.Minute), ErrAlertUnclear},
-		{"Docker has been gone for an hour", model.EventContainerExited, "web", noDocker(dockerGoneAfter), nil},
+		{"Docker has been gone for an hour", model.EventContainerExited, "web", noDocker(silenceMeansGone), nil},
 		{"no report since the hub started", model.EventContainerExited, "web", restarted, ErrAlertUnclear},
 		{"the container is gone and its host is offline", model.EventContainerExited, "web", offline, nil},
 		{"the container is unhealthy", model.EventContainerUnhealthy, "web", containers(sick), ErrAlertStands},
@@ -172,17 +194,27 @@ func TestAlertCause(t *testing.T) {
 			h.report(t, func(r *model.Report) { r.Systemd = false })
 		}, nil},
 		{"updates wait", model.EventUpdatesPending, "", updates(security, nil), ErrAlertStands},
-		{"the host reports no updates any more", model.EventUpdatesPending, "", reported, nil},
+		{"no updates wait", model.EventUpdatesPending, "", updates(nil, nil), nil},
+		{"the host does not know its updates", model.EventUpdatesPending, "", unknownUpdates, ErrAlertUnclear},
+		{"the host reports no updates any more", model.EventUpdatesPending, "", func(t *testing.T, h *snoozeHub) {
+			updates(security, reboot)(t, h)
+			h.report(t, nil)
+		}, nil},
 		{"updates, and no report since the hub started", model.EventUpdatesPending, "", restarted, ErrAlertUnclear},
 		{"updates, and the host is offline", model.EventUpdatesPending, "", offline, nil},
 		{"a reboot waits", model.EventRebootPending, "", updates(nil, reboot), ErrAlertStands},
-		{"the host reports no reboot any more", model.EventRebootPending, "", reported, nil},
+		{"no reboot waits, and the updates are unknown", model.EventRebootPending, "", unknownUpdates, nil},
 		{"the certificate expires soon", model.EventCertExpiring, certName, certs(leaving(24 * time.Hour)), ErrAlertStands},
-		{"the certificate is not watched any more", model.EventCertExpiring, certName, reported, nil},
+		{"the certificate is not watched any more", model.EventCertExpiring, certName, certs(), nil},
+		{"a restarted agent has not looked it up yet", model.EventCertInvalid, certName, noCerts(time.Minute), ErrAlertUnclear},
+		{"no word on certificates for an hour", model.EventCertInvalid, certName, noCerts(silenceMeansGone), nil},
 		{"the certificate is invalid", model.EventCertInvalid, certName, certs(failing("refused")), ErrAlertStands},
-		{"the invalid certificate is not watched any more", model.EventCertInvalid, certName, reported, nil},
-		{"a unit restarted", model.EventUnitRestarted, "api.service", reported, nil},
-		{"a container restarted", model.EventContainerRestarted, "web", reported, nil},
+		{"the invalid certificate is not watched any more", model.EventCertInvalid, certName, certs(), nil},
+		{"a unit has just restarted", model.EventUnitRestarted, "api.service", restarts(time.Minute), ErrAlertStands},
+		{"a unit restarted long ago", model.EventUnitRestarted, "api.service", restarts(defaultRestartQuiet), nil},
+		{"a container has just restarted", model.EventContainerRestarted, "web", restarts(time.Minute), ErrAlertStands},
+		{"a container restarted long ago", model.EventContainerRestarted, "web", restarts(defaultRestartQuiet), nil},
+		{"restarts, and no report since the hub started", model.EventUnitRestarted, "api.service", restarted, ErrAlertUnclear},
 		{"a runbook waits", model.EventRunbookPending, "restart", reported, ErrAlertWaits},
 		{"a subscription lapsed", model.EventSubscriptionLapsed, "", reported, ErrAlertWaits},
 	}
@@ -499,7 +531,7 @@ func TestClosedAlertOpensAgain(t *testing.T) {
 			[]func(*model.Report){func(r *model.Report) { *r = osReport(base, dur(week), nil) }}, true},
 		{"a reboot", model.EventRebootPending, "", nil,
 			[]func(*model.Report){func(r *model.Report) { *r = osReport(base, nil, dur(week)) }}, true},
-		{"a certificate", model.EventCertInvalid, certName, nil,
+		{"a certificate", model.EventCertInvalid, certName, func(r *model.Report) { *r = certReport() },
 			[]func(*model.Report){func(r *model.Report) { *r = certReport(failing("refused")) }}, true},
 		{"a unit", model.EventUnitFailed, "api.service", nil, []func(*model.Report){func(r *model.Report) {
 			r.Units = []model.Unit{unit("api.service", "failed", "failed")}
