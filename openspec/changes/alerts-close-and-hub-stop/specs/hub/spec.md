@@ -47,8 +47,8 @@ alert's subject shows its cause:
 | `check_down` | the check exists, is enabled, and its latest result is a failure |
 | `rule_fired` | the rule exists, is enabled, covers the host, and the host's latest value breaches it |
 | `timers_unknown` | the host's last report with units names unknown units |
-| `updates_pending` | the host's last report carries a `security_since` |
-| `reboot_pending` | the host's last report carries a `reboot_required_since` |
+| `updates_pending` | the update state the host last reported has a `security_since` |
+| `reboot_pending` | the update state the host last reported has a `reboot_required_since` |
 | `cert_expiring`, `cert_invalid` | the host's last report lists the certificate and it is not `ok` |
 | `unit_restarted`, `container_restarted` | never: a restart has already happened |
 

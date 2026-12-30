@@ -43,7 +43,7 @@
 ## 5. Ritual
 
 - [x] 5.1 The tool count is 155 in the README, `internal/hub/mcp` and `internal/e2e`. Verified by both recounts.
-- [ ] 5.2 End to end: a one-off that goes opens nothing, a gone container's alert is closed over the API and heard, and
+- [x] 5.2 End to end: a one-off that goes opens nothing, a gone container's alert is closed over the API and heard, and
       a standing one is refused (F5, F56). Verified by `internal/e2e`.
 - [ ] 5.3 `make check` passes, and a real hub with a real agent is stopped by SIGTERM, with and without a dashboard tab
       open, and closes an alert in a browser. Verified by the gate's record and the exit codes.
