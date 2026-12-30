@@ -38,9 +38,9 @@ type AlertCloser interface {
 	Closed(ctx context.Context, orgID string, a store.Alert, by string)
 }
 
-// silenceMeansGone is how long a host's reports may say nothing about Docker, or about its certificates, before what it
-// said of them counts as gone. Until then a close waits: a restarting daemon empties the snapshot of everything that is
-// wrong in it, and an agent that has just started has looked up no certificate yet.
+// silenceMeansGone is how long a host's reports may say nothing about Docker, its certificates or its security updates
+// before what it said of them counts as gone. Until then a close waits: a restarting daemon empties the snapshot of
+// everything that is wrong in it, and an agent that has just started has looked nothing up yet.
 const silenceMeansGone = time.Hour
 
 // lastReport is what the hub keeps in memory of a host's last report since the hub started: the causes of alerts that
@@ -51,6 +51,7 @@ type lastReport struct {
 	certificates []model.Certificate
 	dockerAway   time.Time // since when the reports carry no Docker, zero while they do
 	certsAway    time.Time // the same for certificates
+	updatesAway  time.Time // since when os_updates carry no security count, zero while they do or there are none
 }
 
 // noteReport records r before anything is written or raised from it, so a close that misses the alert a report opens
@@ -65,6 +66,7 @@ func (s *Service) noteReport(hk hostKey, r model.Report, now time.Time) {
 	last.osUpdates, last.certificates = r.OSUpdates, r.Certificates
 	last.dockerAway = awaySince(last.dockerAway, r.Docker || r.ContainersFailed, now)
 	last.certsAway = awaySince(last.certsAway, r.Certificates != nil, now)
+	last.updatesAway = awaySince(last.updatesAway, r.OSUpdates == nil || r.OSUpdates.Security != nil, now)
 	s.lastReports[hk] = last
 }
 
@@ -382,7 +384,7 @@ func (s *Service) reportCause(host model.Host, a store.Alert) error {
 		u := last.osUpdates
 		switch {
 		case u == nil:
-		case a.Kind == model.EventUpdatesPending && u.Security == nil:
+		case a.Kind == model.EventUpdatesPending && s.awayTooShort(last.updatesAway):
 			return unclear("%s does not know its updates right now", host.Name)
 		case a.Kind == model.EventUpdatesPending && u.SecuritySince != nil:
 			return stands("%s has had security updates waiting since %s", host.Name, sinceText(u.SecuritySince))

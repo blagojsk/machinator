@@ -907,7 +907,7 @@ and why:
 
 - for a container or stack alert while the host's reports have carried no Docker for less than an hour, and for
   `cert_expiring` and `cert_invalid` while they have said nothing about certificates for less than an hour
-- for `updates_pending` while the host's last report carries `os_updates` with a null `security`
+- for `updates_pending` while the host's reports have carried `os_updates` with a null `security` for less than an hour
 - for a container or stack alert, and for each kind read from the host's reports (`timers_unknown`, `updates_pending`,
   `reboot_pending`, `cert_expiring`, `cert_invalid`, `unit_restarted`, `container_restarted`), while the host is online
   and has not reported since the hub started

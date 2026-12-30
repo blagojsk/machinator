@@ -196,6 +196,12 @@ func TestAlertCause(t *testing.T) {
 		{"updates wait", model.EventUpdatesPending, "", updates(security, nil), ErrAlertStands},
 		{"no updates wait", model.EventUpdatesPending, "", updates(nil, nil), nil},
 		{"the host does not know its updates", model.EventUpdatesPending, "", unknownUpdates, ErrAlertUnclear},
+		{"the host has not known its updates for an hour", model.EventUpdatesPending, "",
+			func(t *testing.T, h *snoozeHub) {
+				unknownUpdates(t, h)
+				h.clock.advance(silenceMeansGone)
+				unknownUpdates(t, h)
+			}, nil},
 		{"the host reports no updates any more", model.EventUpdatesPending, "", func(t *testing.T, h *snoozeHub) {
 			updates(security, reboot)(t, h)
 			h.report(t, nil)
@@ -206,7 +212,8 @@ func TestAlertCause(t *testing.T) {
 		{"no reboot waits, and the updates are unknown", model.EventRebootPending, "", unknownUpdates, nil},
 		{"the certificate expires soon", model.EventCertExpiring, certName, certs(leaving(24 * time.Hour)), ErrAlertStands},
 		{"the certificate is not watched any more", model.EventCertExpiring, certName, certs(), nil},
-		{"a restarted agent has not looked it up yet", model.EventCertInvalid, certName, noCerts(time.Minute), ErrAlertUnclear},
+		{"a restarted agent has not looked it up yet", model.EventCertInvalid, certName, noCerts(time.Minute),
+			ErrAlertUnclear},
 		{"no word on certificates for an hour", model.EventCertInvalid, certName, noCerts(silenceMeansGone), nil},
 		{"the certificate is invalid", model.EventCertInvalid, certName, certs(failing("refused")), ErrAlertStands},
 		{"the invalid certificate is not watched any more", model.EventCertInvalid, certName, certs(), nil},
@@ -214,7 +221,8 @@ func TestAlertCause(t *testing.T) {
 		{"a unit restarted long ago", model.EventUnitRestarted, "api.service", restarts(defaultRestartQuiet), nil},
 		{"a container has just restarted", model.EventContainerRestarted, "web", restarts(time.Minute), ErrAlertStands},
 		{"a container restarted long ago", model.EventContainerRestarted, "web", restarts(defaultRestartQuiet), nil},
-		{"restarts, and no report since the hub started", model.EventUnitRestarted, "api.service", restarted, ErrAlertUnclear},
+		{"restarts, and no report since the hub started", model.EventUnitRestarted, "api.service", restarted,
+			ErrAlertUnclear},
 		{"a runbook waits", model.EventRunbookPending, "restart", reported, ErrAlertWaits},
 		{"a subscription lapsed", model.EventSubscriptionLapsed, "", reported, ErrAlertWaits},
 	}

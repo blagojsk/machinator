@@ -1,8 +1,10 @@
 package hub
 
 import (
+	"context"
 	"testing"
 
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -112,6 +114,19 @@ func TestOneOffStackGone(t *testing.T) {
 			f.send(t, tt.after...)
 			f.want(t, map[string]int{model.EventStackDegraded: tt.open[model.EventStackDegraded]}, tt.open)
 		})
+	}
+}
+
+func TestAFinishedStackSaysSo(t *testing.T) {
+	zero := 0
+	web := withPolicy(labelled("shop-web-1", "running", "shop"), "on-failure")
+	f := newRemovedFixture(t)
+	f.send(t, web)
+	web.State, web.ExitCode = "exited", &zero
+	f.send(t, web)
+	events, err := f.org.Events(context.Background(), store.EventFilter{Kind: model.EventStackDegraded})
+	if err != nil || len(events) != 1 || events[0].Message != "stack shop is stopped: every container left has finished" {
+		t.Errorf("stack_degraded = %+v, %v", events, err)
 	}
 }
 

@@ -1859,7 +1859,7 @@ func TestEndToEnd(t *testing.T) {
 		return exited["cache"] != 0 && exited["queue"] != 0
 	})
 	if exited["job"] != 0 || exited["storefront-db"] == 0 {
-		t.Errorf("container_exited alerts = %v, want cache and storefront-db", exited)
+		t.Errorf("container_exited alerts = %v, want cache, queue and storefront-db", exited)
 	}
 	closeURL := func(subject string) string { return fmt.Sprintf("%s/api/alerts/%d/close", server.URL, exited[subject]) }
 	status, body = doRequest(t, http.MethodPost, closeURL("storefront-db"), actToken, nil)

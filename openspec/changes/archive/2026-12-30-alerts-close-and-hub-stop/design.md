@@ -13,10 +13,10 @@ all"), and the three doors call the one `Service` method (`CLAUDE.md`, "The hub"
 
 **No word is not gone.** A restarting Docker daemon empties the snapshot, an agent that has just started has looked up
 no certificate and counted no update, and a hub that has just started remembers no report, so each refuses for as long
-as a later report can still answer. An hour without Docker or certificates counts as gone, or an alert on a host that
-dropped them could never be closed. A restart stands for its quiet window, since the next one would raise the alert
-again. Rejected: closing anything and raising it again at the next report, which sends an all-clear and a new alert
-for a problem that never went away.
+as a later report can still answer. An hour without Docker, certificates or a security count counts as gone, or an
+alert on a host that dropped them could never be closed. A restart stands for its quiet window, since the next one
+would raise the alert again. Rejected: closing anything and raising it again at the next report, which sends an
+all-clear and a new alert for a problem that never went away.
 
 **A close is checked again after it is written.** A report may bring the cause back between the question and the
 update, and its event would find the alert still open. So the service asks, closes, asks again, and reopens the row if

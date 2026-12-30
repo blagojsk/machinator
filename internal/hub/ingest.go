@@ -43,6 +43,7 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 
 	hk := hostKey{org: host.OrgID, host: host.ID}
 	s.noteReport(hk, r, now)
+	s.rememberOSUpdates(hk, r)
 	if err := org.RecordReport(ctx, host.ID, r.Host, now); err != nil {
 		return nil, err
 	}
@@ -636,11 +637,16 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 				event(model.EventStackRecovered, st.Project, fmt.Sprintf("stack %s is running again", st.Project), model.Info)
 			}
 		case old.State == model.StackRunning && st.State != model.StackRunning:
-			if len(stackServicesNotRunning(st.Containers)) == 0 && onlyOneOffsWent(old, st) {
+			stopped := stackServicesNotRunning(st.Containers)
+			if len(stopped) == 0 && onlyOneOffsWent(old, st) {
 				continue
 			}
-			event(model.EventStackDegraded, st.Project, fmt.Sprintf("stack %s is %s: %s not running", st.Project,
-				st.State, strings.Join(stackServicesNotRunning(st.Containers), ", ")), model.Warning)
+			why := "every container left has finished"
+			if len(stopped) > 0 {
+				why = strings.Join(stopped, ", ") + " not running"
+			}
+			event(model.EventStackDegraded, st.Project, fmt.Sprintf("stack %s is %s: %s", st.Project, st.State, why),
+				model.Warning)
 		case old.State != model.StackRunning && st.State == model.StackRunning:
 			event(model.EventStackRecovered, st.Project, fmt.Sprintf("stack %s is running again", st.Project), model.Info)
 		}

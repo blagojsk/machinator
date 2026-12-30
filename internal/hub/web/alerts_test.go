@@ -38,7 +38,8 @@ func TestAlertsPage(t *testing.T) {
 		t.Error("the open alerts tile does not lead to the page")
 	}
 	body := f.get(t, "/alerts", operator).Body.String()
-	for _, want := range []string{"gone.example", "&lt;b&gt;down", `action="` + gone + `"`, "restart-web"} {
+	for _, want := range []string{"gone.example", "&lt;b&gt;down", `action="` + gone + `"`, "restart-web",
+		`<td class="text">&lt;b&gt;down`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("an operator's page lacks %q:\n%s", want, body)
 		}

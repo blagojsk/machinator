@@ -16,11 +16,7 @@ func (s *Service) diffOSUpdates(ctx context.Context, host model.Host, r model.Re
 	if r.OSUpdates == nil {
 		return
 	}
-	hk := hostKey{org: host.OrgID, host: host.ID}
 	u := *r.OSUpdates
-	s.osMu.Lock()
-	s.osLast[hk] = &u
-	s.osMu.Unlock()
 
 	// A null security count is the agent saying it does not know, so security_since says nothing either way.
 	if u.Security != nil {
@@ -89,6 +85,17 @@ func joinMax(names []string, n int) string {
 		out += name
 	}
 	return out
+}
+
+// rememberOSUpdates keeps a report's update state for withOSUpdates. One without os_updates changes nothing.
+func (s *Service) rememberOSUpdates(hk hostKey, r model.Report) {
+	if r.OSUpdates == nil {
+		return
+	}
+	u := *r.OSUpdates
+	s.osMu.Lock()
+	defer s.osMu.Unlock()
+	s.osLast[hk] = &u
 }
 
 // withOSUpdates fills in the host's last reported update state, null when it has reported none since the hub started.
