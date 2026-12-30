@@ -190,17 +190,17 @@ consume: adding or deleting a git source, an image registry or a storage target 
 reaches every project and SHALL answer 403 otherwise, and such a principal SHALL still list them, their
 secrets never included, since its own applications name them.
 
-Every other organization-scoped write SHALL stay with the organization role for a member, and for a token
-issued on a member's consent, and SHALL NOT be narrowed by a grant. That is a stated limit of this capability
-and not an omission. It covers: a host's units, containers and stacks, its engines, its agent update and its
-Docker cleanup; a host's proxy, wildcard domain and tunnel, and tunnel credentials; cloud credentials and cloud
-servers, a reboot included; tags on a host; checks bound to no application, alert rules, notification channels,
-notification routes, snoozes and status pages; and runbooks, whose steps that name an application are checked against
-the reach of the person who asks for the run and of the person who approves it. A member holding `operator` with a
-grant on one project, and a token issued on their consent, SHALL therefore each be able to act on a host, a container
-on it included, whichever project's application that container serves. They SHALL NOT thereby read, deploy or
-configure that application, and what follows is what holds them to it. Grants separate what members see and operate in
-projects; they do not isolate workloads on a shared host.
+Every other organization-scoped write SHALL stay with the organization role for a member, and for a token issued on a
+member's consent, and SHALL NOT be narrowed by a grant. That is a stated limit of this capability and not an omission.
+It covers: a host's units, containers and stacks, its engines, its agent update and its Docker cleanup; a host's proxy,
+wildcard domain and tunnel, and tunnel credentials; cloud credentials and cloud servers, a reboot included; tags on a
+host; checks bound to no application, alert rules, notification channels, notification routes, alerts, snoozes and
+status pages; and runbooks, whose steps that name an application are checked against the reach of the person who asks
+for the run and of the person who approves it. A member holding `operator` with a grant on one project, and a token
+issued on their consent, SHALL therefore each be able to act on a host, a container on it included, whichever project's
+application that container serves. They SHALL NOT thereby read, deploy or configure that application, and what follows
+is what holds them to it. Grants separate what members see and operate in projects; they do not isolate workloads on a
+shared host.
 
 A check bound to an application SHALL follow that application's project. A principal that does not reach the
 project SHALL be answered `not found`, never 403, when it binds a check to the application, and for such a check
