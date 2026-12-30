@@ -232,8 +232,8 @@ func TestStreamIgnoresWorkNotices(t *testing.T) {
 	}
 }
 
-// TestStreamEndsWhenTheHubStops covers an open dashboard tab: the feed that only waits ends with the hub, and one that
-// follows a tail stays for its last lines.
+// TestStreamEndsWhenTheHubStops covers an open dashboard tab: a feed that only waits and one that follows a tail both
+// end with the hub, the second after it was told why its stream ended.
 func TestStreamEndsWhenTheHubStops(t *testing.T) {
 	f := newFixture(t)
 	srv := httptest.NewServer(f.handler)
@@ -249,26 +249,43 @@ func TestStreamEndsWhenTheHubStops(t *testing.T) {
 	}
 	id, _, _ := strings.Cut(rest, `"`)
 
-	idle := openStream(t, ctx, srv.Client(), srv.URL+"/ui/stream", session)
-	defer idle.Body.Close()
-	tail := openStream(t, ctx, srv.Client(), srv.URL+"/ui/stream?stream="+id, session)
-	defer tail.Body.Close()
-	idleEnded, tailEnded := make(chan error, 1), make(chan error, 1)
-	go func() { _, err := io.Copy(io.Discard, idle.Body); idleEnded <- err }()
-	go func() { _, err := io.Copy(io.Discard, tail.Body); tailEnded <- err }()
+	type ending struct {
+		body string
+		err  error
+	}
+	follow := func(url string) <-chan ending {
+		resp := openStream(t, ctx, srv.Client(), url, session)
+		ended := make(chan ending, 1)
+		go func() {
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			ended <- ending{string(body), err}
+		}()
+		return ended
+	}
+	tests := []struct {
+		name  string
+		ended <-chan ending
+		want  string
+	}{
+		{"a feed that names no stream", follow(srv.URL + "/ui/stream"), "retry:"},
+		{"a feed that follows a tail", follow(srv.URL + "/ui/stream?stream=" + id), "the hub is stopping"},
+	}
 
 	f.svc.Stop()
-	select {
-	case err := <-idleEnded:
-		if err != nil {
-			t.Errorf("the idle feed ended with %v, want a clean end", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Error("the idle feed did not end with the hub")
-	}
-	select {
-	case err := <-tailEnded:
-		t.Errorf("the feed that follows a tail ended at once (%v), want it to keep the grace", err)
-	case <-time.After(300 * time.Millisecond):
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			select {
+			case got := <-tt.ended:
+				if got.err != nil {
+					t.Errorf("the feed ended with %v, want a clean end", got.err)
+				}
+				if !strings.Contains(got.body, tt.want) {
+					t.Errorf("the feed said %q, want %q in it", got.body, tt.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the feed did not end with the hub")
+			}
+		})
 	}
 }

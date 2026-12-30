@@ -121,19 +121,24 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 	ping := time.NewTicker(streamPingInterval)
 	defer ping.Stop()
 
-	// A feed that follows a stream keeps the shutdown's grace, so the stream's last lines still arrive.
-	var stopping <-chan struct{}
-	if streamID == "" {
-		stopping = s.svc.Stopping()
-	}
-
 	ctx := r.Context()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-stopping:
-			return
+		case <-s.svc.Stopping():
+			// What is queued goes out first: the end of the stream this feed follows is part of it.
+			for {
+				select {
+				case u := <-updates:
+					if !writeUpdate(w, streamID, u) {
+						return
+					}
+				default:
+					flusher.Flush()
+					return
+				}
+			}
 		case u := <-updates:
 			if !writeUpdate(w, streamID, u) {
 				return

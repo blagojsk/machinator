@@ -79,10 +79,20 @@ func (s *Service) WaitCommands(ctx context.Context, hostID string, wait time.Dur
 	}
 }
 
-// Stop ends every request that only waits for something to happen, now and from here on. The hub calls it once it
-// has stopped its own loops, which would otherwise poll without a pause.
+// streamEndedByStop is why a stream ended that was live when the hub was told to stop.
+const streamEndedByStop = "the hub is stopping"
+
+// Stop ends every live stream and every request that only waits for something to happen, now and from here on. The
+// hub calls it once it has stopped its own loops, which would otherwise poll without a pause.
 func (s *Service) Stop() {
-	s.stopOnce.Do(func() { close(s.stopping) })
+	s.stopOnce.Do(func() {
+		s.streamMu.Lock()
+		for id := range s.streams {
+			s.endStreamLocked(id, streamEndedByStop)
+		}
+		s.streamMu.Unlock()
+		close(s.stopping)
+	})
 }
 
 // Stopping is closed once Stop was called.
