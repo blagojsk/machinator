@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -226,6 +227,64 @@ func TestStreamIgnoresWorkNotices(t *testing.T) {
 			}
 			if buf.Len() != 0 {
 				t.Errorf("a work notice wrote %q to the stream", buf.String())
+			}
+		})
+	}
+}
+
+// TestStreamEndsWhenTheHubStops covers an open dashboard tab: a feed that only waits and one that follows a tail both
+// end with the hub, the second after it was told why its stream ended.
+func TestStreamEndsWhenTheHubStops(t *testing.T) {
+	f := newFixture(t)
+	srv := httptest.NewServer(f.handler)
+	defer srv.Close()
+	session := f.signIn(t, f.owner)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	rec := f.get(t, "/hosts/"+f.hostName+"/units/api.service/tail", session)
+	_, rest, found := strings.Cut(rec.Body.String(), `/ui/stream?stream=`)
+	if !found {
+		t.Fatalf("the tail page names no stream:\n%s", rec.Body)
+	}
+	id, _, _ := strings.Cut(rest, `"`)
+
+	type ending struct {
+		body string
+		err  error
+	}
+	follow := func(url string) <-chan ending {
+		resp := openStream(t, ctx, srv.Client(), url, session)
+		ended := make(chan ending, 1)
+		go func() {
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			ended <- ending{string(body), err}
+		}()
+		return ended
+	}
+	tests := []struct {
+		name  string
+		ended <-chan ending
+		want  string
+	}{
+		{"a feed that names no stream", follow(srv.URL + "/ui/stream"), "retry:"},
+		{"a feed that follows a tail", follow(srv.URL + "/ui/stream?stream=" + id), "the hub is stopping"},
+	}
+
+	f.svc.Stop()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			select {
+			case got := <-tt.ended:
+				if got.err != nil {
+					t.Errorf("the feed ended with %v, want a clean end", got.err)
+				}
+				if !strings.Contains(got.body, tt.want) {
+					t.Errorf("the feed said %q, want %q in it", got.body, tt.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the feed did not end with the hub")
 			}
 		})
 	}

@@ -271,3 +271,27 @@ func TestStreamSendsTheHostHomeWhenTheLastWatcherLeaves(t *testing.T) {
 	}
 	t.Fatal("writing to the stream still succeeded after the hub ended it")
 }
+
+// TestStreamEndsWhenTheHubStops covers a client that follows a tail through the API: it is told why, and the response
+// ends.
+func TestStreamEndsWhenTheHubStops(t *testing.T) {
+	h := newTestHub(t)
+	h.report(t)
+	id := h.startTail(t, "/api/hosts/web-1/units/nginx.service/tail", nil)
+	r, stop := h.watchStream(t, id, h.readToken)
+	defer stop()
+	h.svc.Stop()
+	for {
+		event, data := readFrame(t, r)
+		if event == "ping" {
+			continue
+		}
+		if event != "end" || !strings.Contains(data, "the hub is stopping") {
+			t.Errorf("frame = %q %q, want the end and its reason", event, data)
+		}
+		break
+	}
+	if rest, err := io.ReadAll(r); err != nil || strings.TrimSpace(string(rest)) != "" {
+		t.Errorf("after the end came %q, %v; want the response to end", rest, err)
+	}
+}

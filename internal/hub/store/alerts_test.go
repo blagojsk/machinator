@@ -338,3 +338,85 @@ func TestAlertOpen(t *testing.T) {
 		})
 	}
 }
+
+// TestCloseAlertRow covers an alert closed by its id and a close that is taken back.
+func TestCloseAlertRow(t *testing.T) {
+	s, org := newStore(t)
+	ctx := context.Background()
+	host := addHost(t, org, "web-1")
+	open := func(key string) store.Alert {
+		t.Helper()
+		a := store.Alert{Key: key, Kind: model.EventRuleFired, HostID: host, Subject: key, HeldBy: "snz"}
+		if _, err := org.OpenAlert(ctx, a); err != nil {
+			t.Fatalf("OpenAlert: %v", err)
+		}
+		alerts, err := org.OpenAlertsOnHost(ctx, host)
+		if err != nil {
+			t.Fatalf("OpenAlertsOnHost: %v", err)
+		}
+		return alerts[len(alerts)-1]
+	}
+	rule, err := org.AddAlertRule(ctx, model.AlertRule{Name: "cpu", Metric: model.MetricCPUPercent,
+		Op: model.OpGreaterThan, Threshold: 90, Severity: model.Critical, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fired := func() bool {
+		t.Helper()
+		st, _, err := org.AlertRuleState(ctx, rule.ID, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Fired
+	}
+	elsewhere, err := s.AddOrganization(ctx, "elsewhere")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := open("cpu")
+	if err := org.SetAlertRuleState(ctx, rule.ID, host, time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, closed, err := s.Org(elsewhere.ID).CloseAlert(ctx, a.ID, "", time.Now()); closed || err != nil {
+		t.Errorf("another organization closed it: %v, %v", closed, err)
+	}
+	if _, err := s.Org(elsewhere.ID).AlertByID(ctx, a.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("another organization reads it: %v", err)
+	}
+	got, closed, err := org.CloseAlert(ctx, a.ID, rule.ID, time.Now())
+	if err != nil || !closed || got.ResolvedAt == nil || got.HeldBy != "snz" || got.ID != a.ID {
+		t.Fatalf("CloseAlert = %+v, %v, %v; want it closed", got, closed, err)
+	}
+	if fired() {
+		t.Error("the rule still counts as fired")
+	}
+	if _, closed, err := org.CloseAlert(ctx, a.ID, rule.ID, time.Now()); closed || err != nil {
+		t.Errorf("a second close = %v, %v; want nothing closed", closed, err)
+	}
+
+	if ok, err := org.ReopenAlert(ctx, got, rule.ID); !ok || err != nil {
+		t.Fatalf("ReopenAlert = %v, %v", ok, err)
+	}
+	if !fired() {
+		t.Error("the rule does not count as fired after the reopen")
+	}
+	if ok, err := org.ReopenAlert(ctx, got, rule.ID); ok || err != nil {
+		t.Errorf("reopening an open alert = %v, %v; want nothing done", ok, err)
+	}
+
+	if _, _, err := org.CloseAlert(ctx, a.ID, rule.ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	newer := open("cpu")
+	if ok, err := org.ReopenAlert(ctx, got, rule.ID); ok || err != nil {
+		t.Errorf("reopening under a newer alert = %v, %v; want nothing done", ok, err)
+	}
+	if fired() {
+		t.Error("a reopen that did nothing set the rule's state")
+	}
+	alerts, err := org.OpenAlertsOnHost(ctx, host)
+	if err != nil || len(alerts) != 1 || alerts[0].ID != newer.ID {
+		t.Errorf("open = %+v, %v; want the newer alert alone", alerts, err)
+	}
+}

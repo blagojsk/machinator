@@ -349,7 +349,9 @@ func (f *fakeSystemd) logLineRequests() []logCall {
 //
 // The compose project has two containers, and dbDown, when set, exits the second: that is how a test takes a stack
 // from running to partial. The web container answers a Docker health check, healthy until webUnhealthy is set.
-type fakeDocker struct{ dbDown, webUnhealthy *atomic.Bool }
+// While extras is set three more containers run: job, a one-off without a restart policy, and cache and queue, which
+// have one.
+type fakeDocker struct{ dbDown, webUnhealthy, extras *atomic.Bool }
 
 func (fakeDocker) Available(context.Context) bool { return true }
 
@@ -358,7 +360,7 @@ func (d fakeDocker) Containers(context.Context) ([]model.Container, error) {
 	if d.dbDown != nil && d.dbDown.Load() {
 		dbState, dbStatus = "exited", "Exited (1) 2 seconds ago"
 	}
-	return []model.Container{
+	containers := []model.Container{
 		{ID: "storefront-db", Name: "storefront-db", Image: "postgres:19", State: dbState, Status: dbStatus,
 			Labels: map[string]string{
 				"com.docker.compose.project": "storefront",
@@ -369,17 +371,29 @@ func (d fakeDocker) Containers(context.Context) ([]model.Container, error) {
 				"com.docker.compose.project": "storefront",
 				"com.docker.compose.service": "web",
 			}},
-	}, nil
+	}
+	if d.extras != nil && d.extras.Load() {
+		for _, name := range []string{"job", "cache", "queue"} {
+			containers = append(containers, model.Container{ID: name, Name: name, Image: "alpine", State: "running",
+				Status: "Up 3 seconds"})
+		}
+	}
+	return containers, nil
 }
 
-func (d fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, string, error) {
-	if id != "storefront-web" {
-		return model.ContainerSample{}, "", nil
+func (d fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, model.ContainerInspect, error) {
+	switch id {
+	case "job":
+		return model.ContainerSample{}, model.ContainerInspect{RestartPolicy: "no"}, nil
+	case "cache", "queue":
+		return model.ContainerSample{}, model.ContainerInspect{RestartPolicy: "always"}, nil
+	case "storefront-db":
+		return model.ContainerSample{}, model.ContainerInspect{}, nil
 	}
 	if d.webUnhealthy != nil && d.webUnhealthy.Load() {
-		return model.ContainerSample{}, model.HealthUnhealthy, nil
+		return model.ContainerSample{}, model.ContainerInspect{Health: model.HealthUnhealthy}, nil
 	}
-	return model.ContainerSample{}, model.HealthHealthy, nil
+	return model.ContainerSample{}, model.ContainerInspect{Health: model.HealthHealthy}, nil
 }
 
 func (fakeDocker) Exit(context.Context, string) (model.ContainerExit, error) {
@@ -1246,7 +1260,7 @@ func TestEndToEnd(t *testing.T) {
 	fakeTerm := &fakeTerminal{}
 	fakeB := &fakeBackuper{}
 	fakeE := &fakeEngines{}
-	var dbDown, webUnhealthy atomic.Bool
+	var dbDown, webUnhealthy, extras atomic.Bool
 
 	agentCtx, agentCancel := context.WithCancel(context.Background())
 	agentDone := make(chan error, 1)
@@ -1257,7 +1271,8 @@ func TestEndToEnd(t *testing.T) {
 			Interval: 50 * time.Millisecond,
 			Version:  "agent-e2e",
 		}, agent.Collectors{
-			Host: fakeH, Systemd: fakeS, Docker: fakeDocker{dbDown: &dbDown, webUnhealthy: &webUnhealthy}, Deploy: fakeD, Proxy: fakeP,
+			Host: fakeH, Systemd: fakeS, Deploy: fakeD, Proxy: fakeP,
+			Docker: fakeDocker{dbDown: &dbDown, webUnhealthy: &webUnhealthy, extras: &extras},
 			Tunnel: fakeT, Terminal: fakeTerm, Backup: fakeB, Engines: fakeE,
 		})
 	}()
@@ -1418,7 +1433,7 @@ func TestEndToEnd(t *testing.T) {
 	// HTTP, is the wrong trade against "well under a minute" for the whole
 	// suite, so this step stops at creation and the first probe landing.
 
-	// 8. MCP: 153 tools, list_hosts finds the host, and restart_unit is
+	// 8. MCP: 155 tools, list_hosts finds the host, and restart_unit is
 	// refused for a read-only token.
 	mcpTransport := &mcp.StreamableClientTransport{
 		Endpoint:   server.URL + "/mcp",
@@ -1435,8 +1450,8 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(tools.Tools) != 153 {
-		t.Errorf("len(tools) = %d, want 153", len(tools.Tools))
+	if len(tools.Tools) != 155 {
+		t.Errorf("len(tools) = %d, want 155", len(tools.Tools))
 	}
 
 	listHostsRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_hosts"})
@@ -1819,6 +1834,45 @@ func TestEndToEnd(t *testing.T) {
 	// The application is only here for the binding: deleting it leaves the check unbound and later steps unchanged.
 	if err := svc.DeleteApplication(context.Background(), principal, healthApp.ID); err != nil {
 		t.Fatalf("DeleteApplication: %v", err)
+	}
+
+	// 8f. Two containers are removed while they run: the one-off opens no alert, the other's is closed over the API
+	// and heard, and an alert whose container is still down is refused.
+	extras.Store(true)
+	pollUntil[[]model.Container](t, server.URL+"/api/hosts/"+host.Name+"/containers", readToken, 10*time.Second,
+		func(cs []model.Container) bool {
+			return slices.ContainsFunc(cs, func(c model.Container) bool { return c.Name == "cache" })
+		})
+	extras.Store(false)
+	oneOff := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=container_removed", readToken, 10*time.Second,
+		func(es []model.Event) bool { return len(es) > 0 })
+	if oneOff[0].Subject != "job" {
+		t.Errorf("container_removed = %+v, want job", oneOff[0])
+	}
+	exited := map[string]int64{}
+	pollUntil[[]model.Alert](t, server.URL+"/api/alerts", readToken, 10*time.Second, func(as []model.Alert) bool {
+		for _, a := range as {
+			if a.Kind == model.EventContainerExited {
+				exited[a.Subject] = a.ID
+			}
+		}
+		return exited["cache"] != 0 && exited["queue"] != 0
+	})
+	if exited["job"] != 0 || exited["storefront-db"] == 0 {
+		t.Errorf("container_exited alerts = %v, want cache, queue and storefront-db", exited)
+	}
+	closeURL := func(subject string) string { return fmt.Sprintf("%s/api/alerts/%d/close", server.URL, exited[subject]) }
+	status, body = doRequest(t, http.MethodPost, closeURL("storefront-db"), actToken, nil)
+	if status != http.StatusConflict || !strings.Contains(string(body), "the problem is still there") {
+		t.Errorf("closing an alert that stands = %d %s, want 409", status, body)
+	}
+	if status, body = doRequest(t, http.MethodPost, closeURL("cache"), actToken, nil); status != http.StatusOK {
+		t.Errorf("closing the gone container's alert = %d %s, want 200", status, body)
+	}
+	if !slices.ContainsFunc(webhook.snapshot(), func(p alert.Payload) bool {
+		return p.Resolved && strings.Contains(p.Text, "cache") && strings.Contains(p.Text, "closed by actor")
+	}) {
+		t.Errorf("the webhook was not told that cache's alert is closed: %+v", webhook.snapshot())
 	}
 
 	// 9. AI operations: fleet_overview names the host over the real HTTP
@@ -3376,6 +3430,28 @@ func TestEndToEnd(t *testing.T) {
 	runbooksPage := getWithSession(t, server.URL+"/runbooks", operatorSession)
 	if !strings.Contains(runbooksPage, runbook.Name) {
 		t.Errorf("the runbooks page does not mention %q", runbook.Name)
+	}
+
+	// The alerts page: the operator closes what step 8f left of the gone containers, and reads why the other stays.
+	closePath := func(subject string) string { return fmt.Sprintf("/alerts/%d/close", exited[subject]) }
+	alertsPage := getWithSession(t, server.URL+"/alerts", operatorSession)
+	for _, subject := range []string{"queue", "storefront-db"} {
+		if !strings.Contains(alertsPage, subject) || !strings.Contains(alertsPage, `action="`+closePath(subject)+`"`) {
+			t.Errorf("the alerts page does not offer to close %s", subject)
+		}
+	}
+	if got := postWithSession(t, server.URL+closePath("queue"), session); got != http.StatusForbidden {
+		t.Errorf("a viewer's close = %d, want 403", got)
+	}
+	status, refusal := postFormWithSession(t, server.URL+closePath("storefront-db"), nil, operatorSession)
+	if status != http.StatusConflict || !strings.Contains(refusal, "Not closed: the problem is still there") {
+		t.Errorf("closing an alert that stands on the page = %d %s, want 409 with the reason", status, refusal)
+	}
+	if got := postWithSession(t, server.URL+closePath("queue"), operatorSession); got != http.StatusSeeOther {
+		t.Errorf("an operator's close = %d, want 303", got)
+	}
+	if strings.Contains(getWithSession(t, server.URL+"/alerts", operatorSession), closePath("queue")) {
+		t.Error("the alerts page still lists the closed alert")
 	}
 
 	// 19. Deviation: offline detection is not exercised here. The hub's

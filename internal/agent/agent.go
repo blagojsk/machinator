@@ -109,9 +109,9 @@ type OSUpdatesCollector interface {
 type DockerCollector interface {
 	Available(ctx context.Context) bool
 	Containers(ctx context.Context) ([]model.Container, error)
-	// Stats answers the container's resource sample and, from the same inspect, its health; the health is empty
-	// when the call failed.
-	Stats(ctx context.Context, id string) (model.ContainerSample, string, error)
+	// Stats answers the container's resource sample and, from the same inspect, its health and restart policy; both
+	// are empty when the call failed.
+	Stats(ctx context.Context, id string) (model.ContainerSample, model.ContainerInspect, error)
 	// Exit answers the code an exited container exited with and its restart policy, from one inspect.
 	Exit(ctx context.Context, id string) (model.ContainerExit, error)
 	Restart(ctx context.Context, nameOrID string) (string, error)
@@ -647,11 +647,12 @@ func buildReport(ctx context.Context, version string, c Collectors, logger *slog
 			logger.Warn("agent: docker containers failed", "error", err)
 			rep.ContainersFailed = true
 		} else {
-			var healths map[string]string
+			var inspects map[string]model.ContainerInspect
 			var exits map[string]model.ContainerExit
-			rep.ContainerSamples, healths, exits = sampleContainers(ctx, c.Docker, containers, logger)
+			rep.ContainerSamples, inspects, exits = sampleContainers(ctx, c.Docker, containers, logger)
 			for i := range containers {
-				containers[i].Health = healths[containers[i].ID]
+				inspect := inspects[containers[i].ID]
+				containers[i].Health, containers[i].RestartPolicy = inspect.Health, inspect.RestartPolicy
 				if exit, ok := exits[containers[i].ID]; ok {
 					code := exit.Code
 					containers[i].ExitCode = &code
@@ -710,12 +711,12 @@ func unitRestartCounts(ctx context.Context, c Collectors, units []model.Unit,
 
 // sampleContainers fetches a Stats reading for every running container and its exit code and restart policy for every
 // exited one that carries a compose project label, together up to containerStatsConcurrency at a time, each call
-// bounded by containerStatsTimeout. It returns the samples, the health each running container's Stats answered by
+// bounded by containerStatsTimeout. It returns the samples, what each running container's Stats inspect answered by
 // container id, and the exit states by container id. A call that fails leaves its container out of all three and is
 // logged at Debug: a container that is exiting as the agent reads it is not something to warn an operator about every
 // interval.
 func sampleContainers(ctx context.Context, docker DockerCollector, containers []model.Container,
-	logger *slog.Logger) ([]model.ContainerSample, map[string]string, map[string]model.ContainerExit) {
+	logger *slog.Logger) ([]model.ContainerSample, map[string]model.ContainerInspect, map[string]model.ContainerExit) {
 	var running, exited []model.Container
 	for _, c := range containers {
 		switch {
@@ -725,10 +726,10 @@ func sampleContainers(ctx context.Context, docker DockerCollector, containers []
 			exited = append(exited, c)
 		}
 	}
-	healths := make(map[string]string, len(running))
+	inspects := make(map[string]model.ContainerInspect, len(running))
 	exits := make(map[string]model.ContainerExit, len(exited))
 	if len(running) == 0 && len(exited) == 0 {
-		return []model.ContainerSample{}, healths, exits
+		return []model.ContainerSample{}, inspects, exits
 	}
 
 	samples := make([]model.ContainerSample, len(running))
@@ -744,7 +745,7 @@ func sampleContainers(ctx context.Context, docker DockerCollector, containers []
 			defer func() { <-sem }()
 			cctx, cancel := context.WithTimeout(ctx, containerStatsTimeout)
 			defer cancel()
-			sample, health, err := docker.Stats(cctx, c.ID)
+			sample, inspect, err := docker.Stats(cctx, c.ID)
 			if err != nil {
 				logger.Debug("agent: container stats failed", "container", c.Name, "error", err)
 				return
@@ -753,7 +754,7 @@ func sampleContainers(ctx context.Context, docker DockerCollector, containers []
 			samples[i] = sample
 			ok[i] = true
 			mu.Lock()
-			healths[c.ID] = health
+			inspects[c.ID] = inspect
 			mu.Unlock()
 		}(i, c)
 	}
@@ -783,7 +784,7 @@ func sampleContainers(ctx context.Context, docker DockerCollector, containers []
 			out = append(out, samples[i])
 		}
 	}
-	return out, healths, exits
+	return out, inspects, exits
 }
 
 // postReport sends a report and enqueues whatever commands the hub returns

@@ -330,3 +330,60 @@ func TestDeployStreamOutlivesItsWatchers(t *testing.T) {
 		t.Errorf("streamForDeployment after the end = %q, want it forgotten", got)
 	}
 }
+
+// TestStreamsEndWhenTheHubStops covers what a live stream holds open: its watcher, the host's upload and a terminal's
+// input all end, each told why.
+func TestStreamsEndWhenTheHubStops(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	host := f.onlineHost(t, "web-1")
+	id, err := f.TailUnitLogs(ctx, f.principal(""), host, "nginx.service", LogQuery{})
+	if err != nil {
+		t.Fatalf("TailUnitLogs: %v", err)
+	}
+	watch, err := f.WatchStream(f.principal(""), id)
+	if err != nil {
+		t.Fatalf("WatchStream: %v", err)
+	}
+	defer watch.Close()
+	term := f.openTerminal(t, host, "")
+	input, err := f.AttachTerminalInput(host, term.ID)
+	if err != nil {
+		t.Fatalf("AttachTerminalInput: %v", err)
+	}
+	defer input.Close()
+
+	body, upload := io.Pipe()
+	defer upload.Close()
+	uploaded, relayed := make(chan error, 1), make(chan error, 1)
+	go func() { uploaded <- f.ReceiveStream(ctx, host, id, body) }()
+	go func() { input.Relay(ctx, io.Discard); relayed <- nil }()
+	if _, err := upload.Write([]byte("a line\n")); err != nil {
+		t.Fatal(err)
+	}
+	if chunk := waitChunk(t, watch.Updates(), 5*time.Second); chunk.Data != "a line\n" {
+		t.Fatalf("the watcher got %+v, want the host's line", chunk)
+	}
+
+	f.Stop()
+	for name, ended := range map[string]<-chan error{"the host's upload": uploaded, "the terminal's input": relayed} {
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("%s ended with %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s did not end with the hub", name)
+		}
+	}
+	for {
+		chunk := waitChunk(t, watch.Updates(), 5*time.Second)
+		if chunk.ID != id {
+			continue
+		}
+		if !chunk.End || chunk.Reason != "the hub is stopping" {
+			t.Errorf("the watcher got %+v, want the end and its reason", chunk)
+		}
+		break
+	}
+}

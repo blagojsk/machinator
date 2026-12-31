@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1102,12 +1103,12 @@ func TestDockerStatsHealth(t *testing.T) {
 					t.Errorf("unexpected path %q: the list call must not be made", r.URL.Path)
 				}
 			})
-			_, health, err := d.Stats(context.Background(), "web")
+			_, got, err := d.Stats(context.Background(), "web")
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Stats() error = %v, wantErr %v", err, tt.wantErr)
 			}
-			if health != tt.want {
-				t.Errorf("health = %q, want %q", health, tt.want)
+			if got.Health != tt.want {
+				t.Errorf("health = %q, want %q", got.Health, tt.want)
 			}
 			if n := atomic.LoadInt32(&inspects); n != 1 {
 				t.Errorf("inspect requests = %d, want exactly 1", n)
@@ -1148,8 +1149,8 @@ func TestDockerListStatusIsNotParsed(t *testing.T) {
 	if !strings.Contains(containers[0].Status, "(healthy)") || containers[0].Health != "" {
 		t.Errorf("container = %+v, want a (healthy) Status and an empty Health", containers[0])
 	}
-	if _, health, err := d.Stats(context.Background(), "web"); err != nil || health != "none" {
-		t.Errorf("Stats() health = %q, %v, want none: the inspect carries no health check", health, err)
+	if _, got, err := d.Stats(context.Background(), "web"); err != nil || got.Health != "none" {
+		t.Errorf("Stats() health = %q, %v, want none: the inspect carries no health check", got.Health, err)
 	}
 }
 
@@ -1162,14 +1163,15 @@ func TestDockerExit(t *testing.T) {
 		wantErr bool
 	}{
 		{"zero, no policy in the inspect", "docker_inspect_exited_0.json", "Exited (0) 3 hours ago",
-			model.ContainerExit{}, false},
+			model.ContainerExit{RestartPolicy: "no"}, false},
 		{"zero under always", "docker_inspect_exited_0_always.json", "Exited (0) 3 hours ago",
 			model.ContainerExit{Code: 0, RestartPolicy: "always"}, false},
 		{"one under on-failure", "docker_inspect_exited_1_on_failure.json", "Exited (1) 3 hours ago",
 			model.ContainerExit{Code: 1, RestartPolicy: "on-failure"}, false},
-		{"one", "docker_inspect_exited_1.json", "Exited (1) 3 hours ago", model.ContainerExit{Code: 1}, false},
+		{"one", "docker_inspect_exited_1.json", "Exited (1) 3 hours ago",
+			model.ContainerExit{Code: 1, RestartPolicy: "no"}, false},
 		{"the list says 0, the inspect says 1", "docker_inspect_exited_1.json", "Exited (0) 3 hours ago",
-			model.ContainerExit{Code: 1}, false},
+			model.ContainerExit{Code: 1, RestartPolicy: "no"}, false},
 		{"inspect fails", "", "", model.ContainerExit{}, true},
 	}
 	for _, tt := range tests {
@@ -1206,4 +1208,36 @@ func TestDockerExit(t *testing.T) {
 			t.Errorf("err = %v, called = %v, want ErrInvalidName and no request", err, called)
 		}
 	})
+}
+
+// TestDockerStatsRestartPolicy covers the policy a running container's inspect answers, an unset one included: Docker
+// spells it as an empty name, which would otherwise read as not known.
+func TestDockerStatsRestartPolicy(t *testing.T) {
+	stats, err := os.ReadFile("testdata/docker_stats.json")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	tests := []struct{ name, inspect, want string }{
+		{"unless-stopped", `{"HostConfig":{"RestartPolicy":{"Name":"unless-stopped"}}}`, "unless-stopped"},
+		{"no", `{"HostConfig":{"RestartPolicy":{"Name":"no"}}}`, "no"},
+		{"an empty name", `{"HostConfig":{"RestartPolicy":{"Name":""}}}`, "no"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newTestDocker(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/stats") {
+					w.Write(stats)
+					return
+				}
+				io.WriteString(w, tt.inspect)
+			})
+			_, got, err := d.Stats(context.Background(), "web")
+			if err != nil {
+				t.Fatalf("Stats: %v", err)
+			}
+			if got.RestartPolicy != tt.want {
+				t.Errorf("restart policy = %q, want %q", got.RestartPolicy, tt.want)
+			}
+		})
+	}
 }

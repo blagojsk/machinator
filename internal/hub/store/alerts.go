@@ -7,20 +7,21 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-const alertColumns = `key, kind, host_id, subject, opened_at, resolved_at, last_notified, severity, message, held_by`
+const alertColumns = `id, key, kind, host_id, subject, opened_at, resolved_at, last_notified, severity, message, held_by`
 
-// Alert is one raised condition, open until the matching recovery resolves it.
-// It is the notifier's bookkeeping and nothing else's: the API and MCP report
-// how many alerts are open, never the rows.
+// Alert is one raised condition, open until the matching recovery resolves it or a person closes it.
 //
+// ID names the row, and is what a caller closes an alert by.
 // Key is what makes an alert the same alert -- the caller builds it as
 // "kind|hostID|subject", so nginx.service failing twice on the same host is one
 // alert that was never resolved, not two.
 type Alert struct {
+	ID           int64
 	Key          string
 	Kind         string
 	HostID       string // "" for an alert that belongs to no host, such as a check
@@ -204,14 +205,101 @@ func (o *OrgStore) AlertOpen(ctx context.Context, kind, hostID, subject string) 
 	return open, nil
 }
 
+// AlertByID returns one of the organization's alerts, open or resolved, or ErrNotFound.
+func (o *OrgStore) AlertByID(ctx context.Context, id int64) (Alert, error) {
+	var a Alert
+	err := o.within(ctx, func(tx pgx.Tx) error {
+		var err error
+		a, err = scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alerts WHERE org_id = $1 AND id = $2`, o.orgID, id))
+		return err
+	})
+	if notFound(err) {
+		return Alert{}, fmt.Errorf("store: alert %d: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Alert{}, fmt.Errorf("store: alert %d: %w", id, err)
+	}
+	return a, nil
+}
+
+// CloseAlert resolves the open alert with this id and returns it as it now stands, held_by as it was at that moment;
+// closed is false when it was not open. A rule's alert names its rule, whose fired state on the alert's host goes in
+// the same transaction: with it the rule would wait for the breach to end before it fires again.
+func (o *OrgStore) CloseAlert(ctx context.Context, id int64, ruleID string, at time.Time) (a Alert, closed bool, err error) {
+	if at.IsZero() {
+		at = o.st.now()
+	}
+	const q = `UPDATE alerts SET resolved_at = $1 WHERE org_id = $2 AND id = $3 AND resolved_at IS NULL
+		RETURNING ` + alertColumns
+	err = o.within(ctx, func(tx pgx.Tx) error {
+		row, err := scanAlert(tx.QueryRow(ctx, q, stored(at), o.orgID, id))
+		if notFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if ruleID != "" {
+			const q = `DELETE FROM alert_rule_state WHERE org_id = $1 AND rule_id = $2 AND host_id = $3`
+			if _, err := tx.Exec(ctx, q, o.orgID, ruleID, nullString(row.HostID)); err != nil {
+				return err
+			}
+		}
+		a, closed = row, true
+		return nil
+	})
+	if err != nil {
+		return Alert{}, false, fmt.Errorf("store: close alert %d: %w", id, err)
+	}
+	return a, closed, nil
+}
+
+// ReopenAlert takes back a CloseAlert and reports whether it did: not when another alert is open under the key by now.
+// A rule's fired state comes back with it, so that the rule still clears the alert.
+func (o *OrgStore) ReopenAlert(ctx context.Context, a Alert, ruleID string) (bool, error) {
+	const q = `UPDATE alerts SET resolved_at = NULL WHERE org_id = $1 AND id = $2 AND resolved_at IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM alerts n WHERE n.org_id = $1 AND n.key = $3 AND n.resolved_at IS NULL)`
+	var reopened bool
+	err := o.within(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, q, o.orgID, a.ID, a.Key)
+		if err != nil {
+			return err
+		}
+		if reopened = tag.RowsAffected() > 0; !reopened || ruleID == "" {
+			return nil
+		}
+		const state = `INSERT INTO alert_rule_state (org_id, rule_id, host_id, breached_since, fired)
+			VALUES ($1, $2, $3, $4, true) ON CONFLICT (rule_id, host_id) DO UPDATE SET fired = true`
+		_, err = tx.Exec(ctx, state, o.orgID, ruleID, nullString(a.HostID), stored(a.OpenedAt))
+		return err
+	})
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "alerts_one_open_per_key" {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("store: reopen alert %d: %w", a.ID, err)
+	}
+	return reopened, nil
+}
+
+// OpenAlertsOnHost is OpenAlerts for the alerts of one host.
+func (o *OrgStore) OpenAlertsOnHost(ctx context.Context, hostID string) ([]Alert, error) {
+	return o.openAlerts(ctx, ` AND host_id = $2`, hostID)
+}
+
 // OpenAlerts returns the organization's alerts that have not been resolved,
 // oldest first.
 func (o *OrgStore) OpenAlerts(ctx context.Context) ([]Alert, error) {
-	const q = `SELECT ` + alertColumns + ` FROM alerts
-		WHERE org_id = $1 AND resolved_at IS NULL ORDER BY opened_at, id`
+	return o.openAlerts(ctx, "")
+}
+
+func (o *OrgStore) openAlerts(ctx context.Context, where string, args ...any) ([]Alert, error) {
+	q := `SELECT ` + alertColumns + ` FROM alerts
+		WHERE org_id = $1 AND resolved_at IS NULL` + where + ` ORDER BY opened_at, id`
 	alerts := make([]Alert, 0)
 	err := o.within(ctx, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, q, o.orgID)
+		rows, err := tx.Query(ctx, q, append([]any{o.orgID}, args...)...)
 		if err != nil {
 			return err
 		}
@@ -250,7 +338,7 @@ func scanAlert(sc scanner) (Alert, error) {
 	var resolved, notified *time.Time
 	var severity string
 	var heldBy *string
-	err := sc.Scan(&a.Key, &a.Kind, &hostID, &a.Subject, &a.OpenedAt, &resolved, &notified,
+	err := sc.Scan(&a.ID, &a.Key, &a.Kind, &hostID, &a.Subject, &a.OpenedAt, &resolved, &notified,
 		&severity, &a.Message, &heldBy)
 	if err != nil {
 		return Alert{}, err

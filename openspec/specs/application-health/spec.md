@@ -38,19 +38,20 @@ not empty, ingest SHALL keep the stored value. A skipped inspect therefore chang
 the diff below. A container that is not running, or that came back under a new id, SHALL be stored with what
 the report says.
 
-`model.Container` SHALL also carry `ExitCode`, a nullable integer (`exit_code`, `containers.exit_code`, `NULL`
-when absent): the code an exited container exited with, read from `State.ExitCode` on the same `GET
-/containers/{id}/json`, which the collector SHALL make for each container in state `exited` that carries a
-`com.docker.compose.project` label, under the same bound of 4 at a time and 5 s a call. It is `NULL` for any
-other container and for an exited one whose inspect was skipped; ingest SHALL keep the stored `ExitCode` for an
-exited container of the same id when the report's is `NULL`, so one failed inspect does not turn a finished exit-0
-container into a not-running one for a report. It SHALL also carry `RestartPolicy`, a string (`restart_policy`,
-omitted from JSON when empty, `containers.restart_policy`, nullable), the container's Docker restart policy name
-read from `HostConfig.RestartPolicy.Name` on that same inspect, with no second request; ingest SHALL keep the stored
-`RestartPolicy` wherever it keeps the stored `ExitCode`. A container is finished only when it is in state `exited`,
-its `ExitCode` is 0 and its restart policy is empty, `no` or `on-failure`: with `always` or `unless-stopped` it is
-meant to be running, so an exited one is not finished whatever its code. The container list's `Status` text, which reads
-`Exited (0) …`, SHALL NOT be parsed for it, for the reason it is not parsed for health.
+`model.Container` SHALL also carry `ExitCode`, a nullable integer (`exit_code`, `containers.exit_code`, `NULL` when
+absent): the code an exited container exited with, read from `State.ExitCode` on the same `GET /containers/{id}/json`,
+which the collector SHALL make for each container in state `exited` that carries a `com.docker.compose.project` label,
+under the same bound of 4 at a time and 5 s a call. It is `NULL` for any other container and for an exited one whose
+inspect was skipped; ingest SHALL keep the stored `ExitCode` for an exited container of the same id when the report's is
+`NULL`, so one failed inspect does not turn a finished exit-0 container into a not-running one for a report. It SHALL
+also carry `RestartPolicy`, a string (`restart_policy`, omitted from JSON when empty, `containers.restart_policy`,
+nullable), the container's Docker restart policy name read from `HostConfig.RestartPolicy.Name` on that same inspect,
+with no second request. A running container SHALL carry it too, `no` standing for the empty name Docker answers when
+none was set, so that an empty value means not known; ingest SHALL keep the stored `RestartPolicy` wherever it keeps the
+stored `ExitCode`, and for a running container of the same id whose report carries none. A container is finished only
+when it is in state `exited`, its `ExitCode` is 0 and its restart policy is empty, `no` or `on-failure`: with `always`
+or `unless-stopped` it is meant to be running, so an exited one is not finished whatever its code. The container list's
+`Status` text, which reads `Exited (0) …`, SHALL NOT be parsed for it, for the reason it is not parsed for health.
 
 #### Scenario: A running container declares a health check
 - **WHEN** a running container's inspect answers `State.Health.Status` of `unhealthy`
@@ -124,15 +125,17 @@ alert bookkeeping:
 3. a container the hub has not seen under that name reports `healthy` or `none` — it vanished while running and
    `unhealthy`, and came back under a new id after a `compose down` and `up`, which a snapshot replaced whole no
    longer remembers; the message says it is healthy, or has no health check;
-4. a stopped container is removed, below.
+4. a stopped container, or a running one-off as the `hub` spec's ingest requirement defines it, is removed, below.
 
 A container reporting `healthy` or `none` in any other transition SHALL raise nothing, and neither read nor
-write the bookkeeping.
+write the bookkeeping. The one other read of it in this pass is for `container_exited`, for a running container the hub
+has not seen under that name.
 
 A container removed after it stopped SHALL close its `container_unhealthy` alert the way it closes its
 `container_exited` one: where ingest raises `container_recovered` because the container was removed, it
 SHALL raise `container_healthy` as well when a `container_unhealthy` alert is open for it, its message saying
-the container was removed. A container that vanished while running keeps both alerts open, as it does today.
+the container was removed. A running one-off that is removed SHALL close it the same way, beside its
+`container_removed`. Any other container that vanished while running keeps both alerts open.
 
 #### Scenario: A healthy container becomes unhealthy
 - **WHEN** a container whose health was `healthy` reports `unhealthy`
