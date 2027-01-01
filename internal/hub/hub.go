@@ -25,6 +25,7 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub/billing"
 	"github.com/blagojsk/machinator/internal/hub/cloud"
+	"github.com/blagojsk/machinator/internal/hub/release"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/tunnel"
 	"github.com/blagojsk/machinator/internal/model"
@@ -77,6 +78,11 @@ var (
 	// ErrReleaseNotFound is returned when an asked-for version or
 	// architecture is not among the releases GitHub reports.
 	ErrReleaseNotFound = errors.New("release not found")
+	// ErrReleaseDownloading is returned when the hub has not finished downloading a release within releaseWait. The
+	// download goes on, so asking again is the answer.
+	ErrReleaseDownloading = errors.New("the hub is still downloading this release: try again in a minute")
+	// ErrReleaseTooSlow is returned when the hub gave a release's download up.
+	ErrReleaseTooSlow = fmt.Errorf("the hub's download of this release took longer than %s", release.DownloadTimeout)
 	// ErrIncidentSubjectRequired is returned when IncidentSummary was asked
 	// for neither a host nor a check.
 	ErrIncidentSubjectRequired = errors.New("host or check is required")

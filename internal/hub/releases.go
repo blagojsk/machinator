@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/release"
 	"github.com/blagojsk/machinator/internal/model"
@@ -32,6 +33,10 @@ func (s *Service) Releases(ctx context.Context) ([]model.Release, error) {
 	return out, nil
 }
 
+// releaseWait is how long an agent's request waits for a download. It is shorter than the agent's own 40 seconds, so the
+// agent hears why it has no binary yet.
+const releaseWait = 30 * time.Second
+
 // AgentBinary returns one release's agent binary for arch and its own
 // SHA-256, for GET /api/agent/release/{version}/{arch} to stream to an
 // agent. version is validated with model.ValidVersion before it ever reaches
@@ -45,8 +50,16 @@ func (s *Service) AgentBinary(ctx context.Context, version, arch string) ([]byte
 	if !model.ValidVersion(version) {
 		return nil, "", fmt.Errorf("%w: %q", model.ErrInvalidVersion, version)
 	}
-	data, sum, err := s.releases.AgentBinary(ctx, version, arch)
+	wait, cancel := context.WithTimeout(ctx, releaseWait)
+	defer cancel()
+	data, sum, err := s.releases.AgentBinary(wait, version, arch)
 	if err != nil {
+		if errors.Is(err, release.ErrTooSlow) {
+			return nil, "", ErrReleaseTooSlow
+		}
+		if wait.Err() != nil && ctx.Err() == nil {
+			return nil, "", ErrReleaseDownloading
+		}
 		if errors.Is(err, release.ErrNotFound) {
 			return nil, "", ErrReleaseNotFound
 		}
