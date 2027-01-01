@@ -152,7 +152,7 @@ func (s *relayServer) requested() []string {
 
 // waitForForwards blocks until at least want forward requests have arrived,
 // which is how a test waits for a tunnel that is opened on a goroutine of its
-// own -- a reconnection, or a Restore.
+// own, as a reconnection is.
 func (s *relayServer) waitForForwards(want int) {
 	s.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)

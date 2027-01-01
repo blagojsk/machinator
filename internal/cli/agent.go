@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/agent"
@@ -55,15 +56,12 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	certs := fs.String("certs", envOr("MACHINATOR_AGENT_CERTS", ""),
 		"comma-separated name[@host:port] entries; the certificate each serves is looked up hourly, "+
 			"address default 127.0.0.1:443 (MACHINATOR_AGENT_CERTS)")
-	monitorOnlyDefault, err := envBool("MACHINATOR_AGENT_MONITOR_ONLY")
-	if err != nil {
-		return err
-	}
-	monitorOnly := fs.Bool("monitor-only", monitorOnlyDefault,
-		"refuse every command but the log kinds (MACHINATOR_AGENT_MONITOR_ONLY)")
+	// The two switches of earlier releases are still read, so an agent configured for one of those starts.
+	monitorOnly := envOr("MACHINATOR_AGENT_MONITOR_ONLY", "true")
+	fs.BoolFunc("monitor-only", "ignored: an agent only monitors (MACHINATOR_AGENT_MONITOR_ONLY)",
+		func(v string) error { monitorOnly = v; return nil })
 	actUnits := fs.String("act-units", envOr("MACHINATOR_AGENT_ACT_UNITS", ""),
-		"comma-separated exact unit names a monitor-only agent may start, stop and restart "+
-			"(MACHINATOR_AGENT_ACT_UNITS)")
+		"ignored: an agent acts on no unit (MACHINATOR_AGENT_ACT_UNITS)")
 	readOnlyDefault, err := envBool("MACHINATOR_AGENT_DOCKER_READ_ONLY")
 	if err != nil {
 		return err
@@ -97,18 +95,13 @@ func runAgent(ctx context.Context, e env, args []string) error {
 		return usagef(fs.Usage, "--timers: %v", err)
 	}
 
-	actSpecs, err := collect.ParseActUnits(*actUnits)
-	if err != nil {
-		return usagef(fs.Usage, "--act-units (MACHINATOR_AGENT_ACT_UNITS): %v", err)
+	if on, err := strconv.ParseBool(monitorOnly); monitorOnly != "" && (err != nil || !on) {
+		logger.Warn("agent: --monitor-only (MACHINATOR_AGENT_MONITOR_ONLY) is ignored: an agent only monitors",
+			"value", monitorOnly)
 	}
-	if len(actSpecs) > 0 && !*monitorOnly {
-		return usagef(fs.Usage, "--act-units (MACHINATOR_AGENT_ACT_UNITS) %q needs --monitor-only "+
-			"(MACHINATOR_AGENT_MONITOR_ONLY=true)", *actUnits)
-	}
-
-	if *readOnly && !*monitorOnly {
-		return usagef(fs.Usage, "--docker-read-only (MACHINATOR_AGENT_DOCKER_READ_ONLY) needs --monitor-only "+
-			"(MACHINATOR_AGENT_MONITOR_ONLY=true)")
+	if *actUnits != "" {
+		logger.Warn("agent: --act-units (MACHINATOR_AGENT_ACT_UNITS) is ignored: an agent only monitors",
+			"value", *actUnits)
 	}
 
 	certSpecs, err := collect.ParseCerts(*certs)
@@ -132,9 +125,7 @@ func runAgent(ctx context.Context, e env, args []string) error {
 		Host: collect.NewHost(os.DirFS(*procRoot), os.DirFS(*etcRoot), *root, collect.LocalSystem{}),
 		Systemd: systemdAdapter{collect.NewSystemdWith(collect.ExecRunner{},
 			collect.SystemdOptions{Units: globs, Timers: timerSpecs, Logger: logger, CgroupPath: ownCgroup})},
-		MonitorOnly: *monitorOnly,
-		ActUnits:    actSpecs,
-		Certs:       collect.NewCertificates(certSpecs, nil, nil, nil),
+		Certs: collect.NewCertificates(certSpecs, nil, nil, nil),
 		// The same ExecRunner the systemd collector uses: git and docker
 		// compose are external commands like systemctl, and one os/exec
 		// implementation serves both seams.
@@ -183,13 +174,6 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		logger.Warn("agent: locate the running binary; self-update is disabled", "error", err)
 		exePath = ""
-	}
-
-	// A relay tunnel is held by this process and not by a container, so it is
-	// opened again here: the hub sends a configure_tunnel when something
-	// changes, not every time an agent comes back.
-	if err := tunnels.Restore(ctx); err != nil {
-		logger.Warn("agent: reopen the relay tunnel", "error", err)
 	}
 
 	logger.Info("agent starting", "hub", *hubURL, "interval", *interval, "version", version)

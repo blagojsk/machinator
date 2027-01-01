@@ -15,7 +15,7 @@ The agent and the hub SHALL read these variables, each with the flag of the same
 An invalid glob, an invalid `maxage`, or a timer name that does not end in `.timer` SHALL refuse to start the agent,
 naming the value.
 
-An ignored variable or flag that asks for acting, `MACHINATOR_AGENT_MONITOR_ONLY` set to anything but a true value or
+An ignored variable or flag that asks for acting, `MACHINATOR_AGENT_MONITOR_ONLY` set to anything but true or empty or
 `MACHINATOR_AGENT_ACT_UNITS` set to anything but empty, SHALL be logged once as a warning at start that names it, and
 SHALL NOT keep the agent from starting.
 
