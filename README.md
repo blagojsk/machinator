@@ -334,7 +334,9 @@ read from whatever labels it already leaves behind — Docker Compose's own proj
 one set with `--app-labels`. An application that runs as a systemd service is listed once the hub is told which services
 are applications, since a backup is a service too: `--app-units shop-api.service,billing.service`, on the hub, for
 every host. A name may be a glob, which takes in everything it matches: `shop-*.service` would list
-`shop-backup.service` as an application that is down between its runs.
+`shop-backup.service` as an application that is down between its runs. A name systemd prints with a backslash, such as
+`dev-a\x2db.service`, is given as printed, here and in an agent's `--units`; in a systemd environment file it stands in
+single quotes, or the backslash is lost.
 
 ### AI agents
 

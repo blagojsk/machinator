@@ -227,6 +227,13 @@ The agent and the hub SHALL read these variables, each with the flag of the same
 An invalid glob, an invalid `maxage`, or a timer name that does not end in `.timer` SHALL refuse to start the agent,
 naming the value.
 
+In `MACHINATOR_AGENT_UNITS` and `MACHINATOR_HUB_APP_UNITS`, a unit whose name systemd prints with an escaped byte SHALL
+match when its name is given as printed, as in `dev-a\x2db.service`, and with the backslash doubled.
+
+#### Scenario: A unit name with an escaped byte
+- **WHEN** the agent starts with `MACHINATOR_AGENT_UNITS=dev-a\x2db.service`
+- **THEN** it reports the unit `dev-a\x2db.service`
+
 #### Scenario: A bad timer entry
 - **WHEN** the agent starts with `MACHINATOR_AGENT_TIMERS=shop-backup=26h`
 - **THEN** it exits with a usage error naming `shop-backup`

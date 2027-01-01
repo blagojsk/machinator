@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -43,6 +44,8 @@ func TestParseUnitGlobs(t *testing.T) {
 	}{
 		{"empty", "", nil, ""},
 		{"two globs", "app-*.service, nginx.service,", []string{"app-*.service", "nginx.service"}, ""},
+		{"a name as systemd prints it", `dev-a\x2db.service`, []string{`dev-a\\x2db.service`}, ""},
+		{"a name doubled by hand", `dev-a\\x2db.service`, []string{`dev-a\\x2db.service`}, ""},
 		{"bad glob", "nginx.service,app-[.service", nil, "app-["},
 	}
 	for _, tt := range tests {
@@ -58,6 +61,19 @@ func TestParseUnitGlobs(t *testing.T) {
 				t.Fatalf("got %v, %v, want %v", got, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestUnitGlobMatchesEscapedName(t *testing.T) {
+	const unit = `dev-a\x2db.service`
+	for _, in := range []string{unit, `dev-a\\x2db.service`, `dev-*\x2d*.service`, "dev-*"} {
+		globs, err := ParseUnitGlobs(in)
+		if err != nil {
+			t.Fatalf("ParseUnitGlobs(%q): %v", in, err)
+		}
+		if ok, _ := path.Match(globs[0], unit); !ok {
+			t.Errorf("%q does not match %s", in, unit)
+		}
 	}
 }
 
