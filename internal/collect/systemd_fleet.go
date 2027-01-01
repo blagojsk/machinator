@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,12 @@ func NewSystemdWith(r Runner, o SystemdOptions) *Systemd {
 	return &Systemd{run: r, opts: o}
 }
 
-// ParseUnitGlobs splits a comma-separated list of path.Match globs and refuses one that is malformed.
+// escapedByte finds a doubled backslash, or the single one systemd writes before a byte's two hex digits.
+var escapedByte = regexp.MustCompile(`\\\\|\\x[0-9a-f]{2}`)
+
+// ParseUnitGlobs splits a comma-separated list of path.Match globs and refuses one that is malformed. A unit's name is
+// taken as systemd prints it: the backslash of an escaped byte, as in dev-a\x2db.service, stands for itself, where
+// path.Match alone would read it as an escape and match nothing.
 func ParseUnitGlobs(list string) ([]string, error) {
 	var globs []string
 	for _, g := range strings.Split(list, ",") {
@@ -66,8 +72,15 @@ func ParseUnitGlobs(list string) ([]string, error) {
 		if g == "" {
 			continue
 		}
+		given := g
+		g = escapedByte.ReplaceAllStringFunc(g, func(m string) string {
+			if m == `\\` {
+				return m
+			}
+			return `\` + m
+		})
 		if _, err := path.Match(g, ""); err != nil {
-			return nil, fmt.Errorf("unit glob %q: %w", g, err)
+			return nil, fmt.Errorf("unit glob %q: %w", given, err)
 		}
 		globs = append(globs, g)
 	}

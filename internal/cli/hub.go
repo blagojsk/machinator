@@ -317,7 +317,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 	if m := notifier.Mailer(); m != nil {
 		mailer = m
 	}
-	releases := release.New(release.Config{Repo: *releasesRepo, Token: *githubToken})
+	releases := release.New(release.Config{Repo: *releasesRepo, Token: *githubToken, Logger: logger})
 	svc := hub.New(st, hub.Config{
 		OfflineAfter:           *offlineAfter,
 		Retention:              *retention,

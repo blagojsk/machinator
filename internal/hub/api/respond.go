@@ -161,7 +161,8 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		writeError(w, http.StatusBadRequest, "webhook refused")
 	case errors.Is(err, hub.ErrReleaseNotFound):
 		writeError(w, http.StatusNotFound, "not found")
-	case errors.Is(err, hub.ErrReleasesUnavailable):
+	case errors.Is(err, hub.ErrReleasesUnavailable), errors.Is(err, hub.ErrReleaseDownloading),
+		errors.Is(err, hub.ErrReleaseTooSlow):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, hub.ErrIncidentSubjectRequired):
 		writeError(w, http.StatusBadRequest, err.Error())

@@ -310,6 +310,16 @@ fleet of agents asking about the same release in the same window costs GitHub on
 SHALL be optional, needed only for a private repository or to lift GitHub's anonymous rate limit;
 `MACHINATOR_RELEASES_REPO` defaults to `blagojsk/machinator`.
 
+A download SHALL go on when the request that started it ends, and SHALL be given up after ten minutes. A request for an
+agent's binary SHALL wait for it 30 seconds at most, less than an agent waits for its hub, and then answer 503 with
+`the hub is still downloading this release: try again in a minute`. Every other answer from GitHub, and the start of
+each, SHALL have 30 seconds.
+
+#### Scenario: The hub's connection is slow
+- **WHEN** an agent asks for a release whose download takes the hub longer than 30 seconds
+- **THEN** the answer is a 503 that says the download goes on
+- **AND** the same request, once the download has ended, answers the binary without a second download
+
 #### Scenario: A fleet of agents asks about the same release within the cache window
 - **WHEN** many agents request the same release within ten minutes of each other
 - **THEN** the hub calls GitHub once for that release, not once per agent

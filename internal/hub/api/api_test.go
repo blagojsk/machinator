@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/internal/hub/release"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
@@ -1275,6 +1276,18 @@ func TestReleasesUnavailableWithoutASource(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusServiceUnavailable, body(t, resp))
+	}
+}
+
+func TestAgentReleaseSaysTheDownloadWasTooSlow(t *testing.T) {
+	h := newTestHub(t, func(c *hub.Config) { c.Releases = &fakeReleases{err: release.ErrTooSlow} })
+	resp := h.do("GET", "/api/agent/release/v0.3.1/amd64", h.hostSecret, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusServiceUnavailable)
+	}
+	if text := body(t, resp); !strings.Contains(text, hub.ErrReleaseTooSlow.Error()) {
+		t.Errorf("body = %s, want %q", text, hub.ErrReleaseTooSlow)
 	}
 }
 
