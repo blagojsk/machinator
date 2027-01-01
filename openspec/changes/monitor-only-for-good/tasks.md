@@ -11,26 +11,36 @@
 ## 2. The hub
 
 - [ ] 2.1 The broker refuses every other kind where a command is made and where it is queued. Verified by a walk over
-      every kind, and by a scan that pins `model.Command{` to the broker.
-- [ ] 2.2 No loop acts, at start or on a tick, and a report configures no engine. Verified by a hub run with everything
-      due: no command, no changed row, no event, no error.
-- [ ] 2.3 Every acting `Service` method refuses first: no row, no event, no provider call. Verified by a table of them
-      against an empty queue and providers that count their calls.
-- [ ] 2.4 SSH mode refuses as an agent does. Verified in `internal/hub/sshmode`.
+      every kind, and by a scan of the syntax tree that pins a filled `model.Command` literal to the broker (F8, F59).
+- [ ] 2.2 The acting loops and their code are gone, and a report configures no engine. Verified by a hub run with every
+      schedule due: no command, no changed row, no event, no error; and by staticcheck (F4, F57).
+- [ ] 2.3 What was under way is failed when the hub starts, once. Verified with a deployment queued and one running, and
+      a run approved and one running (F5, F56).
+- [ ] 2.4 Every acting `Service` method refuses after role and reach and before anything else. Verified by a table of
+      them against an empty queue and providers that count their calls, and by a viewer, a restricted token and another
+      organization, who get what they got (F3, F54).
+- [ ] 2.5 Removing a project, an environment or an application calls no provider and queues nothing. Verified with a
+      domain on a tunnelled host (F1, F51).
+- [ ] 2.6 SSH mode refuses as an agent does. Verified in `internal/hub/sshmode`.
 
 ## 3. The doors
 
-- [ ] 3.1 Each acting route answers 403 with the sentence, after scope, and both webhooks before any lookup. Verified
-      with `httptest`.
-- [ ] 3.2 Each acting tool answers the sentence, after scope, and stays listed. Verified with the in-memory transport.
-- [ ] 3.3 The dashboard shows the sentence. Verified by a web test and in a browser against a scratch hub.
-- [ ] 3.4 The CLI refuses before it writes. Verified through `Run` against a database.
+- [ ] 3.1 Each acting route answers 403 with the sentence, and both webhooks before any lookup. Verified with `httptest`
+      by a walk over every act route of the API's table, each named as refused or kept (F55).
+- [ ] 3.2 Each acting tool answers the sentence and stays listed. Verified the same way over the catalogue.
+- [ ] 3.3 The dashboard shows the sentence, says what a removal leaves, and says that engines are not sampled (F2, F52).
+      Verified by web tests and in a browser against a scratch hub.
+- [ ] 3.4 The CLI refuses before it writes or calls a provider. Verified through `Run` against a database and counting
+      providers, `cloud server add` and `remove` among them (F53).
+- [ ] 3.5 `internal/e2e` drives a log command and a refused restart over the API and MCP, in place of its restarts,
+      deploys and terminals (F9, F57). Verified by running it.
 
 ## 4. What a host installs
 
-- [ ] 4.1 `install.sh`, the unit and `agent.env.example` install a monitoring agent, ignore `--act-units` and remove an
-      earlier polkit rule. Verified by `deploy/install_unit_test.sh` and `make install-check`.
-- [ ] 4.2 README and the site say what machinator does now. Verified by reading both, and by `make site-check`.
+- [ ] 4.1 `install.sh`, the unit and `agent.env.example` install a monitoring agent, ignore `--act-units` and `--relay`,
+      and remove an earlier polkit rule (F7). Verified by `deploy/install_unit_test.sh` and `make install-check`.
+- [ ] 4.2 README and the site say what machinator does now, the order of an upgrade and how to roll an agent back (F6,
+      F10, F58). Verified by reading both, and by `make site-check`.
 
 ## 5. The ritual
 

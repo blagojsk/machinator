@@ -17,11 +17,16 @@ asking.
   nothing. An agent no longer reopens a relay tunnel when it starts.
 - **BREAKING** The hub queues no other command. Every route, tool, CLI command and dashboard button that would change a
   host, or a server, tunnel or DNS record at a provider, answers one refusal: `refused: machinator only monitors`. The
-  API gives it as 403. No route and no tool is removed, so a client reads why.
+  API gives it as 403. No route and no tool is removed, so a client reads why. The `monitor-only` spec lists them.
 - **BREAKING** The hub's loops for deploys, runbooks, cleanup, backups, tasks, terminals, servers, previews and engine
-  configuration no longer run. Schedules stay stored and never come due; stored backups are no longer pruned.
+  configuration are gone. Schedules stay stored and never come due; stored backups are no longer pruned. Deploys and
+  runs that were under way are marked failed when the hub starts.
+- **BREAKING** PostgreSQL and nginx are no longer sampled: an agent is told what to sample by a command, and the address
+  it is given is a sealed credential. An alert rule on an engine metric no longer fires.
+- **BREAKING** Removing a project, an environment or an application removes its rows and touches no host and no DNS
+  record.
 - `install.sh agent` installs a monitoring agent without being told to: the unit cannot write its own binary, and
-  `--act-units` warns, is ignored, and the polkit rule of an earlier install is removed.
+  `--act-units` and `--relay` warn and are ignored. The polkit rule of an earlier install is removed.
 
 No command kind, tool, route, table or migration is added, and none is removed.
 
@@ -33,16 +38,21 @@ No command kind, tool, route, table or migration is added, and none is removed.
 
 ### Modified Capabilities
 
-- `agent`, `configuration`, `product`
+- `agent`, `configuration`, `product`, `testing`
 
 ## Impact
 
 - Whoever deploys, restarts, backs up databases or opens terminals through machinator loses that with this release, and
-  stays on the release before it or moves that work elsewhere first. Managed database backups stop.
-- An agent is updated with `install.sh`, since the new hub sends no `self_update`. Either side may be updated first: an
-  older agent is sent nothing but log kinds by the new hub, and a new agent refuses an older hub in the sentence that
-  hub already knows.
+  stays on the release before it or moves that work elsewhere first. Managed database backups stop, and so do engine
+  metrics and the alerts on them.
+- **Agents first, then the hub.** With the older hub still there, `fleet update` brings every agent to this release, and
+  the older hub knows a new agent's refusal. Once the hub is updated it sends no update, and each agent takes
+  `install.sh`. An agent that was not updated is sent nothing but log kinds by the new hub, and would still obey
+  another.
+- Live previews are removed before the upgrade: afterwards nothing removes them, and their application cannot be removed
+  while they are there.
 - Containers, proxies and tunnels that run on a host keep running; machinator no longer manages them. A relay tunnel the
   agent itself held ends when the agent restarts on this release.
-- Rolling back needs nothing: no row is changed. Deploys still queued and runs still waiting for approval would start
-  again on the older hub.
+- Rolling back the hub needs nothing, and every schedule that came due meanwhile then runs at once. Rolling back an
+  agent takes that release's `install.sh`, since this one leaves `MACHINATOR_AGENT_MONITOR_ONLY=true`, a binary the unit
+  cannot write and no polkit rule.

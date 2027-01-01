@@ -122,7 +122,7 @@ the unit with `User=NAME`, `Group=NAME` and `SupplementaryGroups=systemd-journal
 unit runs as root, SHALL leave out the `After=docker.service` line in every `--user` install, with `--docker none` and
 with `--docker-proxy` alike, `ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
 `MACHINATOR_AGENT_STATE_DIR=/var/lib/NAME` into `agent.env`, and SHALL leave `agent.env` `0640 root:NAME` and the binary
-`0755 root:root`. Without `--user` the unit and `agent.env` SHALL be exactly as before, `0600 root:root`.
+`0755 root:root`. Without `--user` the unit SHALL run as root and `agent.env` SHALL be `0600 root:root`.
 
 `--docker-proxy` SHALL require `--user NAME` and SHALL NOT be given with `--docker`. It SHALL exit 1, before anything is
 written, with `--docker-proxy needs Docker: no group docker` or
@@ -145,6 +145,10 @@ and remove their two files, and SHALL leave the user `machinator-docker-proxy`.
 else: no list is written into `agent.env` and no polkit rule is written. Every install, one without `--user` among them,
 SHALL remove each `49-*.rules` file in `/etc/polkit-1/rules.d` that an earlier version of this script wrote, so that no
 user of an earlier install keeps a right, and SHALL touch no other rule.
+
+`--relay` SHALL print `--relay is ignored: machinator only monitors` on standard error and prepare no relay: no user, no
+directory and no sshd block. What an earlier install prepared SHALL be left for a person to remove, and the message
+SHALL say so when the `machinator-relay` user exists.
 
 #### Scenario: A monitor-only install beside a hub
 - **WHEN** `install.sh agent --hub URL --token - --bin-dir /opt/machinator-agent --config-dir /etc/machinator-agent
