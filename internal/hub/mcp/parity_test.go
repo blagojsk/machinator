@@ -537,9 +537,9 @@ func TestInstructionsSayEveryRouteHasATool(t *testing.T) {
 	got := cs.InitializeResult().Instructions
 	for _, want := range []string{
 		"Every API route a token may call has a tool",
-		"require the act scope",
+		"requires the act scope",
 		"event naming the caller",
-		"answer before the work is done",
+		"refused: machinator only monitors",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("instructions do not contain %q: %s", want, got)

@@ -762,9 +762,6 @@ func (t *toolset) runCleanup(ctx context.Context, _ *mcp.CallToolRequest, in run
 	for i, k := range in.Kinds {
 		kinds[i] = model.PruneKind(k)
 	}
-	if _, err := model.PruneTarget(kinds); err != nil {
-		return nil, model.CommandResult{}, err
-	}
 	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
 	if err != nil {
 		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))

@@ -24,34 +24,20 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// instructions is the two or three sentences every connecting model reads
-// before it sees a single tool. It is a system-prompt fragment, not
-// documentation, which is why it says nothing get_host or list_events
-// couldn't say for themselves — only the one thing that applies across all
-// of them: restarts need a scope and leave a trace.
+// instructions is the few sentences every connecting model reads before it sees a single tool. It is a system-prompt
+// fragment and not documentation, so it says only what applies across the tools.
 const instructions = "Machinator monitors a fleet of hosts: their systemd units, Docker containers, resource use, " +
 	"and the events and checks the hub has recorded. Use the read tools to see what is running and what changed. " +
-	"restart_unit, start_unit, stop_unit, enable_unit, disable_unit, restart_container, start_container, " +
-	"stop_container, start_stack, stop_stack, restart_stack, set_engine, remove_engine, update_agent and " +
-	"run_cleanup require the act " +
-	"scope and always leave an " +
-	"event naming the caller, so use them deliberately, not to poll for a process to come back up. " +
-	"stop_unit leaves an enabled unit to start at the next boot; disable_unit leaves a running one running. " +
-	"deploy_application and rollback_application take the same scope and answer before the work is done: " +
-	"read the outcome with get_deployment rather than assuming the call that queued it said anything about " +
-	"how it went. The same is true of create_database, backup_database, verify_backup and restore_backup, " +
-	"which list_databases and list_backups are where to read; restore_backup replaces what a database " +
-	"currently holds. There is no way to run a command on a host: run_application_task runs one of an " +
-	"application's own stored tasks, whose argv list_application_tasks shows, inside that application's " +
-	"container. A runbook is a plan of these same act operations, carried out in order and stopping at the " +
-	"first failure; start_runbook usually answers with a run waiting for a person's approval, and nothing here " +
-	"can approve one. add_snooze and remove_snooze, with the act scope, hold and release notifications, never " +
+	"Machinator only monitors. It changes nothing on a host or at a provider, so a tool that would restart, start, " +
+	"stop, deploy, roll back, update, clean up, back up, restore, provision, run a task or a runbook, or set a " +
+	"domain, a proxy, a tunnel, a preview or an engine answers \"refused: machinator only monitors\" to everyone, " +
+	"whatever the token's scopes: do not retry it, and tell the person it has to be done on the host. " +
+	"The tools that change the hub's own records need the act scope and leave an event naming the caller. " +
+	"Among them, add_snooze and remove_snooze hold and release notifications, never " +
 	"events: list_snoozes shows each snooze with the open alerts it is holding. list_alerts shows every open alert, " +
-	"and close_alert, with the act scope, closes one whose problem is gone without the hub having seen it end. " +
-	"deploy_application, rollback_application, create_database, backup_database, restore_backup, " +
-	"provision_server and start_runbook still answer before the work is done and the outcome is read " +
-	"afterwards, but a call that carries a progress token is told as the work moves and answers when it " +
-	"ends or after 10 minutes. machinator://fleet, machinator://hosts/{host} and machinator://events are " +
+	"and close_alert closes one whose problem is gone without the hub having seen it end. Removing a project, an " +
+	"application or a database's record removes the record alone: what runs on the host stays. " +
+	"machinator://fleet, machinator://hosts/{host} and machinator://events are " +
 	"read-only resources a client can read and subscribe to instead of polling a tool. " +
 	"Every API route a token may call has a tool, and every tool that changes anything requires the act scope."
 

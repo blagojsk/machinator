@@ -6,6 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -59,12 +60,12 @@ func (t *toolset) attachTunnel(ctx context.Context, _ *mcp.CallToolRequest, in a
 	if err := t.requireAct(ctx); err != nil {
 		return nil, model.TunnelState{}, err
 	}
-	if (in.Credential == "") == (in.Relay == "") {
-		return nil, model.TunnelState{}, fmt.Errorf("exactly one of credential and relay is required")
-	}
 	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
 	if err != nil {
 		return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
+	}
+	if (in.Credential == "") == (in.Relay == "") {
+		return nil, model.TunnelState{}, hub.ErrMonitorOnly
 	}
 	if in.Relay != "" {
 		relay, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Relay)

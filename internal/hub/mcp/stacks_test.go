@@ -5,12 +5,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -95,92 +93,6 @@ func TestStackReads(t *testing.T) {
 	})
 }
 
-func TestStackVerbTools(t *testing.T) {
-	tools := []struct {
-		name string
-		kind model.CommandKind
-	}{
-		{"start_stack", model.StartStack},
-		{"stop_stack", model.StopStack},
-		{"restart_stack", model.RestartStack},
-	}
-	for _, tt := range tools {
-		t.Run(tt.name+" ok", func(t *testing.T) {
-			f := newFixture(t)
-			host := f.seed(t)
-			var ran model.Command
-			fakeAgent(t, f.svc, host.ID, func(cmd model.Command) model.CommandResult {
-				ran = cmd
-				return model.CommandResult{ID: cmd.ID, OK: true, Output: "from the agent", FinishedAt: time.Now()}
-			})
-			cs := connect(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
-			res := callTool(t, cs, tt.name, map[string]any{"host": host.Name, "stack": seededStack})
-			if res.IsError {
-				t.Fatalf("IsError, content = %v", res.Content)
-			}
-			var got model.CommandResult
-			decode(t, res, &got)
-			if !got.OK || got.Output != "from the agent" || ran.Kind != tt.kind || ran.Target != seededStack {
-				t.Errorf("result = %+v, agent was handed %s %q, want ok and %s %s", got, ran.Kind, ran.Target, tt.kind, seededStack)
-			}
-			events, err := f.svc.Events(context.Background(), f.principal("reader", model.ScopeRead), store.EventFilter{Kind: model.EventAction})
-			named := 0
-			for _, e := range events {
-				if e.Actor == "actor" && e.Subject == seededStack {
-					named++
-				}
-			}
-			if err != nil || named != 1 {
-				t.Errorf("action events = %+v (%v), want one naming actor on %s", events, err, seededStack)
-			}
-		})
-		t.Run(tt.name+" forbidden without act scope", func(t *testing.T) {
-			f := newFixture(t)
-			cs := connect(t, mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil))
-			res := callTool(t, cs, tt.name, map[string]any{"host": "does-not-exist", "stack": seededStack})
-			if !res.IsError || contentText(t, res) != "forbidden: token lacks act scope" {
-				t.Errorf("IsError = %v, content = %q", res.IsError, contentText(t, res))
-			}
-		})
-		t.Run(tt.name+" not found", func(t *testing.T) {
-			f := newFixture(t)
-			host := f.seed(t)
-			other, _ := f.seedOther(t)
-			cs := connect(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
-			for name, args := range map[string]map[string]any{
-				"another organization's host": {"host": other.Name, "stack": seededStack},
-				"a project not on the host":   {"host": host.Name, "stack": "nothing"},
-			} {
-				res := callTool(t, cs, tt.name, args)
-				if !res.IsError || !strings.Contains(contentText(t, res), "not found") {
-					t.Errorf("%s: IsError = %v, content = %q, want not found", name, res.IsError, contentText(t, res))
-				}
-			}
-		})
-		t.Run(tt.name+" invalid name", func(t *testing.T) {
-			f := newFixture(t)
-			host := f.seed(t)
-			cs := connect(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
-			res := callTool(t, cs, tt.name, map[string]any{"host": host.Name, "stack": "--force"})
-			if !res.IsError || !strings.Contains(contentText(t, res), "invalid name") {
-				t.Errorf("IsError = %v, content = %q, want invalid name", res.IsError, contentText(t, res))
-			}
-		})
-		t.Run(tt.name+" not reporting", func(t *testing.T) {
-			f := newFixture(t)
-			host := f.seed(t)
-			if err := f.org.SetHostOnline(context.Background(), host.ID, false); err != nil {
-				t.Fatalf("SetHostOnline: %v", err)
-			}
-			cs := connect(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
-			res := callTool(t, cs, tt.name, map[string]any{"host": host.Name, "stack": seededStack})
-			if !res.IsError || contentText(t, res) != "host unreachable: not reporting" {
-				t.Errorf("IsError = %v, content = %q", res.IsError, contentText(t, res))
-			}
-		})
-	}
-}
-
 // TestStackToolDescriptions pins what an AI operator reads before it stops a stack.
 func TestStackToolDescriptions(t *testing.T) {
 	f := newFixture(t)
@@ -208,29 +120,5 @@ func TestStackToolDescriptions(t *testing.T) {
 				t.Errorf("description of %s = %q, want it to say %q", tt.tool, descriptions[tt.tool], tt.want)
 			}
 		})
-	}
-}
-
-// TestStackVerbSendsNoProgress calls stop_stack with and without a progress token and finds the same result and no
-// progress notification.
-func TestStackVerbSendsNoProgress(t *testing.T) {
-	f := newFixture(t)
-	host := f.seed(t)
-	fakeAgent(t, f.svc, host.ID, func(cmd model.Command) model.CommandResult {
-		return model.CommandResult{ID: cmd.ID, OK: true, Output: "stopped web", FinishedAt: time.Now()}
-	})
-	cs, log := connectProgress(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
-	args := map[string]any{"host": host.Name, "stack": seededStack}
-	with := callWithToken(t, cs, "stop_stack", args, "tok-1")
-	without := callWithToken(t, cs, "stop_stack", args, nil)
-	if n := len(log.all()); n != 0 {
-		t.Errorf("%d progress notifications %v, want none", n, log.messages())
-	}
-	var a, b model.CommandResult
-	decode(t, with, &a)
-	decode(t, without, &b)
-	a.ID, b.ID, a.FinishedAt, b.FinishedAt = "", "", time.Time{}, time.Time{}
-	if !a.OK || !reflect.DeepEqual(a, b) {
-		t.Errorf("with a token %+v, without %+v, want the same ok result", a, b)
 	}
 }

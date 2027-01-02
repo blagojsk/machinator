@@ -30,22 +30,24 @@ func TestCloudCredentialAndServerTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddCloudCredential: %v", err)
 	}
-	server, err := f.svc.ProvisionServer(ctx, actor, hub.ProvisionRequest{
-		Credential: inUse.ID, Name: "web-1", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	server, err := f.st.Org(actor.OrgID).AddCloudServer(ctx, model.CloudServer{
+		CredentialID: inUse.ID, Provider: model.Hetzner, ProviderID: "srv-1", Name: "web-1",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
 	})
 	if err != nil {
-		t.Fatalf("ProvisionServer: %v", err)
+		t.Fatalf("AddCloudServer: %v", err)
 	}
 	neighbour := f.otherOrgPrincipal(t)
 	otherCred, err := f.svc.AddCloudCredential(ctx, neighbour, model.Hetzner, "theirs", "sk-theirs")
 	if err != nil {
 		t.Fatalf("AddCloudCredential (other org): %v", err)
 	}
-	otherServer, err := f.svc.ProvisionServer(ctx, neighbour, hub.ProvisionRequest{
-		Credential: otherCred.ID, Name: "theirs-1", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	otherServer, err := f.st.Org(neighbour.OrgID).AddCloudServer(ctx, model.CloudServer{
+		CredentialID: otherCred.ID, Provider: model.Hetzner, ProviderID: "srv-1", Name: "theirs-1",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
 	})
 	if err != nil {
-		t.Fatalf("ProvisionServer (other org): %v", err)
+		t.Fatalf("AddCloudServer: %v", err)
 	}
 	cs := f.actorServer(t)
 

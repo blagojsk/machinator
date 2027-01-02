@@ -1,12 +1,9 @@
 package mcpserver_test
 
 import (
-	"context"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/model"
 )
@@ -133,42 +130,5 @@ func TestCreateApplicationToolGitSourceFields(t *testing.T) {
 	}
 	if len(app.WatchPaths) != 2 || app.WatchPaths[0] != "services/api" || app.WatchPaths[1] != "shared" {
 		t.Errorf("watch_paths = %+v, want [services/api shared]", app.WatchPaths)
-	}
-}
-
-// TestDeployApplicationToolRef checks that deploy_application's ref
-// argument reaches the queued deployment: the same override the API's
-// optional deploy body offers.
-func TestDeployApplicationToolRef(t *testing.T) {
-	f := newFixture(t, func(cfg *hub.Config) { cfg.DeployTimeout = 2 * time.Second })
-	installSecretsKey(t, f.st)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	ctx := context.Background()
-	host, _, err := f.org.AddHost(ctx, "web-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	project := f.addProject(t, actor, "shop")
-	app := f.addApplication(t, actor, project.ID, []string{host.ID})
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	commit := strings.Repeat("a", 40)
-	res := callTool(t, cs, "deploy_application", map[string]any{
-		"project": "shop", "environment": "production", "application": app.Name, "ref": commit,
-	})
-	if res.IsError {
-		t.Fatalf("deploy_application: IsError, content = %v", res.Content)
-	}
-	var rows []model.Deployment
-	decode(t, res, &rows)
-	if len(rows) == 0 {
-		t.Fatal("deploy_application queued nothing")
-	}
-	for _, row := range rows {
-		if row.Ref != commit {
-			t.Errorf("ref = %q, want %q", row.Ref, commit)
-		}
 	}
 }

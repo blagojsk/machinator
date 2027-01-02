@@ -5,20 +5,16 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// addTask creates one task on app through Service -- the same path
-// AddApplicationTask backs -- running inside the application's own compose
-// service, so a runtime tool test has something real with an argv to read
-// back.
+// addTask stores a task of app, scheduled every 15 minutes.
 func (f *fixture) addTask(t *testing.T, actor model.Principal, app model.Application, name string, argv []string) model.ApplicationTask {
 	t.Helper()
-	task, err := f.svc.AddApplicationTask(context.Background(), actor, app, model.ApplicationTask{
-		Name: name, Service: app.Name, Argv: argv, Schedule: "every 15m", Enabled: true,
+	task, err := f.st.Org(actor.OrgID).AddApplicationTask(context.Background(), model.ApplicationTask{
+		ApplicationID: app.ID, Name: name, Service: app.Name, Argv: argv, Schedule: "every 15m", Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("AddApplicationTask: %v", err)
@@ -132,66 +128,6 @@ func TestListApplicationTasksTool(t *testing.T) {
 	if len(gotNone) != 0 {
 		t.Errorf("list_application_tasks = %+v, want none for an application with no tasks", gotNone)
 	}
-}
-
-// TestRunApplicationTaskTool drives run_application_task against a task
-// named by id and by name, with a fake agent standing in for the host, and
-// checks that a name matching no task comes back as a "not found" tool
-// error rather than a protocol failure.
-func TestRunApplicationTaskTool(t *testing.T) {
-	f := newFixture(t)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	host := f.seed(t)
-	project := f.addProject(t, actor, "shop")
-	app := f.addApplication(t, actor, project.ID, []string{host.ID})
-	task := f.addTask(t, actor, app, "migrate", []string{"echo", "migrated"})
-
-	fakeAgent(t, f.svc, host.ID, func(cmd model.Command) model.CommandResult {
-		return model.CommandResult{ID: cmd.ID, OK: true, Output: "migrated", FinishedAt: time.Now()}
-	})
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	t.Run("by id", func(t *testing.T) {
-		args := deployArgs(app)
-		args["task"] = task.ID
-		res := callTool(t, cs, "run_application_task", args)
-		if res.IsError {
-			t.Fatalf("IsError, content = %v", res.Content)
-		}
-		var got model.CommandResult
-		decode(t, res, &got)
-		if !got.OK || got.Output != "migrated" {
-			t.Errorf("CommandResult = %+v, want ok with output %q", got, "migrated")
-		}
-	})
-
-	t.Run("by name", func(t *testing.T) {
-		args := deployArgs(app)
-		args["task"] = task.Name
-		res := callTool(t, cs, "run_application_task", args)
-		if res.IsError {
-			t.Fatalf("IsError, content = %v", res.Content)
-		}
-		var got model.CommandResult
-		decode(t, res, &got)
-		if !got.OK {
-			t.Errorf("CommandResult = %+v, want ok", got)
-		}
-	})
-
-	t.Run("a name matching no task is not found", func(t *testing.T) {
-		args := deployArgs(app)
-		args["task"] = "does-not-exist"
-		res := callTool(t, cs, "run_application_task", args)
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		if text := contentText(t, res); !strings.Contains(text, "not found") {
-			t.Errorf("content = %q, want it to contain %q", text, "not found")
-		}
-	})
 }
 
 // TestRuntimeActScope checks the runtime tools' half of the act wall: a

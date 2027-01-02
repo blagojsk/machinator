@@ -6,9 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/blagojsk/machinator/internal/hub"
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
@@ -27,37 +24,15 @@ func TestEngineTools(t *testing.T) {
 	reader := connect(t, mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil))
 	ctx := context.Background()
 
-	f.runToolCases(t, actor, "actor", []toolCase{
-		{name: "an unknown kind", tool: "set_engine", args: map[string]any{"host": host.Name, "kind": "mysql", "name": "m"},
-			wantErr: "mysql is not an engine kind"},
-		{name: "postgresql with neither", tool: "set_engine",
-			args:    map[string]any{"host": host.Name, "kind": "postgresql", "name": "p"},
-			wantErr: "a postgresql engine takes exactly one of database and url"},
-		{name: "a url with no password", tool: "set_engine",
-			args:    map[string]any{"host": host.Name, "kind": "postgresql", "name": "p", "url": "postgres://monitor@db/app"},
-			wantErr: "url must carry a user, a password and a host"},
-		{name: "another organization's host", tool: "set_engine",
-			args:    map[string]any{"host": other.Name, "kind": "nginx", "name": "web"},
-			wantErr: "not found"},
-		{name: "set a postgresql target by url", tool: "set_engine", events: 1,
-			args: map[string]any{"host": host.Name, "kind": "postgresql", "name": "external", "url": engineURL},
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				var got model.EngineTarget
-				decode(t, res, &got)
-				if got.Name != "external" || got.Kind != model.EngineKindPostgreSQL || got.HostID != host.ID {
-					t.Errorf("target = %+v", got)
-				}
-				absentFrom(t, res, engineSecret)
-			}},
-		{name: "replace it", tool: "set_engine", events: 1,
-			args:  map[string]any{"host": host.Name, "kind": "postgresql", "name": "external", "url": engineURL},
-			check: func(t *testing.T, res *mcp.CallToolResult) { absentFrom(t, res, engineSecret) }},
-		{name: "a kind change", tool: "set_engine",
-			args:    map[string]any{"host": host.Name, "kind": "nginx", "name": "external"},
-			wantErr: "engine external is a postgresql target; remove it to change its kind"},
-		{name: "set an nginx target with no url", tool: "set_engine", events: 1,
-			args: map[string]any{"host": host.Name, "kind": "nginx", "name": "web"}},
-	})
+	set := func(host model.Host, in store.EngineTargetInput) {
+		t.Helper()
+		in.HostID = host.ID
+		if _, _, err := f.org.SetEngineTarget(ctx, in); err != nil {
+			t.Fatalf("SetEngineTarget: %v", err)
+		}
+	}
+	set(host, store.EngineTargetInput{Kind: model.EngineKindPostgreSQL, Name: "external", URL: engineURL})
+	set(host, store.EngineTargetInput{Kind: model.EngineKindNginx, Name: "web"})
 
 	t.Run("list_engines for a host equals its route and carries no URL", func(t *testing.T) {
 		res := callTool(t, reader, "list_engines", map[string]any{"host": host.Name})
@@ -69,11 +44,7 @@ func TestEngineTools(t *testing.T) {
 	})
 
 	t.Run("list_engines with no host answers every host's targets", func(t *testing.T) {
-		second := f.onlineHost(t, "web3")
-		if _, _, err := f.svc.SetEngine(ctx, f.principal("actor", model.ScopeRead, model.ScopeAct), second,
-			hub.EngineInput{Kind: model.EngineKindNginx, Name: "web"}); err != nil {
-			t.Fatalf("SetEngine: %v", err)
-		}
+		set(f.onlineHost(t, "web3"), store.EngineTargetInput{Kind: model.EngineKindNginx, Name: "web"})
 		res := callTool(t, reader, "list_engines", map[string]any{})
 		if got := listLen(t, res); got != 3 {
 			t.Errorf("list_engines = %d targets, want 3 across two hosts", got)
