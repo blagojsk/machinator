@@ -1,40 +1,34 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// otherOrgApplication creates an application in the second organization and returns it.
-func (h *testHub) otherOrgApplication(t *testing.T) model.Application {
+// otherOrgApplication stores an application in the second organization and returns its id.
+func (h *testHub) otherOrgApplication(t *testing.T) string {
 	t.Helper()
-	ctx := context.Background()
-	p := model.Principal{OrgID: h.bOrgID, Token: &model.Token{Name: "setup"}, Reach: model.ReachAll()}
-	project, err := h.svc.AddProject(ctx, p, "theirs", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	env, err := h.svc.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
-	app, err := h.svc.AddApplication(ctx, p, model.Application{
-		ProjectID: project.ID, EnvironmentID: env.ID, Name: "theirs", Kind: model.KindCompose,
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
+	const project, env, app = "b0b0b0b0", "b1b1b1b1", "b2b2b2b2"
+	storetest.Exec(t, h.st, `INSERT INTO projects (id, org_id, name, created_at) VALUES ($1, $2, 'theirs', now())`,
+		project, h.bOrgID)
+	storetest.Exec(t, h.st, `INSERT INTO environments (id, org_id, project_id, name, created_at)
+		VALUES ($1, $2, $3, 'production', now())`, env, h.bOrgID, project)
+	storetest.Exec(t, h.st, `INSERT INTO applications (id, org_id, project_id, environment_id, name, kind, source, hosts,
+		created_at, updated_at) VALUES ($1, $2, $3, $4, 'theirs', 'compose', '{}', '{}', now(), now())`,
+		app, h.bOrgID, project, env)
 	return app
 }
 
 func TestCreateCheckBoundToApplication(t *testing.T) {
 	h := newTestHub(t)
-	project, env, app := h.createApp(t, "shop", nil)
+	shop := h.earlier(t).One
 	theirs := h.otherOrgApplication(t)
 	listed := func() []map[string]any {
 		return decode[[]map[string]any](t, h.do("GET", "/api/checks", h.actToken, nil))
@@ -49,18 +43,18 @@ func TestCreateCheckBoundToApplication(t *testing.T) {
 		wantBinding string
 	}{
 		{"bound to an application of the organization", h.actToken,
-			map[string]any{"name": "api", "url": "https://a.example.com", "application": app.ID},
-			http.StatusCreated, app.ID},
+			map[string]any{"name": "api", "url": "https://a.example.com", "application": shop.Application},
+			http.StatusCreated, shop.Application},
 		{"bound to nothing", h.actToken,
 			map[string]any{"name": "plain", "url": "https://b.example.com"}, http.StatusCreated, ""},
 		{"another organization's application", h.actToken,
-			map[string]any{"name": "stolen", "url": "https://c.example.com", "application": theirs.ID},
+			map[string]any{"name": "stolen", "url": "https://c.example.com", "application": theirs},
 			http.StatusNotFound, ""},
 		{"an application that does not exist", h.actToken,
 			map[string]any{"name": "ghost", "url": "https://d.example.com", "application": "deadbeef"},
 			http.StatusNotFound, ""},
 		{"a read-only token", h.readToken,
-			map[string]any{"name": "ro", "url": "https://e.example.com", "application": app.ID},
+			map[string]any{"name": "ro", "url": "https://e.example.com", "application": shop.Application},
 			http.StatusForbidden, ""},
 	}
 	created := 0
@@ -93,13 +87,12 @@ func TestCreateCheckBoundToApplication(t *testing.T) {
 			}
 			bound[c["name"].(string)] = id
 		}
-		if bound["api"] != app.ID || bound["plain"] != "" {
+		if bound["api"] != shop.Application || bound["plain"] != "" {
 			t.Errorf("application_id by check = %v, want api bound and plain empty", bound)
 		}
 	})
 	t.Run("deleting the application leaves the check, unbound", func(t *testing.T) {
-		resp := h.do("DELETE", "/api/projects/"+project.ID+"/environments/"+env.ID+"/applications/"+app.ID,
-			h.actToken, nil)
+		resp := h.do("DELETE", applicationPath(shop), h.actToken, nil)
 		if resp.StatusCode != http.StatusNoContent {
 			t.Fatalf("delete: status = %d, body = %s", resp.StatusCode, body(t, resp))
 		}
@@ -116,8 +109,8 @@ func TestCreateCheckBoundToApplication(t *testing.T) {
 // over a host with one unhealthy container in each.
 func TestApplicationHealthReads(t *testing.T) {
 	h := newTestHub(t)
-	project, env, app := h.createApp(t, "shop", []string{"web-1"})
-	appProject := "shop-production-web-" + app.ID
+	shop := h.earlier(t).One
+	appProject := shop.ApplicationStack
 	webC := composeContainer("shop-web", "running", appProject, "web")
 	workerC := composeContainer("shop-worker", "running", appProject, "worker")
 	workerC.Health = model.HealthUnhealthy
@@ -125,7 +118,7 @@ func TestApplicationHealthReads(t *testing.T) {
 	foreign.Health = model.HealthUnhealthy
 	h.stackReport(t, webC, workerC, foreign)
 
-	appPath := "/api/projects/" + project.ID + "/environments/" + env.ID + "/applications"
+	appPath := strings.TrimSuffix(applicationPath(shop), "/"+shop.Application)
 	tests := []struct {
 		name string
 		path string
@@ -139,16 +132,16 @@ func TestApplicationHealthReads(t *testing.T) {
 			}
 			return out
 		}, []string{"degraded"}},
-		{"one application", appPath + "/" + app.ID, func(t *testing.T, r *http.Response) []string {
+		{"one application", applicationPath(shop), func(t *testing.T, r *http.Response) []string {
 			return []string{string(decode[model.Application](t, r).Health)}
 		}, []string{"degraded"}},
 		{"every application", "/api/applications", func(t *testing.T, r *http.Response) []string {
 			var out []string
 			for _, a := range decode[[]model.Application](t, r) {
-				out = append(out, string(a.Health))
+				out = append(out, a.Name+" "+string(a.Health))
 			}
 			return out
-		}, []string{"degraded"}},
+		}, []string{"api unknown", "storefront degraded", "storefront-next unknown", "storefront-pr-7 unknown"}},
 		{"discovered applications", "/api/hosts/web-1/discovered", func(t *testing.T, r *http.Response) []string {
 			var out []string
 			for _, d := range decode[[]model.DiscoveredApplication](t, r) {
@@ -183,7 +176,7 @@ func TestApplicationHealthReads(t *testing.T) {
 	}
 
 	t.Run("a health sent in a PUT is ignored", func(t *testing.T) {
-		resp := h.do("PUT", appPath+"/"+app.ID, h.actToken, map[string]any{
+		resp := h.do("PUT", applicationPath(shop), h.actToken, map[string]any{
 			"name": "web", "kind": "compose", "source": map[string]string{"kind": "compose", "ref": "github.com/x/y"},
 			"hosts": []string{"web-1"}, "health": "healthy",
 		})
@@ -198,10 +191,10 @@ func TestApplicationHealthReads(t *testing.T) {
 
 func TestIncidentSummaryApplicationsOverAPI(t *testing.T) {
 	h := newTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{"web-1"})
+	shop := h.earlier(t).One
 	foreign := composeContainer("foreign-web", "running", "foreign", "web")
 	foreign.Health = model.HealthUnhealthy
-	h.stackReport(t, composeContainer("shop-web", "running", "shop-production-web-"+app.ID, "web"), foreign)
+	h.stackReport(t, composeContainer("shop-web", "running", shop.ApplicationStack, "web"), foreign)
 
 	read := func(path string) map[string]json.RawMessage {
 		t.Helper()
@@ -217,10 +210,11 @@ func TestIncidentSummaryApplicationsOverAPI(t *testing.T) {
 			t.Fatalf("decode applications: %v", err)
 		}
 		want := []hub.IncidentApplication{
+			{Name: "api", Environment: "production", Health: model.ApplicationUnknown},
 			{Name: "foreign", Environment: "", Health: model.ApplicationDegraded},
-			{Name: "web", Environment: "production", Health: model.ApplicationHealthy},
+			{Name: "storefront", Environment: "production", Health: model.ApplicationHealthy},
 		}
-		if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		if !slices.Equal(got, want) {
 			t.Errorf("applications = %+v, want %+v", got, want)
 		}
 	})

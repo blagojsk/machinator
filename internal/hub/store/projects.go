@@ -232,7 +232,8 @@ func (o *OrgStore) UpdateProject(ctx context.Context, id, name, description stri
 
 // DeleteProject removes a project and, through ON DELETE CASCADE, its
 // environments and their applications. The tags on all three go with it:
-// tags carry no foreign key, so nothing else would clear them.
+// tags carry no foreign key, so nothing else would clear them. A preview holds
+// nothing back: see deletePreviewsUnder.
 func (o *OrgStore) DeleteProject(ctx context.Context, id string) error {
 	subject := fmt.Sprintf("store: delete project %q", id)
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
@@ -246,15 +247,10 @@ func (o *OrgStore) DeleteProject(ctx context.Context, id string) error {
 		if err := deleteVariablesUnderProject(ctx, tx, o.orgID, id); err != nil {
 			return 0, err
 		}
-		const idle = `DELETE FROM previews WHERE org_id = $1 AND status IN ('dismissed', 'expired') AND
-			base_application_id IN (SELECT id FROM applications WHERE org_id = $1 AND project_id = $2)`
-		if _, err := tx.Exec(ctx, idle, o.orgID, id); err != nil {
+		if err := deletePreviewsUnder(ctx, tx, o.orgID, "project_id", id); err != nil {
 			return 0, err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM projects WHERE org_id = $1 AND id = $2`, o.orgID, id)
-		if previewRefused(err) {
-			return 0, ErrHasPreviews
-		}
 		return tag.RowsAffected(), err
 	})
 }
@@ -390,7 +386,7 @@ func (o *OrgStore) UpdateEnvironment(ctx context.Context, id, name string) (mode
 
 // DeleteEnvironment removes an environment and its applications. A project's
 // last environment may go: production and staging are a starting point, not a
-// floor.
+// floor. See deletePreviewsUnder for the previews.
 func (o *OrgStore) DeleteEnvironment(ctx context.Context, id string) error {
 	subject := fmt.Sprintf("store: delete environment %q", id)
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
@@ -403,15 +399,10 @@ func (o *OrgStore) DeleteEnvironment(ctx context.Context, id string) error {
 		if err := deleteVariablesUnderEnvironment(ctx, tx, o.orgID, id); err != nil {
 			return 0, err
 		}
-		const idle = `DELETE FROM previews WHERE org_id = $1 AND status IN ('dismissed', 'expired') AND
-			base_application_id IN (SELECT id FROM applications WHERE org_id = $1 AND environment_id = $2)`
-		if _, err := tx.Exec(ctx, idle, o.orgID, id); err != nil {
+		if err := deletePreviewsUnder(ctx, tx, o.orgID, "environment_id", id); err != nil {
 			return 0, err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM environments WHERE org_id = $1 AND id = $2`, o.orgID, id)
-		if previewRefused(err) {
-			return 0, ErrHasPreviews
-		}
 		return tag.RowsAffected(), err
 	})
 }
@@ -656,16 +647,11 @@ func (o *OrgStore) UpdateApplication(ctx context.Context, a model.Application) (
 	return updated, nil
 }
 
-// DeleteApplication removes an application, its tags and its own variables.
+// DeleteApplication removes an application, its tags and its own variables. See deletePreviewsUnder for the previews.
 func (o *OrgStore) DeleteApplication(ctx context.Context, id string) error {
 	subject := fmt.Sprintf("store: delete application %q", id)
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
-		if err := refusePreviewApplication(ctx, tx, o.orgID, id); err != nil {
-			return 0, err
-		}
-		const idle = `DELETE FROM previews WHERE org_id = $1 AND base_application_id = $2
-			AND status IN ('dismissed', 'expired')`
-		if _, err := tx.Exec(ctx, idle, o.orgID, id); err != nil {
+		if err := deletePreviewsUnder(ctx, tx, o.orgID, "id", id); err != nil {
 			return 0, err
 		}
 		const orphaned = `DELETE FROM tags WHERE org_id = $1 AND kind = 'application' AND target_id = $2`
@@ -677,9 +663,6 @@ func (o *OrgStore) DeleteApplication(ctx context.Context, id string) error {
 			return 0, err
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM applications WHERE org_id = $1 AND id = $2`, o.orgID, id)
-		if previewRefused(err) {
-			return 0, ErrHasPreviews
-		}
 		return tag.RowsAffected(), err
 	})
 }

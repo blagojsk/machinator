@@ -18,7 +18,7 @@ import (
 var (
 	// ErrIsPreview is the refusal of a write to an application a preview owns: it is changed through its base.
 	ErrIsPreview = errors.New("a preview is changed through its base application")
-	// ErrHasPreviews is the refusal of a delete or a rename that would orphan a live preview's stack.
+	// ErrHasPreviews is the refusal of a rename that would orphan a live preview's stack.
 	ErrHasPreviews = errors.New("the application still has previews")
 	// ErrPreviewLimit is the refusal of a preview that would be one more than the application is allowed.
 	ErrPreviewLimit = errors.New("the application already has its maximum number of previews")
@@ -45,17 +45,35 @@ func nameTaken(err error, sentence string, name string) error {
 
 const countPreview = `SELECT COUNT(*) FROM previews WHERE id = $1`
 
-// The names PostgreSQL gives the two foreign keys previews holds on applications.
-const (
-	previewBaseKey = "previews_base_application_id_fkey"
-	previewOwnKey  = "previews_application_id_fkey"
-)
-
-// previewRefused reports whether err is a foreign key of previews refusing a delete.
-func previewRefused(err error) bool {
-	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23503" &&
-		(pg.ConstraintName == previewBaseKey || pg.ConstraintName == previewOwnKey)
+// deletePreviewsUnder deletes what a removal of applications would leave a preview pointing at: every preview of one
+// of them or held by one of them, and the applications that held a preview of one of them, which may be in another
+// environment, with their tags and variables. column is a column of applications, a literal of the callers, and the
+// applications are those that hold id in it.
+func deletePreviewsUnder(ctx context.Context, tx pgx.Tx, orgID, column, id string) error {
+	under := `(SELECT id FROM applications WHERE org_id = $1 AND ` + column + ` = $2)`
+	rows, err := tx.Query(ctx, `SELECT application_id FROM previews
+		WHERE org_id = $1 AND application_id IS NOT NULL AND base_application_id IN `+under, orgID, id)
+	if err != nil {
+		return err
+	}
+	held, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM previews WHERE org_id = $1
+		AND (base_application_id IN `+under+` OR application_id IN `+under+`)`, orgID, id); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM tags WHERE org_id = $1 AND kind = 'application' AND target_id = ANY ($2)`,
+		`DELETE FROM variables WHERE org_id = $1 AND scope = 'application' AND scope_id = ANY ($2)`,
+		`DELETE FROM applications WHERE org_id = $1 AND id = ANY ($2)`,
+	} {
+		if _, err := tx.Exec(ctx, q, orgID, held); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // previewColumns and previewFrom are every preview read's projection: the preview, its base application (for the

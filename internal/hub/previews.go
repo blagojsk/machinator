@@ -36,7 +36,7 @@ var (
 	ErrPreviewsDisabled = errors.New("previews are not enabled for the application")
 	// ErrPreviewLimit is the refusal of a preview over the application's maximum.
 	ErrPreviewLimit = store.ErrPreviewLimit
-	// ErrHasPreviews is the refusal of a delete or a rename above a live preview.
+	// ErrHasPreviews is the refusal of a rename above a live preview.
 	ErrHasPreviews = store.ErrHasPreviews
 	// ErrIsPreview is the refusal of a change made to a preview's application directly.
 	ErrIsPreview = store.ErrIsPreview

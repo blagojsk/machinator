@@ -50,6 +50,18 @@ type actFixture struct {
 
 func newActFixture(t *testing.T) *actFixture {
 	t.Helper()
+	a := newProviderFixture(t)
+	s := storetest.ActTargets(t, a.st, a.org, a.online(t, "web-1"), a.online(t, "edge-1"))
+	a.host, a.relay, a.project, a.env, a.app, a.task = s.Host, s.Relay, s.Project, s.Env, s.App, s.Task
+	a.domain, a.db, a.target, a.backup, a.tunnel = s.Domain, s.Database, s.Storage, s.Backup, s.Tunnel
+	a.server, a.runbook, a.run, a.preview, a.deployed = s.Server, s.Runbook, s.Run, s.Preview, s.Deployed
+	a.events.take()
+	return a
+}
+
+// newProviderFixture is an actFixture with its counted providers and an organization that holds nothing.
+func newProviderFixture(t *testing.T) *actFixture {
+	t.Helper()
 	providers := &atomic.Int32{}
 	a := &actFixture{providers: providers}
 	a.fixture = newFixture(t, func(c *Config) {
@@ -65,11 +77,6 @@ func newActFixture(t *testing.T) *actFixture {
 		}
 	})
 	a.actor = a.principal("operator")
-	s := storetest.ActTargets(t, a.st, a.org, a.online(t, "web-1"), a.online(t, "edge-1"))
-	a.host, a.relay, a.project, a.env, a.app, a.task = s.Host, s.Relay, s.Project, s.Env, s.App, s.Task
-	a.domain, a.db, a.target, a.backup, a.tunnel = s.Domain, s.Database, s.Storage, s.Backup, s.Tunnel
-	a.server, a.runbook, a.run, a.preview, a.deployed = s.Server, s.Runbook, s.Run, s.Preview, s.Deployed
-	a.events.take()
 	return a
 }
 
@@ -526,8 +533,6 @@ func TestRemovingARecordReachesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := newActFixture(t)
-			storetest.Exec(t, a.st, `DELETE FROM previews`)
-			storetest.Exec(t, a.st, `DELETE FROM databases`)
 			if err := remove(a); err != nil {
 				t.Fatal(err)
 			}
@@ -539,6 +544,51 @@ func TestRemovingARecordReachesNothing(t *testing.T) {
 			}
 			if cmds := a.drain(a.host.ID); len(cmds) != 0 {
 				t.Errorf("queued %s", cmds[0].Kind)
+			}
+		})
+	}
+}
+
+func TestRemovingWhatAnEarlierReleaseDeployedReachesNothing(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		remove func(*actFixture, storetest.Earlier) error
+		event  string
+	}{
+		{"an application with previews", func(a *actFixture, e storetest.Earlier) error {
+			return a.DeleteApplication(ctx, a.actor, e.One.Application)
+		}, "application storefront removed by operator"},
+		{"the application that holds a live preview", func(a *actFixture, e storetest.Earlier) error {
+			return a.DeleteApplication(ctx, a.actor, e.Preview.Application)
+		}, "application storefront-pr-7 removed by operator"},
+		{"the environment the previews are in", func(a *actFixture, e storetest.Earlier) error {
+			return a.DeleteEnvironment(ctx, a.actor, e.PreviewEnvironment)
+		}, "environment preview removed by operator"},
+		{"an environment", func(a *actFixture, e storetest.Earlier) error {
+			return a.DeleteEnvironment(ctx, a.actor, e.One.Environment)
+		}, "environment production removed by operator"},
+		{"a project", func(a *actFixture, e storetest.Earlier) error {
+			return a.DeleteProject(ctx, a.actor, e.One.Project)
+		}, "project shop removed by operator"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newProviderFixture(t)
+			a.host, a.relay = a.online(t, "web-1"), a.online(t, "edge-1")
+			rows := storetest.EarlierRelease(t, a.st, a.orgID, a.host.ID, a.relay.ID)
+			if err := tc.remove(a, rows); err != nil {
+				t.Fatal(err)
+			}
+			if got := a.events.take(); len(got) != 1 || got[0].Message != tc.event {
+				t.Errorf("events = %+v, want %q alone", got, tc.event)
+			}
+			if n := a.providers.Load(); n != 0 {
+				t.Errorf("reached a provider %d times", n)
+			}
+			for _, host := range []model.Host{a.host, a.relay} {
+				if cmds := a.drain(host.ID); len(cmds) != 0 {
+					t.Errorf("queued %s for %s", cmds[0].Kind, host.Name)
+				}
 			}
 		})
 	}

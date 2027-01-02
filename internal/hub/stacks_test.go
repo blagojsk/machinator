@@ -148,49 +148,19 @@ type stackHost struct {
 func newStackHost(t *testing.T) stackHost {
 	t.Helper()
 	f := newFixture(t)
-	if err := f.st.UseSecretsKey(testSecretsKey(t)); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
-	}
-	ctx := context.Background()
-	p := f.principal("")
 	host := f.addHost(t, "web-1")
-	project, err := f.AddProject(ctx, p, "shop", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
-	app, err := f.AddApplication(ctx, p, model.Application{
-		ProjectID: project.ID, EnvironmentID: env.ID, Name: "storefront", Kind: model.KindCompose, Hosts: []string{host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-	db, err := f.org.AddDatabase(ctx, model.Database{
-		ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID,
-		Name: "cache", Engine: model.EnginePostgreSQL, Version: "18-alpine",
-	}, "s3cr3tpassword")
-	if err != nil {
-		t.Fatalf("AddDatabase: %v", err)
-	}
-	dbProject, err := model.ComposeProject(project.Name, env.Name, model.DatabaseService, db.ID)
-	if err != nil {
-		t.Fatalf("ComposeProject: %v", err)
-	}
-	appProject := "shop-production-storefront-" + app.ID
+	shop := f.earlier(t, host).One
 	r := report()
 	r.Docker = true
 	r.Containers = []model.Container{
-		stackContainer("app-web", "running", appProject, "web"),
-		stackContainer("app-db", "exited", appProject, "db"),
-		stackContainer("owndb", "running", dbProject, "db"),
+		stackContainer("app-web", "running", shop.ApplicationStack, "web"),
+		stackContainer("app-db", "exited", shop.ApplicationStack, "db"),
+		stackContainer("owndb", "running", shop.DatabaseStack, "db"),
 		stackContainer("foreign-web", "running", "foreign", "web"),
 	}
 	f.ingest(t, host, r)
 	f.events.take()
-	return stackHost{f: f, host: host, app: appProject, database: dbProject, discovery: "foreign"}
+	return stackHost{f: f, host: host, app: shop.ApplicationStack, database: shop.DatabaseStack, discovery: "foreign"}
 }
 
 func TestServiceStacks(t *testing.T) {

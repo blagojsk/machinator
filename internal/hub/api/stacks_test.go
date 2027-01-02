@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"sort"
 	"testing"
@@ -32,47 +31,17 @@ func composeContainer(name, state, project, service string) model.Container {
 // is not there or a host of another organization.
 func TestHostStacks(t *testing.T) {
 	h := newTestHub(t)
-	installSecretsKey(t, h.st)
-	ctx := context.Background()
-	p := model.Principal{OrgID: h.orgID, Token: &model.Token{Name: "setup"}, Reach: model.ReachAll()}
-
 	h.report(t)
 	empty := decode[[]model.Stack](t, h.do("GET", "/api/hosts/web-1/stacks", h.readToken, nil))
 	if empty == nil || len(empty) != 0 {
 		t.Fatalf("stacks of a host with no compose containers = %+v, want []", empty)
 	}
 
-	project, err := h.svc.AddProject(ctx, p, "shop", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	env, err := h.svc.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
-	app, err := h.svc.AddApplication(ctx, p, model.Application{
-		ProjectID: project.ID, EnvironmentID: env.ID, Name: "storefront", Kind: model.KindCompose,
-		Hosts: []string{h.host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-	db, err := h.org.AddDatabase(ctx, model.Database{
-		ProjectID: project.ID, EnvironmentID: env.ID, HostID: h.host.ID,
-		Name: "cache", Engine: model.EnginePostgreSQL, Version: "18-alpine",
-	}, "s3cr3tpassword")
-	if err != nil {
-		t.Fatalf("AddDatabase: %v", err)
-	}
-	dbProject, err := model.ComposeProject(project.Name, env.Name, "db", db.ID)
-	if err != nil {
-		t.Fatalf("ComposeProject: %v", err)
-	}
-	appProject := "shop-production-storefront-" + app.ID
+	shop := h.earlier(t).One
 	h.stackReport(t,
-		composeContainer("app-web", "running", appProject, "web"),
-		composeContainer("app-db", "exited", appProject, "db"),
-		composeContainer("owndb", "running", dbProject, "db"),
+		composeContainer("app-web", "running", shop.ApplicationStack, "web"),
+		composeContainer("app-db", "exited", shop.ApplicationStack, "db"),
+		composeContainer("owndb", "running", shop.DatabaseStack, "db"),
 		composeContainer("foreign-web", "running", "foreign", "web"),
 		model.Container{ID: "bare-id", Name: "bare", State: "running"},
 	)
@@ -91,9 +60,9 @@ func TestHostStacks(t *testing.T) {
 		owner model.StackOwner
 		state model.StackState
 	}{
-		appProject: {model.StackOwnerApplication, model.StackPartial},
-		dbProject:  {model.StackOwnerDatabase, model.StackRunning},
-		"foreign":  {model.StackOwnerDiscovered, model.StackRunning},
+		shop.ApplicationStack: {model.StackOwnerApplication, model.StackPartial},
+		shop.DatabaseStack:    {model.StackOwnerDatabase, model.StackRunning},
+		"foreign":             {model.StackOwnerDiscovered, model.StackRunning},
 	} {
 		s := got[project]
 		if s.Owner != want.owner || s.State != want.state || s.HostID != h.host.ID {

@@ -91,8 +91,8 @@ func TestAppPreviewCommands(t *testing.T) {
 	})
 }
 
-// TestManagementCommandsRefuseAroundAPreview drives the six commands that would change or take away a preview's
-// application or what is above it, each answering exactly one sentence and leaving the rows as they were.
+// TestManagementCommandsRefuseAroundAPreview drives the two commands that would change a preview's application, each
+// answering exactly one sentence and leaving the rows as they were.
 func TestManagementCommandsRefuseAroundAPreview(t *testing.T) {
 	dsn, _, org := previewDSN(t)
 	ctx := context.Background()
@@ -107,7 +107,6 @@ func TestManagementCommandsRefuseAroundAPreview(t *testing.T) {
 		return out
 	}
 	const isPreview = "a preview is changed through its base application"
-	const hasPreviews = "the application still has previews"
 	tests := []struct {
 		name string
 		args []string
@@ -116,10 +115,6 @@ func TestManagementCommandsRefuseAroundAPreview(t *testing.T) {
 		{"app set on a preview", cat([]string{"app", "set", pv.Name, "--project", "shop", "--env", "preview", "--source-ref", "x"}, db), isPreview},
 		{"app settings set on a preview", cat([]string{"app", "settings", "set", pv.Name, "--project", "shop", "--env", "preview",
 			"--service", "web", "--port", "8080:80", "--volume", "/data:/data", "--cpus", "8"}, db), isPreview},
-		{"app remove of a preview", cat([]string{"app", "remove", pv.Name, "--project", "shop", "--env", "preview"}, db), isPreview},
-		{"app remove of a base with a live preview", cat([]string{"app", "remove", "storefront", "--project", "shop", "--env", "production"}, db), hasPreviews},
-		{"env remove above a preview", cat([]string{"env", "remove", "preview", "--project", "shop"}, db), hasPreviews},
-		{"project remove above a preview", cat([]string{"project", "remove", "shop"}, db), hasPreviews},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

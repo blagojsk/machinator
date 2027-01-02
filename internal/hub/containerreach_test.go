@@ -4,22 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// containerHost is a host whose snapshot holds four containers: application A of project one, application B and a
-// managed database of project two, and one that machinator did not deploy.
+// containerHost is a host an earlier release deployed two projects to. Its snapshot holds the containers of the
+// application and of the managed database of each, and one that machinator did not deploy.
 type containerHost struct {
 	*fixture
 	host                       model.Host
-	one, two                   model.Project
-	a, b                       string // container names
-	db, loose                  string
+	one, two                   storetest.EarlierProject
+	a, aDB, b, db, loose       string // container names
 	owner, operator, viewerGrt model.Principal
 	consented, restricted      model.Principal
 	free                       model.Principal
@@ -33,44 +34,18 @@ func newContainerHost(t *testing.T, withAgent bool) *containerHost {
 func newContainerHostOn(t *testing.T, f *fixture, withAgent bool) *containerHost {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.st.UseSecretsKey(testSecretsKey(t)); err != nil {
-		t.Fatal(err)
-	}
 	c := &containerHost{fixture: f, host: f.online(t, "web-1")}
-	mk := func(name string) (model.Project, model.Application, model.Database) {
-		project, err := f.org.AddProject(ctx, name, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		env, err := f.org.EnvironmentByName(ctx, project.ID, "production")
-		if err != nil {
-			t.Fatal(err)
-		}
-		app, err := f.org.AddApplication(ctx, model.Application{
-			ProjectID: project.ID, EnvironmentID: env.ID, Name: name + "-app", Kind: model.KindCompose,
-			Source: model.Source{"url": "https://example.com/x.git", "ref": "main"}, Hosts: []string{c.host.ID},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		db, err := f.org.AddDatabase(ctx, model.Database{
-			ProjectID: project.ID, EnvironmentID: env.ID, HostID: c.host.ID, Name: name + "_db",
-			Engine: model.EnginePostgreSQL, Version: "16",
-		}, "pw")
-		if err != nil {
-			t.Fatal(err)
-		}
-		return project, app, db
+	earlier := f.earlier(t, c.host)
+	c.one, c.two = earlier.One, earlier.Two
+	c.a, c.aDB, c.b, c.db, c.loose = "a-web", "a-db", "b-web", "b-db", "plain"
+	deployed := func(id, name, stack string) model.Container {
+		return model.Container{ID: id, Name: name, State: "running", Labels: map[string]string{composeProjectLabel: stack}}
 	}
-	var appA, appB model.Application
-	var dbB model.Database
-	c.one, appA, _ = mk("one")
-	c.two, appB, dbB = mk("two")
-	c.a, c.b, c.db, c.loose = "a-web", "b-web", "b-db", "plain"
 	snapshot := []model.Container{
-		{ID: "id-a", Name: c.a, State: "running", Labels: map[string]string{composeProjectLabel: "one-production-" + appA.ID}},
-		{ID: "id-b", Name: c.b, State: "running", Labels: map[string]string{composeProjectLabel: "two-production-" + appB.ID}},
-		{ID: "id-d", Name: c.db, State: "running", Labels: map[string]string{composeProjectLabel: "two-production-db-" + dbB.ID}},
+		deployed("id-a", c.a, c.one.ApplicationStack),
+		deployed("id-e", c.aDB, c.one.DatabaseStack),
+		deployed("id-b", c.b, c.two.ApplicationStack),
+		deployed("id-d", c.db, c.two.DatabaseStack),
 		{ID: "id-p", Name: c.loose, State: "running", Labels: map[string]string{}},
 	}
 	if _, err := f.org.ReplaceContainers(ctx, c.host.ID, snapshot); err != nil {
@@ -80,12 +55,14 @@ func newContainerHostOn(t *testing.T, f *fixture, withAgent bool) *containerHost
 	token := func(name, project string) *model.Token {
 		return &model.Token{Name: name, Scopes: []model.Scope{model.ScopeRead, model.ScopeAct}, ProjectID: project}
 	}
-	grant := func(role model.Role) model.Reach { return model.ReachProjects(map[string]model.Role{c.one.ID: role}) }
+	grant := func(role model.Role) model.Reach {
+		return model.ReachProjects(map[string]model.Role{c.one.Project: role})
+	}
 	c.owner = model.Principal{OrgID: f.orgID, User: user("o"), Role: model.RoleOwner, Reach: model.ReachAll()}
 	c.operator = model.Principal{OrgID: f.orgID, User: user("p"), Role: model.RoleOperator, Reach: grant(model.RoleOperator)}
 	c.viewerGrt = model.Principal{OrgID: f.orgID, User: user("v"), Role: model.RoleOperator, Reach: grant(model.RoleViewer)}
 	c.consented = model.Principal{OrgID: f.orgID, Token: token("c", ""), Reach: grant(model.RoleOperator)}
-	c.restricted = model.Principal{OrgID: f.orgID, Token: token("r", c.one.ID), Reach: grant(model.RoleAdmin)}
+	c.restricted = model.Principal{OrgID: f.orgID, Token: token("r", c.one.Project), Reach: grant(model.RoleAdmin)}
 	c.free = model.Principal{OrgID: f.orgID, Token: token("u", ""), Reach: model.ReachAll()}
 	if withAgent {
 		fakeAgent(t, f, c.host.ID, func(cmd model.Command) model.CommandResult {
@@ -109,7 +86,7 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 	// "persons" is ErrTerminalIsAPersons, and anything else is the sentence.
 	terminal := func(container string) map[string]string {
 		switch container {
-		case c.a:
+		case c.a, c.aDB:
 			return map[string]string{"owner": "refused", "operator": "refused", "viewer grant": role, "consented token": "persons",
 				"restricted token": "persons", "unrestricted token": "persons"}
 		case "":
@@ -124,7 +101,7 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 		return w
 	}
 	logs := func(container string) map[string]string {
-		if container == c.a {
+		if container == c.a || container == c.aDB {
 			return map[string]string{}
 		}
 		msg := project
@@ -146,7 +123,7 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
-	for _, container := range []string{c.a, c.b, c.db, c.loose, ""} {
+	for _, container := range []string{c.a, c.aDB, c.b, c.db, c.loose, ""} {
 		for _, who := range people {
 			t.Run("terminal/"+container+"/"+who.name, func(t *testing.T) {
 				_, err := c.OpenTerminal(ctx, who.p, c.host, container)
@@ -176,6 +153,60 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 	})
 }
 
+// TestProjectAccessReadsTheProjectsOwnContainers asks as a person and as a token the hub itself authenticated, over
+// rows an earlier release stored.
+func TestProjectAccessReadsTheProjectsOwnContainers(t *testing.T) {
+	ctx := context.Background()
+	c := newContainerHost(t, true)
+	all, err := c.Containers(ctx, c.owner, c.host.ID, "")
+	if err != nil || len(all) != 5 {
+		t.Fatalf("Containers = %d, %v, want 5", len(all), err)
+	}
+	for _, who := range []struct {
+		name string
+		p    model.Principal
+	}{
+		{"a member with a grant", c.member(t, c.one.Project, model.RoleOperator)},
+		{"a member with a viewer grant", c.member(t, c.one.Project, model.RoleViewer)},
+		{"a restricted token", c.restrictedToken(t, c.one.Project)},
+	} {
+		t.Run(who.name, func(t *testing.T) {
+			for _, container := range []string{c.a, c.aDB} {
+				if _, err := c.ContainerLogs(ctx, who.p, c.host, container, LogQuery{}); err != nil {
+					t.Errorf("logs of %s: %v", container, err)
+				}
+				id, err := c.TailContainerLogs(ctx, who.p, c.host, container, LogQuery{})
+				if err != nil {
+					t.Errorf("tail of %s: %v", container, err)
+					continue
+				}
+				if _, err := c.WatchStream(who.p, id); err != nil {
+					t.Errorf("watch of %s: %v", container, err)
+				}
+			}
+			for _, container := range []string{c.b, c.db} {
+				if _, err := c.ContainerLogs(ctx, who.p, c.host, container, LogQuery{}); !errors.Is(err, ErrNeedsContainerProject) {
+					t.Errorf("logs of %s: %v, want ErrNeedsContainerProject", container, err)
+				}
+				_, err := c.TailContainerLogs(ctx, who.p, c.host, container, LogQuery{})
+				if !errors.Is(err, ErrNeedsContainerProject) {
+					t.Errorf("tail of %s: %v, want ErrNeedsContainerProject", container, err)
+				}
+				id, err := c.TailContainerLogs(ctx, c.owner, c.host, container, LogQuery{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := c.WatchStream(who.p, id); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("watch of %s: %v, want ErrNotFound", container, err)
+				}
+			}
+			if got, err := c.Containers(ctx, who.p, c.host.ID, ""); err != nil || !reflect.DeepEqual(got, all) {
+				t.Errorf("Containers = %+v, %v, want what the owner gets", got, err)
+			}
+		})
+	}
+}
+
 func TestStreamsAreAskedForTheirReachByID(t *testing.T) {
 	ctx := context.Background()
 	c := newContainerHost(t, false)
@@ -195,7 +226,7 @@ func TestStreamsAreAskedForTheirReachByID(t *testing.T) {
 		c.streamMu.Lock()
 		defer c.streamMu.Unlock()
 		for id, want := range map[string]string{
-			bTail: c.two.ID, looseTail: everyProject, aTail: c.one.ID, unitTail: "",
+			bTail: c.two.Project, looseTail: everyProject, aTail: c.one.Project, unitTail: "",
 		} {
 			if got := c.streams[id].scope; got != want {
 				t.Errorf("stream %s scope = %q, want %q", id, got, want)
@@ -275,7 +306,7 @@ func TestContainerAccessResolvesTheHostOncePerPage(t *testing.T) {
 	f, counter := newCountedFixture(t)
 	c := newContainerHostOn(t, f, false)
 	listed, err := c.Containers(ctx, c.owner, c.host.ID, "")
-	if err != nil || len(listed) != 4 {
+	if err != nil || len(listed) != 5 {
 		t.Fatalf("Containers = %d, %v", len(listed), err)
 	}
 	people := []struct {

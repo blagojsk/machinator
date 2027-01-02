@@ -194,52 +194,18 @@ func TestDiscoverApplications(t *testing.T) {
 // ApplicationsOnHost and DatabasesOnHost itself.
 func TestServiceDiscoveredApplications(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.AppLabels = []string{"deploy.app"} })
-	if err := f.st.UseSecretsKey(testSecretsKey(t)); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
-	}
 	ctx := context.Background()
 	p := f.principal("")
 	host := f.addHost(t, "web-1")
-
-	project, err := f.AddProject(ctx, p, "shop", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
-	app, err := f.AddApplication(ctx, p, model.Application{
-		ProjectID:     project.ID,
-		EnvironmentID: env.ID,
-		Name:          "storefront",
-		Kind:          model.KindCompose,
-		Hosts:         []string{host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-	// AddDatabase, not CreateDatabase: this test cares about the row
-	// DatabasesOnHost reads, not about the deploy CreateDatabase would queue.
-	db, err := f.org.AddDatabase(ctx, model.Database{
-		ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID,
-		Name: "cache", Engine: model.EnginePostgreSQL, Version: "18-alpine",
-	}, "s3cr3tpassword")
-	if err != nil {
-		t.Fatalf("AddDatabase: %v", err)
-	}
-	dbProject, err := model.ComposeProject(project.Name, env.Name, model.DatabaseService, db.ID)
-	if err != nil {
-		t.Fatalf("ComposeProject: %v", err)
-	}
+	shop := f.earlier(t, host).One
 
 	r := report()
 	r.Containers = []model.Container{
 		{ID: "own", Name: "own", State: containerRunning, Labels: map[string]string{
-			"com.docker.compose.project": "shop-production-storefront-" + app.ID,
+			"com.docker.compose.project": shop.ApplicationStack,
 		}},
 		{ID: "owndb", Name: "owndb", State: containerRunning, Labels: map[string]string{
-			"com.docker.compose.project": dbProject,
+			"com.docker.compose.project": shop.DatabaseStack,
 		}},
 		{ID: "billing", Name: "billing", State: containerRunning, Labels: map[string]string{
 			"deploy.app": "billing",
@@ -334,37 +300,17 @@ func TestUnitHealth(t *testing.T) {
 // none of them, and an application of a project the caller does not reach is not counted.
 func TestOverviewCountsWhatTheHostLists(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.AppUnits = []string{"shop-*.service"} })
-	if err := f.st.UseSecretsKey(testSecretsKey(t)); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
-	}
 	ctx := context.Background()
 	p := f.principal("claude")
 	host, empty := f.addHost(t, "web-1"), f.addHost(t, "web-2")
-	project, err := f.AddProject(ctx, p, "shop", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
-	app, err := f.AddApplication(ctx, p, model.Application{ProjectID: project.ID, EnvironmentID: env.ID,
-		Name: "storefront", Kind: model.KindCompose, Hosts: []string{host.ID}})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-	db, err := f.org.AddDatabase(ctx, model.Database{ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID,
-		Name: "cache", Engine: model.EnginePostgreSQL, Version: "18-alpine"}, "s3cr3tpassword")
-	if err != nil {
-		t.Fatalf("AddDatabase: %v", err)
-	}
+	shop := f.earlier(t, host).One
 	labelled := func(id, project string) model.Container {
 		return model.Container{ID: id, Name: id, State: containerRunning, Labels: map[string]string{composeProjectLabel: project}}
 	}
 	r := report()
 	r.Units = []model.Unit{unit("shop-api.service", "active", "running"), unit("nginx.service", "active", "running")}
-	r.Containers = []model.Container{labelled("own", "shop-production-storefront-"+app.ID),
-		labelled("owndb", "shop-production-db-"+db.ID), labelled("blog", "blog")}
+	r.Containers = []model.Container{labelled("own", shop.ApplicationStack),
+		labelled("owndb", shop.DatabaseStack), labelled("blog", "blog")}
 	f.ingest(t, host, r)
 
 	discovered, err := f.DiscoveredApplications(ctx, p, host.ID)
@@ -372,8 +318,9 @@ func TestOverviewCountsWhatTheHostLists(t *testing.T) {
 		t.Fatalf("DiscoveredApplications = %+v, %v, want blog and shop-api", discovered, err)
 	}
 	overview, err := f.FleetOverview(ctx, p)
-	if err != nil || len(overview.Hosts) != 2 || overview.Hosts[0].Discovered != 2 || overview.Hosts[1].Discovered != 0 {
-		t.Errorf("FleetOverview = %+v, %v, want 2 discovered and 0", overview.Hosts, err)
+	if err != nil || len(overview.Hosts) != 3 || overview.Hosts[0].Discovered != 0 ||
+		overview.Hosts[1].Discovered != 2 || overview.Hosts[2].Discovered != 0 {
+		t.Errorf("FleetOverview = %+v, %v, want 0 discovered, 2 and 0", overview.Hosts, err)
 	}
 	hosts, err := f.ListHosts(ctx, p)
 	if err != nil {
@@ -384,7 +331,7 @@ func TestOverviewCountsWhatTheHostLists(t *testing.T) {
 	for name, tt := range map[string]struct {
 		p    model.Principal
 		want int
-	}{"every project": {p, 3}, "no project": {limited, 2}} {
+	}{"every project": {p, 4}, "no project": {limited, 2}} {
 		t.Run(name, func(t *testing.T) {
 			counts, err := f.ApplicationCounts(ctx, tt.p, hosts)
 			if err != nil || counts[host.ID] != tt.want || counts[empty.ID] != 0 {

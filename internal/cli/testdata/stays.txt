@@ -1,0 +1,66 @@
+help
+version
+hub
+hub update
+hub migrate
+hub backup
+hub restore
+hub restore-drill
+agent
+docker-proxy
+org add
+org list
+org plan
+org enable
+user add
+user reset-two-factor
+user invite
+admin add
+host add
+host list
+host remove
+host rotate
+host ssh-trust
+token create
+token list
+token revoke
+token rotate
+channel add
+channel list
+channel remove
+route add
+route list
+route remove
+snooze add
+snooze list
+snooze remove
+project list
+project remove
+env list
+env remove
+app list
+app remove
+tag add
+tag remove
+tag list
+secrets rotate
+secrets status
+events export
+status-page add
+status-page list
+status-page remove
+plan list
+plan set
+rule add
+rule list
+rule remove
+remote hosts
+remote host
+remote stacks
+remote events
+remote overview
+remote logs
+remote snooze list
+remote snooze add
+remote snooze remove
+remote openapi
