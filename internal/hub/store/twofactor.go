@@ -173,9 +173,10 @@ func (s *Store) StartTOTPEnrolment(ctx context.Context, userID, secret string, n
 	return fmt.Errorf("store: start enrolment for %q: %w", userID, ErrNotFound)
 }
 
-// lockForSealing locks a user's row and, in wrapped mode, returns ErrNoSecretsKey unless the database then holds an
-// active data key: a hub that runs on after the key was retired still has the old one in memory, and would seal what no
-// later start can open. A retirement locks every user, so the key is read only once the row is ours.
+// lockForSealing does nothing in direct mode. In wrapped mode it locks a user's row and the active data key's, and
+// returns ErrNoSecretsKey when there is no such key: a hub that runs on after the key was retired still has the old one
+// in memory, and would seal what no later start can open. A retirement locks every user there is when it begins, so
+// most wait for it at their own row; one created since waits at the key's, which the retirement deletes.
 func (s *Store) lockForSealing(ctx context.Context, tx pgx.Tx, userID string) error {
 	if !s.secretsKey.wrapped() {
 		return nil
@@ -183,15 +184,12 @@ func (s *Store) lockForSealing(ctx context.Context, tx pgx.Tx, userID string) er
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
 		return err
 	}
-	var held bool
-	const q = `SELECT EXISTS (SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active')`
-	if err := tx.QueryRow(ctx, q).Scan(&held); err != nil {
-		return err
+	const q = `SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active' FOR KEY SHARE`
+	tag, err := tx.Exec(ctx, q)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = ErrNoSecretsKey
 	}
-	if !held {
-		return ErrNoSecretsKey
-	}
-	return nil
+	return err
 }
 
 // TOTPSecret opens a user's stored secret. It is the one read that returns it

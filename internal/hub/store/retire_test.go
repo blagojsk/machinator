@@ -340,31 +340,75 @@ func TestARunningHubSealsNoSecondFactorOnceTheKeyIsGone(t *testing.T) {
 		}
 	})
 
-	t.Run("one begun during the retirement waits for it and is refused", func(t *testing.T) {
-		h := seedRetiring(t)
-		running, user := h.runningWrapped(t), addPerson(t, h.st, "ann@example.com")
-		// The retirement stops at its first event, past its counts, until gate lets go.
-		gate := connect(t, h.admin)
-		runSQL(t, gate, `CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS
+	for _, created := range []string{"before", "during"} {
+		t.Run("one begun during the retirement, by a user created "+created+" it, waits and is refused", func(t *testing.T) {
+			testBegunDuringRetirement(t, secret, created == "before")
+		})
+	}
+}
+
+func testBegunDuringRetirement(t *testing.T, secret string, before bool) {
+	ctx := context.Background()
+	h := seedRetiring(t)
+	running := h.runningWrapped(t)
+	var user string
+	if before {
+		user = addPerson(t, h.st, "ann@example.com")
+	}
+	// The retirement stops at its first event, past its counts, until gate lets go.
+	gate := connect(t, h.admin)
+	runSQL(t, gate, `CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS
 			'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END'`)
-		runSQL(t, gate, `CREATE TRIGGER wait BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION wait()`)
-		runSQL(t, gate, `SELECT pg_advisory_lock(1)`)
-		retired, begun := make(chan error, 1), make(chan error, 1)
-		go func() {
-			_, err := h.st.RetireSecretsKey(ctx, "someone")
-			retired <- err
-		}()
-		h.waitForBlocked(t, 1)
-		go func() { begun <- running.StartTOTPEnrolment(ctx, user, secret, running.Clock()) }()
-		h.waitForBlocked(t, 2)
-		runSQL(t, gate, `SELECT pg_advisory_unlock(1)`)
-		if err := <-retired; err != nil {
-			t.Errorf("RetireSecretsKey: %v", err)
-		}
-		if err := <-begun; !errors.Is(err, store.ErrNoSecretsKey) {
-			t.Errorf("StartTOTPEnrolment = %v, want ErrNoSecretsKey", err)
-		}
-	})
+	runSQL(t, gate, `CREATE TRIGGER wait BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION wait()`)
+	runSQL(t, gate, `SELECT pg_advisory_lock(1)`)
+	retired, begun := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := h.st.RetireSecretsKey(ctx, "someone")
+		retired <- err
+	}()
+	h.waitForBlocked(t, 1)
+	if !before {
+		user = addPerson(t, h.st, "ann@example.com")
+	}
+	go func() { begun <- running.StartTOTPEnrolment(ctx, user, secret, running.Clock()) }()
+	h.waitForBlocked(t, 2)
+	runSQL(t, gate, `SELECT pg_advisory_unlock(1)`)
+	if err := <-retired; err != nil {
+		t.Errorf("RetireSecretsKey: %v", err)
+	}
+	if err := <-begun; !errors.Is(err, store.ErrNoSecretsKey) {
+		t.Errorf("StartTOTPEnrolment = %v, want ErrNoSecretsKey", err)
+	}
+}
+
+// TestARetirementThatMissedASecondFactorSaysSo begins one between the retirement's count and its removal of the keys.
+func TestARetirementThatMissedASecondFactorSaysSo(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := seedRetiring(t)
+	running := h.runningWrapped(t)
+	gate := connect(t, h.admin)
+	runSQL(t, gate, `CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS
+		'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NULL; END'`)
+	runSQL(t, gate, `CREATE TRIGGER wait BEFORE DELETE ON recovery_codes FOR EACH STATEMENT EXECUTE FUNCTION wait()`)
+	runSQL(t, gate, `SELECT pg_advisory_lock(1)`)
+	retired := make(chan error, 1)
+	go func() {
+		_, err := h.st.RetireSecretsKey(ctx, "someone")
+		retired <- err
+	}()
+	h.waitForBlocked(t, 1)
+	user := addPerson(t, h.st, "ann@example.com")
+	if err := running.StartTOTPEnrolment(ctx, user, "JBSWY3DPEHPK3PXP", running.Clock()); err != nil {
+		t.Fatal(err)
+	}
+	runSQL(t, gate, `SELECT pg_advisory_unlock(1)`)
+	if err := <-retired; err == nil || !strings.Contains(err.Error(), "1 second factors") {
+		t.Errorf("RetireSecretsKey = %v, want it to name the second factor", err)
+	}
+	if n := h.count(t, `SELECT COUNT(*) FROM secrets_keys`); n == 0 {
+		t.Error("a retirement that failed removed the data keys")
+	}
 }
 
 // waitForBlocked returns once n of the database's sessions wait for a lock.

@@ -202,12 +202,6 @@ func TestListenersMissingRoot(t *testing.T) {
 	}
 }
 
-// TestListenersPermissionDenied copies the fixture tree and strips every
-// permission from pid 3000's fd directory, the way a real /proc looks to an
-// agent that is not root and cannot read another user's open files. The
-// socket it owns must still be reported -- absence of an owner is not
-// absence of the listener -- just with PID 0 and no command, and the read
-// overall must not fail.
 // deniedFS refuses to list one directory, as the kernel does for everyone but root and the process's own user. A file
 // mode would not do: the test may run as root.
 type deniedFS struct {
@@ -222,13 +216,11 @@ func (d deniedFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return fs.ReadDir(d.ReadLinkFS, name)
 }
 
+// TestListenersPermissionDenied refuses to list pid 3000's fd directory, as a real /proc does to an agent that is not
+// root. The socket that pid owns must still be reported, with PID 0 and no command: a listener whose owner is unknown
+// is a listener.
 func TestListenersPermissionDenied(t *testing.T) {
-	procDir := filepath.Join(t.TempDir(), "proc")
-	if err := copyDir(t, "testdata/proc", procDir); err != nil {
-		t.Fatalf("copyDir: %v", err)
-	}
-
-	h := NewHost(deniedFS{os.DirFS(procDir).(fs.ReadLinkFS), "3000/fd"}, os.DirFS("testdata/etc"), "/", LocalSystem{})
+	h := NewHost(deniedFS{os.DirFS("testdata/proc").(fs.ReadLinkFS), "3000/fd"}, os.DirFS("testdata/etc"), "/", LocalSystem{})
 	listeners := h.Listeners()
 
 	for _, l := range listeners {

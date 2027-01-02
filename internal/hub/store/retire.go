@@ -178,7 +178,8 @@ func (s *Store) discard(ctx context.Context, tx pgx.Tx, use KeyUse, actor string
 		return err
 	}
 	if !left.Empty() {
-		return fmt.Errorf("%d values and %d data keys are still there", left.total(), left.DataKeys)
+		return fmt.Errorf("%d values, %d second factors, %d recovery codes and %d data keys are still there; stop the hub"+
+			" and run it again", left.total(), len(left.SecondFactors)+left.Unconfirmed, left.RecoveryCodes, left.DataKeys)
 	}
 	orgs, err := collect[struct{ ID string }](ctx, tx, `SELECT id FROM organizations ORDER BY id`)
 	if err != nil {

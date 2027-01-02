@@ -282,6 +282,9 @@ func TestEverySealedTableLetsTheHubsOwnPassThrough(t *testing.T) {
 	}
 }
 
+// TestEveryByteaColumnIsInTheRotationInventory keeps a rule that backup scripts outside this repository rely on, to tell
+// from the database alone whether it needs the secrets key: in schema public every BYTEA value longer than zero bytes
+// is sealed, and nothing sealed is of another type.
 func TestEveryByteaColumnIsInTheRotationInventory(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

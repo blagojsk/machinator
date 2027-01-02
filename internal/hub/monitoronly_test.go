@@ -211,19 +211,21 @@ func TestStartFailsWhatWasUnderWay(t *testing.T) {
 }
 
 // TestAReportOfTheFirstRelease sends what an agent of that release can report, every field of it set, to a host with
-// stored engines: it is taken, its engine samples are kept nowhere, and nothing but the answer to a log read would
+// stored engines, for one of them: it is taken, its engine samples are kept nowhere, and nothing but the answer to a log read would
 // come back.
 func TestAReportOfTheFirstRelease(t *testing.T) {
 	f := newFixture(t)
 	host := f.online(t, "web-1")
-	f.earlier(t, host)
+	rows := f.earlier(t, host)
 	body, err := os.ReadFile(filepath.Join("..", "model", "testdata", "report_1.0.0.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `"target_id"`) {
+	const target = `"target_id": "targetid"`
+	if !strings.Contains(string(body), target) {
 		t.Fatal("the report carries no engine sample")
 	}
+	body = []byte(strings.ReplaceAll(string(body), target, `"target_id": "`+rows.EngineTarget+`"`))
 	var r model.Report
 	if err := json.Unmarshal(body, &r); err != nil {
 		t.Fatal(err)
