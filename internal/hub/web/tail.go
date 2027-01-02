@@ -80,7 +80,7 @@ func (s *server) tail(w http.ResponseWriter, r *http.Request, kind, target strin
 		return
 	}
 
-	p := s.newPage(ctx, "fleet", viewer)
+	p := s.newPage("fleet", viewer)
 	p.StreamID = streamID
 	s.render(w, "tail", tailPage{
 		page:   p,

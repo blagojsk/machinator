@@ -10,9 +10,9 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// reportHealth ingests a report of the fixture's host holding the seeded application's compose project, with one
+// reportHealth ingests a report of the fixture's host holding the compose project of an application, with one
 // container running well and one unhealthy.
-func (f *fixture) reportHealth(t *testing.T, app model.Application) {
+func (f *fixture) reportHealth(t *testing.T, project string) {
 	t.Helper()
 	ctx := context.Background()
 	principal := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "seed"}, Reach: model.ReachAll()}
@@ -20,7 +20,6 @@ func (f *fixture) reportHealth(t *testing.T, app model.Application) {
 	if err != nil {
 		t.Fatalf("ResolveHost: %v", err)
 	}
-	project := "shop-production-web-" + app.ID
 	if _, err := f.svc.Ingest(ctx, host, model.Report{
 		Host: model.HostInfo{Hostname: "web-1.example.com"}, Docker: true,
 		Containers: []model.Container{
@@ -38,8 +37,7 @@ func (f *fixture) reportHealth(t *testing.T, app model.Application) {
 
 func TestHealthOnPages(t *testing.T) {
 	f := newFixture(t)
-	_, _, app := f.seededProject(t)
-	f.reportHealth(t, app)
+	f.reportHealth(t, f.earlier(t).One.ApplicationStack)
 	session := f.signIn(t, f.owner)
 
 	t.Run("the projects page shows the degraded application", func(t *testing.T) {
@@ -50,7 +48,7 @@ func TestHealthOnPages(t *testing.T) {
 	})
 	t.Run("the host page shows it in the applications table, the container rows and the stacks", func(t *testing.T) {
 		body := f.get(t, "/hosts/"+f.hostName, session).Body.String()
-		apps := body[strings.Index(body, "<h2>Applications</h2>"):strings.Index(body, "<h2>Proxy</h2>")]
+		apps := body[strings.Index(body, "<h2>Applications</h2>"):strings.Index(body, "<h2>Units</h2>")]
 		if !strings.Contains(apps, `health-degraded">degraded`) {
 			t.Errorf("the Applications table does not show degraded: %s", apps)
 		}

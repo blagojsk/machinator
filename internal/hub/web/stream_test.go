@@ -289,3 +289,53 @@ func TestStreamEndsWhenTheHubStops(t *testing.T) {
 		})
 	}
 }
+
+// TestStreamFramesStayOnTheirOwnConnection covers what the organization's feed
+// carries to whom. Every chunk is published to the whole organization, and a
+// page without a stream of its own -- every other page anybody has open -- must
+// be sent none of them: without this filter a viewer, who may not read every
+// container's log, would receive every line of somebody else's tail.
+func TestStreamFramesStayOnTheirOwnConnection(t *testing.T) {
+	tests := []struct {
+		name     string
+		streamID string
+		update   hub.Update
+		want     bool
+	}{
+		{
+			name: "this connection's own stream", streamID: "s1",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s1", Data: "a line"}}, want: true,
+		},
+		{
+			name: "somebody else's stream", streamID: "s1",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s2", Data: "a line"}}, want: false,
+		},
+		{
+			name:   "a connection watching nothing",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s2", Data: "a line"}}, want: false,
+		},
+		{
+			name: "somebody else's end frame", streamID: "s1",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s2", End: true, Reason: "idle"}}, want: false,
+		},
+		{
+			name: "an event, which every connection gets", streamID: "s1",
+			update: hub.Update{Event: &model.Event{Kind: model.EventHostOffline}}, want: true,
+		},
+		{
+			name: "a sample notice, the same", streamID: "s1",
+			update: hub.Update{Sample: &hub.SampleNotice{HostName: "web-1"}}, want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			if !writeUpdate(&out, tt.streamID, tt.update) {
+				t.Fatal("writeUpdate reported the connection was gone")
+			}
+			if got := out.Len() > 0; got != tt.want {
+				t.Errorf("wrote %q, want written = %v", out.String(), tt.want)
+			}
+		})
+	}
+}

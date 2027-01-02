@@ -16,7 +16,7 @@ import (
 
 func TestMembersPage(t *testing.T) {
 	f := newFixture(t)
-	project, _, _ := f.seededProject(t)
+	project := f.earlier(t).One.Project
 	ctx := context.Background()
 	admin := f.newAccount(t, "boss@example.com", false, map[string]model.Role{f.orgID: model.RoleAdmin})
 	sessions := map[string]*http.Cookie{}
@@ -48,17 +48,17 @@ func TestMembersPage(t *testing.T) {
 		owner := sessions[f.owner.user.Email]
 		target := f.newAccount(t, "plain@example.com", false, map[string]model.Role{f.orgID: model.RoleOperator})
 		path := "/settings/members/" + target.user.ID + "/projects"
-		if rec := f.post(t, path, url.Values{"project": {project.ID}, "role": {"viewer"}}, owner); rec.Code != http.StatusSeeOther {
+		if rec := f.post(t, path, url.Values{"project": {project}, "role": {"viewer"}}, owner); rec.Code != http.StatusSeeOther {
 			t.Fatalf("grant = %d %s", rec.Code, rec.Body)
 		}
-		if rec := f.post(t, path, url.Values{"project": {project.ID}, "role": {"owner"}}, owner); rec.Code != http.StatusBadRequest {
+		if rec := f.post(t, path, url.Values{"project": {project}, "role": {"owner"}}, owner); rec.Code != http.StatusBadRequest {
 			t.Errorf("owner as a grant = %d, want 400", rec.Code)
 		}
 		grants, err := f.org.GrantsForMember(ctx, target.user.ID)
 		if err != nil || len(grants) != 1 || grants[0].Role != model.RoleViewer {
 			t.Fatalf("grants = %+v, %v", grants, err)
 		}
-		if rec := f.post(t, path+"/"+project.ID+"/revoke", url.Values{}, owner); rec.Code != http.StatusSeeOther {
+		if rec := f.post(t, path+"/"+project+"/revoke", url.Values{}, owner); rec.Code != http.StatusSeeOther {
 			t.Fatalf("revoke = %d", rec.Code)
 		}
 		if grants, _ := f.org.GrantsForMember(ctx, target.user.ID); len(grants) != 0 {
@@ -77,10 +77,10 @@ func TestMembersPage(t *testing.T) {
 				t.Errorf("no action event %q by the owner", m)
 			}
 		}
-		if rec := f.post(t, "/settings/members/nobody/projects", url.Values{"project": {project.ID}, "role": {"viewer"}}, owner); rec.Code != http.StatusNotFound {
+		if rec := f.post(t, "/settings/members/nobody/projects", url.Values{"project": {project}, "role": {"viewer"}}, owner); rec.Code != http.StatusNotFound {
 			t.Errorf("a user that is not a member = %d, want 404", rec.Code)
 		}
-		if rec := f.post(t, "/settings/members/"+f.orgID+"x/projects/"+project.ID+"/revoke", url.Values{}, owner); rec.Code != http.StatusNotFound {
+		if rec := f.post(t, "/settings/members/"+f.orgID+"x/projects/"+project+"/revoke", url.Values{}, owner); rec.Code != http.StatusNotFound {
 			t.Errorf("revoking for a stranger = %d, want 404", rec.Code)
 		}
 	})

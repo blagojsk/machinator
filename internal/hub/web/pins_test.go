@@ -11,38 +11,44 @@ import (
 	"github.com/blagojsk/machinator/internal/oidc/oidctest"
 )
 
-// Every route of the dashboard, of a hosted hub with single sign-on and an authorization server: the ones that stay
-// when the features that act are gone, and the ones that go with them. A route of stays.txt is never dropped.
-var (
-	//go:embed testdata/stays.txt
-	staysFile string
-	//go:embed testdata/goes.txt
-	goesFile string
-)
+// staysFile is every route of the dashboard of a hosted hub with single sign-on and an authorization server.
+//
+//go:embed testdata/stays.txt
+var staysFile string
 
-func TestEveryPageThatStaysIsServed(t *testing.T) {
-	stays, goes := strings.Split(strings.TrimSpace(staysFile), "\n"), strings.Split(strings.TrimSpace(goesFile), "\n")
+// allPages configures a hub to serve every route of staysFile.
+func allPages(t *testing.T) func(*hub.Config) {
+	t.Helper()
 	iss := oidctest.New(t)
-	svc := hub.New(storetest.Open(t), hub.Config{
-		Hosted: true, PublicURL: "https://hub.example.com", OAuthResource: "https://hub.example.com/mcp",
-		SingleSignOn: &hub.SingleSignOn{Issuer: iss.URL, ClientID: iss.ClientID, ClientSecret: iss.ClientSecret,
-			Client: iss.Client()},
-	}, nil)
-	s, _, err := newServer(svc, "test", nil, nil)
+	return func(c *hub.Config) {
+		c.Hosted, c.PublicURL, c.OAuthResource = true, testIssuer, testIssuer+"/mcp"
+		c.SingleSignOn = &hub.SingleSignOn{Issuer: iss.URL, ClientID: iss.ClientID, ClientSecret: iss.ClientSecret,
+			Client: iss.Client()}
+	}
+}
+
+// pagesThatStay is the lines of staysFile.
+func pagesThatStay() []string { return strings.Split(strings.TrimSpace(staysFile), "\n") }
+
+func TestTheDashboardServesExactlyThesePages(t *testing.T) {
+	want := pagesThatStay()
+	var cfg hub.Config
+	allPages(t)(&cfg)
+	s, _, err := newServer(hub.New(storetest.Open(t), cfg, nil), "test", nil, nil)
 	if err != nil {
 		t.Fatalf("newServer: %v", err)
 	}
-	for _, page := range stays {
+	for _, page := range want {
 		if !slices.Contains(s.patterns, page) {
-			t.Errorf("%s stays and is not served", page)
-		}
-		if slices.Contains(goes, page) {
-			t.Errorf("%s is in both lists", page)
+			t.Errorf("%s is not served", page)
 		}
 	}
 	for _, page := range s.patterns {
-		if !slices.Contains(stays, page) && !slices.Contains(goes, page) {
-			t.Errorf("%s is served and is in neither list", page)
+		if !slices.Contains(want, page) {
+			t.Errorf("%s is served and is not in testdata/stays.txt", page)
 		}
+	}
+	if len(s.patterns) != len(want) {
+		t.Errorf("%d patterns are registered, want %d", len(s.patterns), len(want))
 	}
 }
