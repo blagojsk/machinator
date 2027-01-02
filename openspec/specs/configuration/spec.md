@@ -350,6 +350,14 @@ already work. `db-role` SHALL fail, saying so, on one with a character outside l
 the hub's connection URL would misread. No password SHALL be a command argument or appear in a log. `install.sh hub`
 SHALL generate it where the `.env` lacks it and keep every value already there.
 
+`install.sh hub` SHALL generate `MACHINATOR_SECRETS_KEY` only where there is no `.env`. Where an `.env` has an empty one
+or none, it SHALL say so and leave the hub without.
+
+#### Scenario: A second install of a hub whose secrets key was retired
+
+- **WHEN** `install.sh hub` runs again over an `.env` whose `MACHINATOR_SECRETS_KEY` is empty or missing
+- **THEN** it says that there is none, and the `.env` still holds no key
+
 #### Scenario: An empty volume
 
 - **WHEN** the stack is brought up on an empty volume

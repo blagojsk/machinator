@@ -410,6 +410,45 @@ func TestWrongCodesLockTheSecondStep(t *testing.T) {
 	})
 }
 
+// TestEnrolmentOnceTheKeyWasRetired is a hub in wrapped mode that runs on while its data keys go.
+func TestEnrolmentOnceTheKeyWasRetired(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newTFX(t)
+	ann := f.add("ann", false, map[string]model.Role{f.orgA.ID: model.RoleViewer})
+	v := f.viewer(ann, f.orgA, model.RoleViewer)
+	fileKey := make([]byte, 32)
+	if _, err := rand.Read(fileKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.AdoptKeyFile(ctx, fileKey, f.key); err != nil {
+		t.Fatal(err)
+	}
+	wrapped := f.open(t, "")
+	if err := wrapped.UseKeyFiles(ctx, fileKey); err != nil {
+		t.Fatal(err)
+	}
+	svc := f.service(wrapped, false)
+	e, err := svc.StartEnrolment(ctx, v, ann.password)
+	if err != nil {
+		t.Fatalf("StartEnrolment: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, f.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	if _, err := conn.Exec(ctx, `DELETE FROM secrets_keys`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ConfirmEnrolment(ctx, v, "", f.code(e.Secret)); !errors.Is(err, ErrNoSecretsKey) {
+		t.Errorf("ConfirmEnrolment = %v, want ErrNoSecretsKey", err)
+	}
+	if _, err := svc.StartEnrolment(ctx, v, ann.password); !errors.Is(err, ErrNoSecretsKey) {
+		t.Errorf("StartEnrolment = %v, want ErrNoSecretsKey", err)
+	}
+}
+
 func TestEnrolment(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

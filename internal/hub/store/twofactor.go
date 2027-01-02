@@ -142,20 +142,26 @@ func (s *Store) UserByID(ctx context.Context, id string) (model.User, error) {
 
 // StartTOTPEnrolment stores a new, unconfirmed secret for a user, sealed, with
 // the time it was made. It replaces an unconfirmed secret and refuses while a
-// second factor is enabled. Nothing is written without a secrets key.
+// second factor is enabled. Nothing is written without a secrets key, or once it
+// was retired (lockForSealing).
 func (s *Store) StartTOTPEnrolment(ctx context.Context, userID, secret string, now time.Time) error {
 	sealed, err := sealUserSecret(s.secretsKey, userID, secret)
 	if err != nil {
 		return err
 	}
-	const q = `UPDATE users SET totp_secret_ciphertext = $2, totp_started_at = $3
-		WHERE id = $1 AND NOT totp_enabled`
-	tag, err := s.pool.Exec(ctx, q, userID, sealed, stored(now))
-	if err != nil {
-		return fmt.Errorf("store: start enrolment for %q: %w", userID, err)
-	}
-	if tag.RowsAffected() == 1 {
-		return nil
+	var started bool
+	err = s.inTx(ctx, "start second factor", func(tx pgx.Tx) error {
+		if err := s.lockForSealing(ctx, tx, userID); err != nil {
+			return err
+		}
+		const q = `UPDATE users SET totp_secret_ciphertext = $2, totp_started_at = $3
+			WHERE id = $1 AND NOT totp_enabled`
+		tag, err := tx.Exec(ctx, q, userID, sealed, stored(now))
+		started = tag.RowsAffected() == 1
+		return err
+	})
+	if err != nil || started {
+		return err
 	}
 	tf, err := s.TwoFactorOf(ctx, userID)
 	if err != nil {
@@ -165,6 +171,27 @@ func (s *Store) StartTOTPEnrolment(ctx context.Context, userID, secret string, n
 		return ErrTwoFactorEnabled
 	}
 	return fmt.Errorf("store: start enrolment for %q: %w", userID, ErrNotFound)
+}
+
+// lockForSealing locks a user's row and, in wrapped mode, returns ErrNoSecretsKey unless the database then holds an
+// active data key: a hub that runs on after the key was retired still has the old one in memory, and would seal what no
+// later start can open. A retirement locks every user, so the key is read only once the row is ours.
+func (s *Store) lockForSealing(ctx context.Context, tx pgx.Tx, userID string) error {
+	if !s.secretsKey.wrapped() {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
+		return err
+	}
+	var held bool
+	const q = `SELECT EXISTS (SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active')`
+	if err := tx.QueryRow(ctx, q).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return ErrNoSecretsKey
+	}
+	return nil
 }
 
 // TOTPSecret opens a user's stored secret. It is the one read that returns it
@@ -186,29 +213,24 @@ func (s *Store) TOTPSecret(ctx context.Context, userID string) (string, error) {
 // is keep, in one transaction; an empty keep ends them all. It is accepted
 // only for an unconfirmed secret and a step newer than the last one accepted,
 // one row or ErrCodeRefused, so two requests with one code cannot both pass.
-//
-// In wrapped mode it also needs an active data key in the database, or returns ErrNoSecretsKey: a hub that runs on
-// after the key was retired still holds the old one in memory, and would turn on what no later start can open.
+// Nor is it accepted once the key was retired (lockForSealing).
 func (s *Store) ConfirmTOTP(ctx context.Context, userID string, step int64, codes []string, keep string) error {
 	hashes, err := s.hashCodes(codes)
 	if err != nil {
 		return err
 	}
 	return s.inTx(ctx, "confirm second factor", func(tx pgx.Tx) error {
+		if err := s.lockForSealing(ctx, tx, userID); err != nil {
+			return err
+		}
 		const enable = `UPDATE users SET totp_enabled = TRUE, totp_started_at = NULL, totp_last_step = $2,
 			totp_failures = 0, totp_locked_until = NULL
-			WHERE id = $1 AND NOT totp_enabled AND totp_secret_ciphertext IS NOT NULL AND totp_last_step < $2
-				AND (NOT $3 OR EXISTS (SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active'))`
-		tag, err := tx.Exec(ctx, enable, userID, step, s.secretsKey.wrapped())
+			WHERE id = $1 AND NOT totp_enabled AND totp_secret_ciphertext IS NOT NULL AND totp_last_step < $2`
+		tag, err := tx.Exec(ctx, enable, userID, step)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
-			if s.secretsKey.wrapped() {
-				if wrapped, err := s.Wrapped(ctx); err != nil || !wrapped {
-					return errors.Join(err, ErrNoSecretsKey)
-				}
-			}
 			return ErrCodeRefused
 		}
 		if err := replaceCodes(ctx, tx, userID, hashes); err != nil {

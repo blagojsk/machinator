@@ -625,7 +625,14 @@ and cannot rotate.
 1. Make a backup, and keep a copy of the key off the host for as long as that backup.
 2. Stop the hub. One that runs on still holds the key in memory.
 3. `machinator secrets retire`, read the counts, then `machinator secrets retire --discard`. It needs the database
-   alone, and no key.
+   alone, and no key. With the Compose install, steps 2 and 3 are:
+
+   ```bash
+   docker compose -f /opt/machinator/compose.yml stop hub
+   docker compose -f /opt/machinator/compose.yml run --rm hub secrets retire
+   docker compose -f /opt/machinator/compose.yml run --rm hub secrets retire --discard
+   ```
+
 4. Take these five out of the hub's settings, wherever they are set, a systemd drop-in included:
    `MACHINATOR_SECRETS_KEY`, `MACHINATOR_SECRETS_KEY_FILE`, `MACHINATOR_SECRETS_KEY_NEXT_FILE`,
    `MACHINATOR_HUB_SECRETS_ROTATE_EVERY` and `MACHINATOR_HUB_REQUIRE_TWO_FACTOR`. A key file that is still named is
@@ -634,7 +641,8 @@ and cannot rotate.
      once it is gone, and remove its `LoadCredential=` line from the drop-in.
    - **The key is in the `.env` of a Compose install**: empty or delete that one line. The file holds the database
      passwords, so it stays, and stays in the backup. `install.sh hub` makes no new key for it.
-5. Start the hub. `machinator secrets status` says `mode: direct` and `key source: none`.
+5. Start the hub, with `docker compose -f /opt/machinator/compose.yml up -d` in the Compose install, since `start` would
+   keep the old settings. `machinator secrets status` says `mode: direct` and `key source: none`.
 6. Remove the key file last, once a backup has passed without it.
 
 ## Live logs

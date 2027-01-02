@@ -942,6 +942,8 @@ write_hub_env() {
 	# finds none is a hub whose key was retired, or is in a file of its own.
 	if [ -f "$env_dir/.env" ]; then
 		secrets_key=$(sed -n 's/^MACHINATOR_SECRETS_KEY=//p' "$env_dir/.env" | head -n1)
+		[ -n "$secrets_key" ] || echo "$env_dir/.env has no MACHINATOR_SECRETS_KEY and gets none. A hub needs one only" \
+			"for second factors: openssl rand -base64 32" >&2
 	else
 		secrets_key=$(gen_secrets_key)
 	fi

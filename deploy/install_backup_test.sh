@@ -128,11 +128,12 @@ value POSTGRES_HUB_PASSWORD | grep -qxE '[0-9a-f]{32}' || fail "an old .env did 
 sed 's/^\(MACHINATOR_SECRETS_KEY=\).*/\1/' "$env" >"$env.old"
 mv "$env.old" "$env"
 before=$(cat "$env")
-write_env
+write_env 2>"$work/said"
+grep -q 'has no MACHINATOR_SECRETS_KEY' "$work/said" || fail "a re-run without a secrets key does not say so"
 [ "$(cat "$env")" = "$before" ] || fail "a re-run filled in an emptied secrets key or changed another value"
 grep -v '^MACHINATOR_SECRETS_KEY=' "$env" >"$env.old"
 mv "$env.old" "$env"
-write_env
+write_env 2>/dev/null
 [ "$(cat "$env")" = "$before" ] || fail "a re-run made a secrets key for an .env without the line"
 
 calls=$(grep -c '^	write_hub_env "\$dir" "\$version" "\$listen"$' "$here/install.sh")

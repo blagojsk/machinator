@@ -27,10 +27,10 @@ An unconfirmed second factor is cleared and not refused: it protects nobody, and
 
 ## A hub that still runs
 
-The command cannot see one, and the hub holds its keys in memory. In wrapped mode, confirming a second factor
-therefore also asks, in the statement that turns it on, for an active data key in the database. What was begun before
-is cleared, so nothing can be confirmed under a key that is gone. In direct mode a second factor confirmed in between
-is sealed under a key that is going away: the next start without a key refuses and says so, and `user
+The command cannot see one, and the hub holds its keys in memory. In wrapped mode, confirming a second factor and
+beginning one therefore also ask for an active data key in the database, under a lock on the user's row: a retirement
+locks every user, so either it counts what was begun or the user is refused. In direct mode a second factor confirmed in
+between is sealed under a key that is going away: the next start without a key refuses and says so, and `user
 reset-two-factor` repairs it. The README has the hub stopped first. A lock that every hub holds for its lifetime would
 show it, at the price of a connection for each, and not for an older release.
 

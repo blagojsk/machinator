@@ -686,12 +686,12 @@ without a key, the probe of a move to a key file and both kinds of rotation SHAL
 - **WHEN** a hub whose key was retired starts with a new key file
 - **THEN** it adopts the file as a hub with no sealed value does, and a second factor can be enrolled
 
-### Requirement: No second factor is confirmed under a data key that is gone
+### Requirement: No second factor is sealed under a data key that is gone
 
-In wrapped mode, confirming a second factor SHALL turn it on only while `secrets_keys` holds an active data key, decided
-in the same statement, and SHALL otherwise be refused as on a hub without a key.
+In wrapped mode, a second factor SHALL be begun and confirmed only while `secrets_keys` holds an active data key, read
+under the lock on the user's row that a retirement takes too, and SHALL otherwise be refused as on a hub without a key.
 
 #### Scenario: The key is retired under a running hub
-- **WHEN** the data keys are removed while a hub in wrapped mode runs, and a user then starts a second factor and
-  confirms it
-- **THEN** the confirmation is refused, and no user has a second factor on
+- **WHEN** the data keys are removed while a hub in wrapped mode runs, and a user then begins a second factor, or
+  confirms one
+- **THEN** it is refused, no secret is stored, and no user has a second factor on
