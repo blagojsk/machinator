@@ -3,7 +3,7 @@
 // way the CLI wires them and nothing more. It exists because no single
 // package's own tests cross the seams this one is built to cross — a unit
 // failing on a host has to survive a report, a diff, a stored event, a
-// webhook, a restart issued through the API, and a tool call over MCP before
+// webhook, a restart the API refuses, and a tool call over MCP before
 // this package is satisfied, and each of those seams belongs to a different
 // package that otherwise tests it in isolation.
 //

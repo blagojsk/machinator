@@ -6,13 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/backup"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
@@ -56,16 +54,6 @@ const passwordVariable = "MACHINATOR_DATABASE_PASSWORD"
 // Docker actually calls the volume, so the volume survives the stack being
 // renamed and an operator can find it by the id it carries.
 const databaseVolumeKey = "data"
-
-// backupInterval is how often the hub looks for a schedule that has come
-// round. A minute, because a schedule names the minute it should land on and
-// a coarser tick could not honour it.
-const backupInterval = time.Minute
-
-// pruneTimeout bounds one DELETE against a storage target. A prune runs from
-// a ticker with nobody waiting on it, so the bound is there to keep a target
-// that has stopped answering from holding the sweep, not to be generous.
-const pruneTimeout = time.Minute
 
 // NewDatabase is what creating a managed database takes: where it goes, what
 // it runs, and whether it is published on a port of the host.
@@ -820,91 +808,6 @@ func (s *Service) backupStorage(ctx context.Context, org *store.OrgStore, target
 		SecretAccessKey: secret,
 		PathStyle:       target.PathStyle,
 	}, nil
-}
-
-// runDueBackups is the ticker: it queues the schedules that have come round
-// and prunes what is beyond each one's keep. It is the only thing in the hub
-// that deletes a backup, at the target and in the table alike -- the same rule
-// retention follows, and for the same reason.
-func (s *Service) runDueBackups(ctx context.Context) {
-	now := s.now()
-	schedules, err := s.st.Across().BackupSchedulesAcrossOrganizations(ctx)
-	if err != nil {
-		s.log.Error("hub: list backup schedules", "error", err)
-		return
-	}
-	for _, sched := range schedules {
-		org := s.st.Org(sched.OrgID)
-		db, err := org.DatabaseByID(ctx, sched.DatabaseID)
-		if err != nil {
-			s.log.Error("hub: backup schedule database", "schedule", sched.ID, "error", err)
-			continue
-		}
-		if sched.Due(now) {
-			// The mark is taken before the backup is queued and only if
-			// last_run is still what was read: two hubs sweeping the same
-			// minute take one backup between them, not two.
-			if err := org.MarkBackupScheduleRun(ctx, sched.ID, sched.LastRun, now); err != nil {
-				if !errors.Is(err, store.ErrNotFound) {
-					s.log.Error("hub: mark backup schedule", "schedule", sched.ID, "error", err)
-				}
-				continue
-			}
-			s.queueScheduledBackup(ctx, sched, db)
-		}
-		s.pruneBackups(ctx, org, sched, db)
-	}
-}
-
-// queueScheduledBackup records and starts one schedule's backup. It does not
-// go through BackupDatabase: there is no principal here, and the actor is the
-// schedule itself.
-func (s *Service) queueScheduledBackup(ctx context.Context, sched model.BackupSchedule, db model.Database) {
-	row, err := s.st.Org(sched.OrgID).AddBackup(ctx, model.Backup{
-		DatabaseID: db.ID,
-		TargetID:   sched.TargetID,
-		Key:        model.BackupKey(sched.OrgID, db.ID, s.now()),
-		Actor:      ScheduleActor,
-	})
-	if err != nil {
-		s.log.Error("hub: add scheduled backup", "database", db.ID, "error", err)
-		return
-	}
-	s.startBackup(ctx, sched.OrgID, db, row)
-}
-
-// pruneBackups deletes what is past a schedule's keep: the object first, then
-// the row, so a delete that fails at the target leaves the row that still
-// names it rather than an object nothing remembers.
-func (s *Service) pruneBackups(ctx context.Context, org *store.OrgStore, sched model.BackupSchedule, db model.Database) {
-	old, err := org.PrunableBackups(ctx, db.ID, sched.Keep)
-	if err != nil {
-		s.log.Error("hub: prunable backups", "database", db.ID, "error", err)
-		return
-	}
-	if len(old) == 0 {
-		return
-	}
-	// One client for the sweep, and a minute rather than the upload budget
-	// backup.NewClient defaults to: a DELETE that has not answered in that
-	// long is not going to.
-	client := backup.NewClient(&http.Client{Timeout: pruneTimeout}, s.now)
-	for _, b := range old {
-		if b.Status.Restorable() {
-			storage, err := s.backupStorage(ctx, org, b.TargetID)
-			if err != nil {
-				s.log.Error("hub: prune backup storage", "backup", b.ID, "error", err)
-				continue
-			}
-			if err := client.Delete(ctx, storage, b.Key); err != nil {
-				s.log.Error("hub: prune backup object", "backup", b.ID, "key", b.Key, "error", err)
-				continue
-			}
-		}
-		if err := org.DeleteBackup(ctx, b.ID); err != nil {
-			s.log.Error("hub: prune backup", "backup", b.ID, "error", err)
-		}
-	}
 }
 
 // databaseURL reads the password and the host and builds the connection URL.

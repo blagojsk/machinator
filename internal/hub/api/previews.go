@@ -62,7 +62,7 @@ func (a *api) setPreviewSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var req previewSettingsRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
+		a.writeServiceError(w, hub.ErrMonitorOnly)
 		return
 	}
 	settings, err := a.svc.SetPreviewSettings(r.Context(), principalFrom(r.Context()), app.ID, hub.PreviewSettingsUpdate{
@@ -85,7 +85,7 @@ func (a *api) createPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var req previewRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
+		a.writeServiceError(w, hub.ErrMonitorOnly)
 		return
 	}
 	pv, err := a.svc.CreatePreview(r.Context(), principalFrom(r.Context()), hub.PreviewRequest{

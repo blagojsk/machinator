@@ -39,7 +39,7 @@ func (a *api) setEngine(w http.ResponseWriter, r *http.Request) {
 	}
 	var req engineRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
+		a.writeServiceError(w, hub.ErrMonitorOnly)
 		return
 	}
 	target, created, err := a.svc.SetEngine(r.Context(), principalFrom(r.Context()), host, hub.EngineInput{

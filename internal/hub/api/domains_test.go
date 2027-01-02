@@ -10,22 +10,6 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// createDomain drives POST …/domains with h.actToken and returns the decoded
-// row, failing the test on anything but 201.
-func (h *testHub) createDomain(t *testing.T, app model.Application, req map[string]any) model.Domain {
-	t.Helper()
-	resp := h.do("POST", appPath(app, "/domains"), h.actToken, req)
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create domain: status = %d, want %d, body = %s", resp.StatusCode, http.StatusCreated, raw)
-	}
-	var d model.Domain
-	if err := json.Unmarshal([]byte(raw), &d); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw)
-	}
-	return d
-}
-
 // TestListDomainsIsEmptyList checks that an application with no domains
 // answers [] rather than null.
 func TestListDomainsIsEmptyList(t *testing.T) {
@@ -40,43 +24,6 @@ func TestListDomainsIsEmptyList(t *testing.T) {
 	if strings.TrimSpace(raw) != "[]" {
 		t.Fatalf("body = %s, want []", raw)
 	}
-}
-
-// TestCreateDomain checks the 201 contract: the row comes back with the host
-// resolved to its id, tls defaulting to true when the caller leaves it out,
-// and tls false honoured when a caller sets it explicitly. It also checks
-// that the created row shows up in the list right after.
-func TestCreateDomain(t *testing.T) {
-	h := newTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
-
-	created := h.createDomain(t, app, map[string]any{
-		"domain": "shop.example.com", "host": h.host.Name, "port": 8080,
-	})
-	if created.Domain != "shop.example.com" || created.HostID != h.host.ID || created.Port != 8080 {
-		t.Fatalf("created = %+v, want the request resolved against %q", created, h.host.ID)
-	}
-	if !created.TLS {
-		t.Error("tls = false, want true: the request left it out")
-	}
-
-	listRaw := body(t, h.do("GET", appPath(app, "/domains"), h.readToken, nil))
-	var list []model.Domain
-	if err := json.Unmarshal([]byte(listRaw), &list); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, listRaw)
-	}
-	if len(list) != 1 || list[0].ID != created.ID {
-		t.Fatalf("list = %+v, want the one domain just created", list)
-	}
-
-	t.Run("tls false is honoured", func(t *testing.T) {
-		created := h.createDomain(t, app, map[string]any{
-			"domain": "internal.shop.example.com", "host": h.host.Name, "port": 9090, "tls": false,
-		})
-		if created.TLS {
-			t.Error("tls = true, want false: the request set it explicitly")
-		}
-	})
 }
 
 // TestCreateDomainForbiddenAndUnauthorized checks the two credential
@@ -100,32 +47,6 @@ func TestCreateDomainForbiddenAndUnauthorized(t *testing.T) {
 	defer resp2.Body.Close()
 	if resp2.StatusCode != http.StatusUnauthorized {
 		t.Errorf("no bearer: status = %d, want %d", resp2.StatusCode, http.StatusUnauthorized)
-	}
-}
-
-// TestDeleteDomain checks DELETE …/domains/{id}, both by the row's id and by
-// the domain itself, and that the application is left with none afterwards.
-func TestDeleteDomain(t *testing.T) {
-	h := newTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
-
-	byID := h.createDomain(t, app, map[string]any{"domain": "shop.example.com", "host": h.host.Name, "port": 8080})
-	resp := h.do("DELETE", appPath(app, "/domains/"+byID.ID), h.actToken, nil)
-	if resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete by id: status = %d, want %d", resp.StatusCode, http.StatusNoContent)
-	}
-	resp.Body.Close()
-
-	byName := h.createDomain(t, app, map[string]any{"domain": "shop2.example.com", "host": h.host.Name, "port": 8080})
-	resp2 := h.do("DELETE", appPath(app, "/domains/"+byName.Domain), h.actToken, nil)
-	if resp2.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete by domain: status = %d, want %d", resp2.StatusCode, http.StatusNoContent)
-	}
-	resp2.Body.Close()
-
-	listRaw := body(t, h.do("GET", appPath(app, "/domains"), h.readToken, nil))
-	if strings.TrimSpace(listRaw) != "[]" {
-		t.Fatalf("domains after deleting both = %s, want []", listRaw)
 	}
 }
 
@@ -208,42 +129,6 @@ func TestProxyState(t *testing.T) {
 	}
 }
 
-// TestSetProxy drives POST /api/hosts/{host}/proxy on and then off, checking
-// that each answers 200 with the state as it now reads. The host is never
-// brought online: Service configures a proxy on a detached goroutine, so the
-// handler answers before that goroutine has run and this never waits on it.
-func TestSetProxy(t *testing.T) {
-	h := newTestHub(t)
-
-	resp := h.do("POST", "/api/hosts/"+h.host.Name+"/proxy", h.actToken, map[string]any{
-		"enabled": true, "email": "ops@example.com",
-	})
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("enable: status = %d, want %d, body = %s", resp.StatusCode, http.StatusOK, raw)
-	}
-	var state model.ProxyState
-	if err := json.Unmarshal([]byte(raw), &state); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw)
-	}
-	if !state.Enabled || state.Email != "ops@example.com" {
-		t.Fatalf("state = %+v, want it enabled with the email given", state)
-	}
-
-	resp2 := h.do("POST", "/api/hosts/"+h.host.Name+"/proxy", h.actToken, map[string]any{"enabled": false})
-	raw2 := body(t, resp2)
-	if resp2.StatusCode != http.StatusOK {
-		t.Fatalf("disable: status = %d, want %d, body = %s", resp2.StatusCode, http.StatusOK, raw2)
-	}
-	var state2 model.ProxyState
-	if err := json.Unmarshal([]byte(raw2), &state2); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw2)
-	}
-	if state2.Enabled {
-		t.Error("state.Enabled is true after disabling")
-	}
-}
-
 // TestSetProxyForbidden checks that a read-only token cannot turn a proxy on.
 func TestSetProxyForbidden(t *testing.T) {
 	h := newTestHub(t)
@@ -253,65 +138,6 @@ func TestSetProxyForbidden(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusForbidden, msg)
 	}
-}
-
-// TestWildcard checks GET and POST /api/hosts/{host}/wildcard: a host with
-// none reads back empty, setting one round-trips through both verbs, and
-// clearing it with an empty domain does too.
-func TestWildcard(t *testing.T) {
-	h := newTestHub(t)
-
-	resp := h.do("GET", "/api/hosts/"+h.host.Name+"/wildcard", h.readToken, nil)
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusOK, raw)
-	}
-	if strings.TrimSpace(raw) != `{"domain":""}` {
-		t.Fatalf("body = %s, want an empty domain for a host nobody set one on", raw)
-	}
-
-	resp = h.do("POST", "/api/hosts/"+h.host.Name+"/wildcard", h.actToken, map[string]any{
-		"domain": "apps.web-1.example.com",
-	})
-	raw = body(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("set: status = %d, want %d, body = %s", resp.StatusCode, http.StatusOK, raw)
-	}
-	var got struct {
-		Domain string `json:"domain"`
-	}
-	if err := json.Unmarshal([]byte(raw), &got); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw)
-	}
-	if got.Domain != "apps.web-1.example.com" {
-		t.Fatalf("domain = %q, want %q", got.Domain, "apps.web-1.example.com")
-	}
-
-	getResp := h.do("GET", "/api/hosts/"+h.host.Name+"/wildcard", h.readToken, nil)
-	getRaw := body(t, getResp)
-	if !strings.Contains(getRaw, "apps.web-1.example.com") {
-		t.Fatalf("GET after set = %s, want it to carry the domain just set", getRaw)
-	}
-
-	t.Run("clearing it stores empty", func(t *testing.T) {
-		resp := h.do("POST", "/api/hosts/"+h.host.Name+"/wildcard", h.actToken, map[string]any{"domain": ""})
-		raw := body(t, resp)
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusOK, raw)
-		}
-		if strings.TrimSpace(raw) != `{"domain":""}` {
-			t.Errorf("body = %s, want an empty domain after clearing", raw)
-		}
-	})
-
-	t.Run("not a hostname is a 400", func(t *testing.T) {
-		resp := h.do("POST", "/api/hosts/"+h.host.Name+"/wildcard", h.actToken, map[string]any{
-			"domain": "not a hostname",
-		})
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-		}
-	})
 }
 
 // TestSetWildcardForbidden checks that a read-only token cannot set a host's

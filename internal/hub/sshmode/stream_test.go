@@ -72,7 +72,7 @@ func TestPollerStreamsUnitLogs(t *testing.T) {
 
 // TestPollerStreamDoesNotHoldTheQueue covers the one thing a follow must not
 // do: a tail runs for minutes, and holding this host's single command loop
-// for that would stop every restart on it until the last browser tab closed.
+// for that would stop every other log read on it until the last browser tab closed.
 func TestPollerStreamDoesNotHoldTheQueue(t *testing.T) {
 	st, _, org := storetest.OrgFixture(t)
 	svc := hub.New(st, hub.Config{CommandTimeout: settle}, nil)
@@ -96,16 +96,16 @@ func TestPollerStreamDoesNotHoldTheQueue(t *testing.T) {
 		t.Fatalf("WatchStream: %v", err)
 	}
 	defer watch.Close()
-	// Wait until the follow is actually running, so the restart below is
+	// Wait until the follow is actually running, so the logs below are
 	// asked for while it holds a session open.
 	waitChunk(t, watch, id)
 
-	res, err := svc.RestartUnit(ctx, principal, host, "nginx.service")
+	res, err := svc.UnitLogs(ctx, host, "nginx.service", hub.LogQuery{Lines: 10})
 	if err != nil {
-		t.Fatalf("RestartUnit while a tail was running: %v", err)
+		t.Fatalf("UnitLogs while a tail was running: %v", err)
 	}
 	if !res.OK {
-		t.Errorf("restart result = %+v, want it to have run", res)
+		t.Errorf("logs = %+v, want them read", res)
 	}
 }
 

@@ -143,6 +143,8 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		// told only "forbidden" would look for a scope that does not exist,
 		// so this answers with the sentence Service wrote.
 		writeError(w, http.StatusForbidden, err.Error())
+	case errors.Is(err, hub.ErrMonitorOnly):
+		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, hub.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden")
 	case errors.Is(err, store.ErrNotFound):

@@ -92,15 +92,6 @@ func (f *fakeTunnelProvider) DeleteTunnel(_ context.Context, id string) error {
 	return nil
 }
 
-// snapshot reads every counter under the same lock every method above writes
-// under, so a test's assertion is never racing the goroutine that changed
-// them last.
-func (f *fakeTunnelProvider) snapshot() tunnelProviderCalls {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls
-}
-
 // tunnelsTestHub is a running API server wired to the fake provider above:
 // newTestHub's own server has no TunnelProviders configured and would reach
 // a real Cloudflare account for every attach.
@@ -123,25 +114,6 @@ func newTunnelsTestHub(t *testing.T) *tunnelsTestHub {
 	})
 	installSecretsKey(t, h.st)
 	return &tunnelsTestHub{testHub: h, provider: provider}
-}
-
-// addRelay adds a second host in the same organization as h.host, with its
-// proxy turned on -- the one precondition AttachRelay checks beyond the pair
-// not being the same host. The host is never brought online: enabling a
-// proxy configures it on a detached goroutine exactly as attaching a tunnel
-// does, so this never waits on one either.
-func (h *tunnelsTestHub) addRelay(t *testing.T, name string) model.Host {
-	t.Helper()
-	relay, _, err := h.org.AddHost(context.Background(), name)
-	if err != nil {
-		t.Fatalf("AddHost(%s): %v", name, err)
-	}
-	resp := h.do("POST", "/api/hosts/"+name+"/proxy", h.actToken, map[string]any{"enabled": true})
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("enable proxy on %s: status = %d, body = %s", name, resp.StatusCode, body(t, resp))
-	}
-	resp.Body.Close()
-	return relay
 }
 
 // cloudflareCredentialBody is the request body every test that adds a
@@ -263,11 +235,9 @@ func TestDeleteTunnelCredentialInUse(t *testing.T) {
 	cred := decode[model.TunnelCredential](t,
 		h.do("POST", "/api/tunnel-credentials", h.actToken, cloudflareCredentialBody("cf-inuse")))
 
-	attachResp := h.do("POST", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, map[string]string{"credential": cred.ID})
-	if attachResp.StatusCode != http.StatusOK {
-		t.Fatalf("attach: status = %d, want %d, body = %s", attachResp.StatusCode, http.StatusOK, body(t, attachResp))
+	if err := h.org.SetHostTunnel(t.Context(), h.host.ID, cred.ID, "web-1.example.com", "cf-1"); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
 	}
-	attachResp.Body.Close()
 
 	blocked := h.do("DELETE", "/api/tunnel-credentials/"+cred.ID, h.actToken, nil)
 	msg := errorMessage(t, blocked)
@@ -275,11 +245,9 @@ func TestDeleteTunnelCredentialInUse(t *testing.T) {
 		t.Fatalf("delete while in use: status = %d, want %d, message = %q", blocked.StatusCode, http.StatusBadRequest, msg)
 	}
 
-	detachResp := h.do("DELETE", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, nil)
-	if detachResp.StatusCode != http.StatusNoContent {
-		t.Fatalf("detach: status = %d, want %d, body = %s", detachResp.StatusCode, http.StatusNoContent, body(t, detachResp))
+	if err := h.org.SetHostTunnel(t.Context(), h.host.ID, "", "", ""); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
 	}
-	detachResp.Body.Close()
 
 	freed := h.do("DELETE", "/api/tunnel-credentials/"+cred.ID, h.actToken, nil)
 	if freed.StatusCode != http.StatusNoContent {
@@ -311,154 +279,6 @@ func TestGetTunnelNoTunnel(t *testing.T) {
 	if !strings.Contains(raw, `"hostnames":[]`) {
 		t.Errorf("body = %s, want hostnames encoded as [] rather than omitted or null", raw)
 	}
-}
-
-// TestAttachCloudflareTunnel drives POST /api/hosts/{host}/tunnel with a
-// Cloudflare credential: the state comes back attached, and the fake
-// provider recorded exactly the calls AttachTunnel makes inside the
-// request -- a create, an ingress write and a DNS write -- before the
-// handler ever answers.
-func TestAttachCloudflareTunnel(t *testing.T) {
-	h := newTunnelsTestHub(t)
-	cred := decode[model.TunnelCredential](t,
-		h.do("POST", "/api/tunnel-credentials", h.actToken, cloudflareCredentialBody("cf-1")))
-
-	resp := h.do("POST", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, map[string]string{"credential": cred.Name})
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusOK, raw)
-	}
-	var state model.TunnelState
-	if err := json.Unmarshal([]byte(raw), &state); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw)
-	}
-	if !state.Attached || state.Provider != model.CloudflareTunnel || state.CredentialName != "cf-1" {
-		t.Fatalf("state = %+v, want it attached through cf-1", state)
-	}
-
-	if calls := h.provider.snapshot(); calls.Created != 1 || calls.Ingress != 1 || calls.DNS != 1 {
-		t.Fatalf("provider calls = %+v, want one create, one ingress write and one DNS write", calls)
-	}
-
-	got := decode[model.TunnelState](t, h.do("GET", "/api/hosts/"+h.host.Name+"/tunnel", h.readToken, nil))
-	if !got.Attached || got.CredentialID != cred.ID {
-		t.Fatalf("get after attach = %+v, want it attached through %q", got, cred.ID)
-	}
-}
-
-// TestAttachRelayTunnel drives POST /api/hosts/{host}/tunnel naming another
-// host as the relay: the state comes back attached through it by name, and
-// a relay whose proxy is off is refused rather than reporting success for
-// an arrangement that would serve nothing.
-func TestAttachRelayTunnel(t *testing.T) {
-	h := newTunnelsTestHub(t)
-
-	t.Run("a relay with no proxy is refused", func(t *testing.T) {
-		off, _, err := h.org.AddHost(context.Background(), "relay-off")
-		if err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		resp := h.do("POST", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, map[string]string{"relay": off.Name})
-		msg := errorMessage(t, resp)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-		}
-	})
-
-	relay := h.addRelay(t, "relay-1")
-
-	resp := h.do("POST", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, map[string]string{"relay": relay.Name})
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusOK, raw)
-	}
-	var state model.TunnelState
-	if err := json.Unmarshal([]byte(raw), &state); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw)
-	}
-	if !state.Attached || state.Provider != model.RelayTunnel || state.RelayHostName != "relay-1" {
-		t.Fatalf("state = %+v, want it attached through relay-1", state)
-	}
-	if state.RelaySocket != model.RelaySocketPath(h.host.ID) {
-		t.Errorf("relay socket = %q, want %q", state.RelaySocket, model.RelaySocketPath(h.host.ID))
-	}
-
-	// A relay is a second machinator host, not a provider account: the fake
-	// Cloudflare client is never reached for this attach.
-	if calls := h.provider.snapshot(); calls.Created != 0 || calls.Ingress != 0 || calls.DNS != 0 {
-		t.Errorf("provider calls = %+v, want none for a relay attach", calls)
-	}
-}
-
-// TestSetTunnelBodyValidation checks that a body naming both a credential
-// and a relay, or naming neither, is refused before Service is asked
-// anything -- a host is reached one way at a time.
-func TestSetTunnelBodyValidation(t *testing.T) {
-	h := newTunnelsTestHub(t)
-	cred := decode[model.TunnelCredential](t,
-		h.do("POST", "/api/tunnel-credentials", h.actToken, cloudflareCredentialBody("cf-both")))
-	relay := h.addRelay(t, "relay-both")
-
-	tests := []struct {
-		name string
-		body map[string]string
-	}{
-		{"both", map[string]string{"credential": cred.Name, "relay": relay.Name}},
-		{"neither", map[string]string{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resp := h.do("POST", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, tt.body)
-			msg := errorMessage(t, resp)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-			}
-		})
-	}
-}
-
-// TestDetachTunnel checks that DELETE takes a tunnel down, at the provider
-// and on the host, and that GET reflects it afterwards -- and that
-// detaching a host with no tunnel to begin with is refused rather than
-// answered with a 204 that lied.
-func TestDetachTunnel(t *testing.T) {
-	h := newTunnelsTestHub(t)
-
-	noTunnel := h.do("DELETE", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, nil)
-	if noTunnel.StatusCode != http.StatusBadRequest {
-		t.Fatalf("detach with no tunnel: status = %d, want %d, body = %s",
-			noTunnel.StatusCode, http.StatusBadRequest, body(t, noTunnel))
-	}
-	noTunnel.Body.Close()
-
-	cred := decode[model.TunnelCredential](t,
-		h.do("POST", "/api/tunnel-credentials", h.actToken, cloudflareCredentialBody("cf-detach")))
-	attach := h.do("POST", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, map[string]string{"credential": cred.ID})
-	if attach.StatusCode != http.StatusOK {
-		t.Fatalf("attach: status = %d, body = %s", attach.StatusCode, body(t, attach))
-	}
-	attach.Body.Close()
-
-	detach := h.do("DELETE", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, nil)
-	if detach.StatusCode != http.StatusNoContent {
-		t.Fatalf("detach: status = %d, want %d, body = %s", detach.StatusCode, http.StatusNoContent, body(t, detach))
-	}
-	detach.Body.Close()
-
-	if calls := h.provider.snapshot(); calls.DeletedDNS != 1 || calls.DeletedTunnel != 1 {
-		t.Errorf("provider calls after detach = %+v, want one DNS delete and one tunnel delete", calls)
-	}
-
-	after := decode[model.TunnelState](t, h.do("GET", "/api/hosts/"+h.host.Name+"/tunnel", h.readToken, nil))
-	if after.Attached {
-		t.Fatalf("after detach = %+v, want it not attached", after)
-	}
-
-	again := h.do("DELETE", "/api/hosts/"+h.host.Name+"/tunnel", h.actToken, nil)
-	if again.StatusCode != http.StatusBadRequest {
-		t.Fatalf("detach again: status = %d, want %d, body = %s", again.StatusCode, http.StatusBadRequest, body(t, again))
-	}
-	again.Body.Close()
 }
 
 // TestTunnelRequiresActScope checks that every act-scoped tunnel endpoint

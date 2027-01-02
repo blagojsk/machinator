@@ -136,8 +136,14 @@ func Rows(t *testing.T, st *store.Store) map[string]string {
 	if !ok {
 		t.Fatal("storetest: Rows on a store that Open did not return")
 	}
+	return RowsAt(t, dsn.(string))
+}
+
+// RowsAt is Rows for a database that DSN made.
+func RowsAt(t *testing.T, dsn string) map[string]string {
+	t.Helper()
 	ctx := context.Background()
-	conn, err := pgx.Connect(ctx, dsn.(string))
+	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatalf("storetest: connect: %v", err)
 	}

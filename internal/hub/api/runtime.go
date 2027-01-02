@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -76,7 +77,7 @@ func (a *api) createApplicationTask(w http.ResponseWriter, r *http.Request) {
 	}
 	var req taskRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
+		a.writeServiceError(w, hub.ErrMonitorOnly)
 		return
 	}
 	// A task nobody said anything about is enabled: the point of writing one

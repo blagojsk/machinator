@@ -100,7 +100,7 @@ func (a *api) listCloudServers(w http.ResponseWriter, r *http.Request) {
 func (a *api) createCloudServer(w http.ResponseWriter, r *http.Request) {
 	var req cloudServerRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
+		a.writeServiceError(w, hub.ErrMonitorOnly)
 		return
 	}
 	created, err := a.svc.ProvisionServer(r.Context(), principalFrom(r.Context()), hub.ProvisionRequest{

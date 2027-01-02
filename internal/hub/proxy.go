@@ -388,30 +388,6 @@ func (s *Service) reconfigureProxy(ctx context.Context, host model.Host) {
 	s.configureProxy(ctx, host.OrgID, host.ID)
 }
 
-// reconfigureAffectedHosts sends every host among domains its route set
-// again, once per host. It exists for the delete paths a domain row never
-// goes through RemoveDomain for: deleting an application, an environment or
-// a project takes its domains with it through the foreign key alone, and
-// without this call a host that was serving one of them would keep doing so
-// indefinitely -- the next real change to that host being the only thing
-// that would otherwise tell it. A host RemoveDomain itself could not resolve
-// is skipped exactly as RemoveDomain skips it: the row is gone either way.
-func (s *Service) reconfigureAffectedHosts(ctx context.Context, p model.Principal, domains []model.Domain) {
-	seen := make(map[string]bool, len(domains))
-	for _, d := range domains {
-		if seen[d.HostID] {
-			continue
-		}
-		seen[d.HostID] = true
-		host, err := s.org(p).HostByID(ctx, d.HostID)
-		if err != nil {
-			continue
-		}
-		s.reconfigureProxy(ctx, host)
-		s.reconfigureTunnel(ctx, p, host)
-	}
-}
-
 // ensureInstantDomain gives app its instant address on host, idempotent: a
 // second call after the first already wrote the row changes nothing. It runs
 // from finishDeployment, the same place a successful deploy resends the

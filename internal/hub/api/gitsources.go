@@ -1,7 +1,6 @@
 package api
 
 import (
-	"io"
 	"net/http"
 
 	"github.com/blagojsk/machinator/internal/hub"
@@ -93,28 +92,7 @@ func (a *api) deleteGitSource(w http.ResponseWriter, r *http.Request) {
 // mount that keeps it outside the API's own IP allowlist.
 const GitHubHookPath = HookPath + "github/"
 
-// githubHook handles POST /api/hooks/github/{source}. It carries no bearer
-// token: the credential is the X-Hub-Signature-256 over the body, under the
-// git source's own webhook secret, which is why this endpoint sits outside
-// the allowlist exactly as /api/agent/* and the application hook do.
-//
-// Every refusal is 404 -- an unknown source, a missing signature, a wrong one
-// -- so the endpoint cannot be used to find out what a hub holds. A push that
-// matches no application answers 202 with an empty list: a monorepo pushing a
-// directory this hub does not deploy is the ordinary case, not an error.
+// githubHook handles POST /api/hooks/github/{source}, and answers every request alike, as deployHook does.
 func (a *api) githubHook(w http.ResponseWriter, r *http.Request) {
-	// The raw bytes, before any decoding: the signature is over exactly what
-	// was sent, and re-encoding a parsed body would sign something else.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
-	rows, err := a.svc.GitHubHookDeploy(r.Context(), r.PathValue("source"),
-		r.Header.Get("X-GitHub-Event"), r.Header.Get(hub.HookSignatureHeader()), body)
-	if err != nil {
-		a.writeServiceError(w, err)
-		return
-	}
-	writeList(w, http.StatusAccepted, rows)
+	a.writeServiceError(w, hub.ErrMonitorOnly)
 }

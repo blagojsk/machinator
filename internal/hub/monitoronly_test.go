@@ -50,13 +50,6 @@ type actFixture struct {
 
 func newActFixture(t *testing.T) *actFixture {
 	t.Helper()
-	ctx := context.Background()
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	providers := &atomic.Int32{}
 	a := &actFixture{providers: providers}
 	a.fixture = newFixture(t, func(c *Config) {
@@ -71,77 +64,11 @@ func newActFixture(t *testing.T) *actFixture {
 			return newFakeCloudProvider(), nil
 		}
 	})
-	must(a.st.UseSecretsKey(testSecretsKey(t)))
 	a.actor = a.principal("operator")
-	a.host, a.relay = a.online(t, "web-1"), a.online(t, "edge-1")
-
-	var err error
-	a.project, err = a.org.AddProject(ctx, "shop", "")
-	must(err)
-	a.env, err = a.org.EnvironmentByName(ctx, a.project.ID, "production")
-	must(err)
-	a.app, err = a.org.AddApplication(ctx, model.Application{
-		ProjectID: a.project.ID, EnvironmentID: a.env.ID, Name: "storefront", Kind: model.KindCompose,
-		Source: model.SourceOf(model.KindCompose, "https://example.test/acme/shop.git"), Hosts: []string{a.host.ID},
-	})
-	must(err)
-	a.task, err = a.org.AddApplicationTask(ctx, model.ApplicationTask{
-		ApplicationID: a.app.ID, Name: "nightly", Argv: []string{"true"}, Schedule: "every 1h", Enabled: true,
-	})
-	must(err)
-	a.domain, err = a.org.SetDomain(ctx, model.Domain{
-		ApplicationID: a.app.ID, HostID: a.host.ID, Domain: "shop.example.test", Port: 8080,
-	})
-	must(err)
-	a.db, err = a.org.AddDatabase(ctx, model.Database{
-		ProjectID: a.project.ID, EnvironmentID: a.env.ID, HostID: a.host.ID, Name: "shop",
-		Engine: model.EngineRedis, Version: "7",
-	}, "pw")
-	must(err)
-	a.target, err = a.AddStorageTarget(ctx, a.actor, model.StorageTarget{
-		Name: "offsite", Endpoint: "https://s3.example.test", Region: "eu", Bucket: "b", AccessKeyID: "AKIAEXAMPLE",
-	}, "secret")
-	must(err)
-	a.backup, err = a.org.AddBackup(ctx, model.Backup{
-		DatabaseID: a.db.ID, TargetID: a.target.ID, Key: "k", Actor: "operator",
-	})
-	must(err)
-	a.backup.Status = model.BackupSucceeded
-	a.tunnel, err = a.org.AddTunnelCredential(ctx, model.CloudflareTunnel, "edge",
-		model.TunnelCredentialConfig{}, "", "")
-	must(err)
-	must(a.org.SetHostTunnel(ctx, a.host.ID, a.tunnel.ID, "web-1.example.test", "cf-1"))
-	must(a.org.SetHostProxy(ctx, a.relay.ID, true, "ops@example.test"))
-	a.host, err = a.org.HostByID(ctx, a.host.ID)
-	must(err)
-	a.relay, err = a.org.HostByID(ctx, a.relay.ID)
-	must(err)
-	cred, err := a.AddCloudCredential(ctx, a.actor, model.Hetzner, "prod", "token")
-	must(err)
-	a.server, err = a.org.AddCloudServer(ctx, model.CloudServer{
-		CredentialID: cred.ID, Provider: model.Hetzner, ProviderID: "srv-1", Name: "web-2", Region: "r", Size: "s",
-		Image: "i", Status: model.CloudServerRunning, HostID: a.relay.ID,
-	})
-	must(err)
-	a.runbook, err = a.org.AddRunbook(ctx, model.Runbook{
-		Name: "deploy", Steps: []model.RunbookStep{{Kind: model.StepDeployApplication, Application: a.app.ID}},
-	})
-	must(err)
-	a.run, err = a.org.AddRunbookRun(ctx, a.runbook.ID, "operator", "")
-	must(err)
-	a.preview, _, err = a.org.CreatePreview(ctx, store.NewPreview{
-		Application: model.Application{
-			ProjectID: a.project.ID, EnvironmentID: a.env.ID, Name: "storefront-x", Kind: model.KindCompose,
-			Source: a.app.Source, Hosts: []string{a.host.ID},
-		},
-		BaseApplicationID: a.app.ID, Kind: model.PreviewBranch, Label: "x", Ref: "x", MaxCount: 5,
-	})
-	must(err)
-	rows, err := a.org.AddDeployments(ctx, model.Deployment{
-		ApplicationID: a.app.ID, Kind: model.DeployKind, Actor: "operator",
-	}, []string{a.host.ID})
-	must(err)
-	a.deployed = rows[0]
+	s := storetest.ActTargets(t, a.st, a.org, a.online(t, "web-1"), a.online(t, "edge-1"))
+	a.host, a.relay, a.project, a.env, a.app, a.task = s.Host, s.Relay, s.Project, s.Env, s.App, s.Task
+	a.domain, a.db, a.target, a.backup, a.tunnel = s.Domain, s.Database, s.Storage, s.Backup, s.Tunnel
+	a.server, a.runbook, a.run, a.preview, a.deployed = s.Server, s.Runbook, s.Run, s.Preview, s.Deployed
 	a.events.take()
 	return a
 }
@@ -483,5 +410,121 @@ func TestOnlyTheBrokerMakesACommand(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// runOnce runs the hub's loops for as long as what it does when it starts takes.
+func (f *fixture) runOnce(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := f.Run(ctx); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestStartFailsWhatWasUnderWayAndActsOnNothing(t *testing.T) {
+	ctx := context.Background()
+	a := newActFixture(t)
+	running, err := a.org.AddDeployments(ctx, model.Deployment{
+		ApplicationID: a.app.ID, Kind: model.DeployKind, Actor: "operator",
+	}, []string{a.host.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.org.ClaimDeployment(ctx, running[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	approved, err := a.org.AddRunbookRun(ctx, a.runbook.ID, "operator", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := a.org.AddRunbookRun(ctx, a.runbook.ID, "operator", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.org.ClaimRunbookRun(ctx, started.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.runOnce(t)
+
+	for _, id := range []string{a.deployed.ID, running[0].ID} {
+		if d, err := a.org.DeploymentByID(ctx, id); err != nil || d.Status != model.DeploymentFailed {
+			t.Errorf("deployment %s is %s, %v; want failed", id, d.Status, err)
+		}
+	}
+	for id, want := range map[string]model.RunStatus{
+		approved.ID: model.RunFailed, started.ID: model.RunFailed, a.run.ID: model.RunPendingApproval,
+	} {
+		if run, err := a.org.RunbookRunByID(ctx, id); err != nil || run.Status != want {
+			t.Errorf("run %s is %s, %v; want %s", id, run.Status, err, want)
+		}
+	}
+	kinds := map[string]int{}
+	for _, e := range a.events.take() {
+		kinds[e.Kind]++
+	}
+	if want := map[string]int{model.EventDeployFailed: 2, model.EventRunbookFailed: 2}; !maps.Equal(kinds, want) {
+		t.Errorf("wrote the events %v, want %v", kinds, want)
+	}
+
+	if _, err := a.org.AddCleanupSchedule(ctx, model.CleanupSchedule{
+		HostID: a.host.ID, Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 1, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.org.SetBackupSchedule(ctx, model.BackupSchedule{
+		DatabaseID: a.db.ID, TargetID: a.target.ID, EveryHours: 1, Keep: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.providers.Store(0)
+	before := storetest.Rows(t, a.st)
+	a.runOnce(t)
+	a.untouched(t, before)
+}
+
+func TestAReportConfiguresNoEngine(t *testing.T) {
+	a := newActFixture(t)
+	if _, _, err := a.org.SetEngineTarget(context.Background(), store.EngineTargetInput{
+		HostID: a.host.ID, Kind: model.EngineKindNginx, Name: "nginx", URL: "http://127.0.0.1/status",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if cmds := a.ingest(t, a.host, report()); len(cmds) != 0 {
+		t.Errorf("the report was answered with %s", cmds[0].Kind)
+	}
+	if err := a.RemoveEngine(context.Background(), a.actor, a.host, "nginx"); err != nil {
+		t.Errorf("RemoveEngine: %v", err)
+	}
+	if cmds := a.ingest(t, a.host, report()); len(cmds) != 0 {
+		t.Errorf("the removal queued %s", cmds[0].Kind)
+	}
+}
+
+func TestRemovingARecordReachesNothing(t *testing.T) {
+	ctx := context.Background()
+	for name, remove := range map[string]func(*actFixture) error{
+		"application": func(a *actFixture) error { return a.DeleteApplication(ctx, a.actor, a.app.ID) },
+		"environment": func(a *actFixture) error { return a.DeleteEnvironment(ctx, a.actor, a.env.ID) },
+		"project":     func(a *actFixture) error { return a.DeleteProject(ctx, a.actor, a.project.ID) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newActFixture(t)
+			storetest.Exec(t, a.st, `DELETE FROM previews`)
+			storetest.Exec(t, a.st, `DELETE FROM databases`)
+			if err := remove(a); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.org.ApplicationByID(ctx, a.app.ID); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("the application is still there: %v", err)
+			}
+			if n := a.providers.Load(); n != 0 {
+				t.Errorf("reached a provider %d times", n)
+			}
+			if cmds := a.drain(a.host.ID); len(cmds) != 0 {
+				t.Errorf("queued %s", cmds[0].Kind)
+			}
+		})
 	}
 }

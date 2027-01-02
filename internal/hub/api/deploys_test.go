@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -73,81 +72,6 @@ func hookSign(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// doHook posts rawBody to the deploy webhook with signature in
-// X-Hub-Signature-256, and no Authorization header at all -- the endpoint's
-// credential is the signature over the body, never a bearer token.
-func (h *testHub) doHook(applicationID, signature string, rawBody []byte) *http.Response {
-	h.t.Helper()
-	req, err := http.NewRequest(http.MethodPost, h.server.URL+"/api/hooks/"+applicationID, bytes.NewReader(rawBody))
-	if err != nil {
-		h.t.Fatalf("NewRequest: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if signature != "" {
-		req.Header.Set("X-Hub-Signature-256", signature)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		h.t.Fatalf("POST hook: %v", err)
-	}
-	return resp
-}
-
-// TestDeployApplication checks the 202 contract: one queued row per host,
-// sharing a number, naming the token as actor -- and that the shape carries
-// every key model.Deployment promises, decoded both as the typed struct and
-// as a plain map, since a key it gains is never one it may lose.
-func TestDeployApplication(t *testing.T) {
-	h := newDeployTestHub(t)
-	ctx := context.Background()
-	host2, _, err := h.org.AddHost(ctx, "web-2")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name, host2.Name})
-
-	resp := h.do("POST", appPath(app, "/deploy"), h.actToken, nil)
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("deploy: status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, raw)
-	}
-
-	var rows []model.Deployment
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		t.Fatalf("unmarshal: %v (%s)", err, raw)
-	}
-	if len(rows) != 2 {
-		t.Fatalf("deploy returned %d rows, want one per host: %s", len(rows), raw)
-	}
-	for _, d := range rows {
-		if d.Status != model.DeploymentQueued {
-			t.Errorf("status = %q, want %q", d.Status, model.DeploymentQueued)
-		}
-		if d.Number != rows[0].Number {
-			t.Errorf("numbers = %d and %d, want one shared", rows[0].Number, d.Number)
-		}
-		if d.Kind != model.DeployKind {
-			t.Errorf("kind = %q, want %q", d.Kind, model.DeployKind)
-		}
-		if d.Actor != "actor" {
-			t.Errorf("actor = %q, want the token's own name", d.Actor)
-		}
-		if d.ApplicationID != app.ID {
-			t.Errorf("application_id = %q, want %q", d.ApplicationID, app.ID)
-		}
-	}
-
-	var maps []map[string]any
-	if err := json.Unmarshal([]byte(raw), &maps); err != nil {
-		t.Fatalf("unmarshal into maps: %v", err)
-	}
-	for _, key := range []string{"image_set", "log", "commit", "rollback_of"} {
-		if _, ok := maps[0][key]; !ok {
-			t.Errorf("deploy response is missing key %q: %v", key, maps[0])
-		}
-	}
-}
-
 // TestDeployApplicationForbidden checks that a read-only token is refused
 // with the same 403 every act endpoint refuses with.
 func TestDeployApplicationForbidden(t *testing.T) {
@@ -164,41 +88,6 @@ func TestDeployApplicationForbidden(t *testing.T) {
 	}
 }
 
-// TestDeployApplicationNoHosts checks that an application on no hosts
-// refuses with 400 and ErrNoHosts' own sentence, not a 500 or a silent
-// no-op.
-func TestDeployApplicationNoHosts(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, _, app := h.createApp(t, "shop", nil)
-
-	resp := h.do("POST", appPath(app, "/deploy"), h.actToken, nil)
-	msg := errorMessage(t, resp)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-	}
-	if !strings.Contains(msg, hub.ErrNoHosts.Error()) {
-		t.Errorf("error = %q, want it to contain %q", msg, hub.ErrNoHosts.Error())
-	}
-}
-
-// TestRollbackNothingToRollBackTo checks the 400 refusal for an application
-// that has never deployed, and that leaving the body out entirely -- rather
-// than sending {} -- never reaches decodeJSON as a failure: rollbackApplication
-// only decodes when the request carries a body at all.
-func TestRollbackNothingToRollBackTo(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
-
-	resp := h.do("POST", appPath(app, "/rollback"), h.actToken, nil)
-	msg := errorMessage(t, resp)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-	}
-	if !strings.Contains(msg, hub.ErrNothingToRollBackTo.Error()) {
-		t.Errorf("error = %q, want it to contain %q", msg, hub.ErrNothingToRollBackTo.Error())
-	}
-}
-
 // TestListDeployments checks that an application with nothing queued lists
 // as [] rather than null, that a deploy's rows show up in the same list,
 // and that a listing never carries a log.
@@ -211,14 +100,10 @@ func TestListDeployments(t *testing.T) {
 		t.Fatalf("deployments before a deploy = %s, want []", empty)
 	}
 
-	deployResp := h.do("POST", appPath(app, "/deploy"), h.actToken, nil)
-	queuedRaw := body(t, deployResp)
-	if deployResp.StatusCode != http.StatusAccepted {
-		t.Fatalf("deploy: status = %d, body = %s", deployResp.StatusCode, queuedRaw)
-	}
-	var queued []model.Deployment
-	if err := json.Unmarshal([]byte(queuedRaw), &queued); err != nil {
-		t.Fatalf("unmarshal: %v", err)
+	queued, err := h.org.AddDeployments(t.Context(),
+		model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "actor"}, app.Hosts)
+	if err != nil {
+		t.Fatalf("AddDeployments: %v", err)
 	}
 
 	listRaw := body(t, h.do("GET", appPath(app, "/deployments"), h.readToken, nil))
@@ -243,14 +128,10 @@ func TestGetDeployment(t *testing.T) {
 	h := newDeployTestHub(t)
 	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
 
-	deployResp := h.do("POST", appPath(app, "/deploy"), h.actToken, nil)
-	raw := body(t, deployResp)
-	if deployResp.StatusCode != http.StatusAccepted {
-		t.Fatalf("deploy: status = %d, body = %s", deployResp.StatusCode, raw)
-	}
-	var rows []model.Deployment
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		t.Fatalf("unmarshal: %v", err)
+	rows, err := h.org.AddDeployments(t.Context(),
+		model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "actor"}, app.Hosts)
+	if err != nil {
+		t.Fatalf("AddDeployments: %v", err)
 	}
 
 	getResp := h.do("GET", "/api/deployments/"+rows[0].ID, h.readToken, nil)
@@ -304,88 +185,6 @@ func TestGetDeployment(t *testing.T) {
 	defer stranger.Body.Close()
 	if stranger.StatusCode != http.StatusNotFound {
 		t.Errorf("another organization's deployment: status = %d, want %d", stranger.StatusCode, http.StatusNotFound)
-	}
-}
-
-// TestCreateHook checks the hook response's shape, that rotating it answers
-// with a different secret each time, and that a read-only token is refused.
-func TestCreateHook(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
-
-	resp := h.do("POST", appPath(app, "/hook"), h.actToken, nil)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create hook: status = %d, want %d, body = %s", resp.StatusCode, http.StatusCreated, body(t, resp))
-	}
-	first := decode[hookResponse](t, resp)
-	if first.ApplicationID != app.ID {
-		t.Errorf("application_id = %q, want %q", first.ApplicationID, app.ID)
-	}
-	if first.Path != "/api/hooks/"+app.ID {
-		t.Errorf("path = %q, want %q", first.Path, "/api/hooks/"+app.ID)
-	}
-	if first.Secret == "" {
-		t.Error("secret is empty")
-	}
-
-	second := decode[hookResponse](t, h.do("POST", appPath(app, "/hook"), h.actToken, nil))
-	if second.Secret == first.Secret {
-		t.Error("rotating the hook returned the same secret")
-	}
-
-	forbidden := h.do("POST", appPath(app, "/hook"), h.readToken, nil)
-	msg := errorMessage(t, forbidden)
-	if forbidden.StatusCode != http.StatusForbidden {
-		t.Fatalf("read token: status = %d, want %d, message = %q", forbidden.StatusCode, http.StatusForbidden, msg)
-	}
-}
-
-// TestDeployHook drives POST /api/hooks/{application_id}, which carries no
-// Authorization header at all: a correct signature deploys, and every way a
-// signature can fail to hold -- the wrong secret, none at all, malformed
-// hex, an unknown application, or the right signature over a body that was
-// altered afterward -- answers 404, never revealing which of those it was.
-func TestDeployHook(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
-
-	secret := decode[hookResponse](t, h.do("POST", appPath(app, "/hook"), h.actToken, nil)).Secret
-	rawBody := []byte(`{"ref":"refs/heads/main"}`)
-
-	t.Run("a correct signature deploys", func(t *testing.T) {
-		resp := h.doHook(app.ID, hookSign(secret, rawBody), rawBody)
-		raw := body(t, resp)
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, raw)
-		}
-		var rows []model.Deployment
-		if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if len(rows) != 1 || rows[0].Actor != hub.HookActor {
-			t.Fatalf("rows = %+v, want one row whose actor is %q", rows, hub.HookActor)
-		}
-	})
-
-	tests := []struct {
-		name          string
-		applicationID string
-		signature     string
-	}{
-		{"a signature under the wrong secret", app.ID, hookSign("another secret", rawBody)},
-		{"no signature header at all", app.ID, ""},
-		{"a signature that is not hex", app.ID, "sha256=zz"},
-		{"an application nobody holds", "00000000", hookSign(secret, rawBody)},
-		{"the right signature over a different body", app.ID, hookSign(secret, []byte(`{"ref":"refs/heads/other"}`))},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resp := h.doHook(tt.applicationID, tt.signature, rawBody)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusNotFound {
-				t.Errorf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusNotFound, body(t, resp))
-			}
-		})
 	}
 }
 

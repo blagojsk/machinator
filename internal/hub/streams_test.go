@@ -346,18 +346,10 @@ func TestStreamsEndWhenTheHubStops(t *testing.T) {
 		t.Fatalf("WatchStream: %v", err)
 	}
 	defer watch.Close()
-	term := f.openTerminal(t, host, "")
-	input, err := f.AttachTerminalInput(host, term.ID)
-	if err != nil {
-		t.Fatalf("AttachTerminalInput: %v", err)
-	}
-	defer input.Close()
-
 	body, upload := io.Pipe()
 	defer upload.Close()
-	uploaded, relayed := make(chan error, 1), make(chan error, 1)
+	uploaded := make(chan error, 1)
 	go func() { uploaded <- f.ReceiveStream(ctx, host, id, body) }()
-	go func() { input.Relay(ctx, io.Discard); relayed <- nil }()
 	if _, err := upload.Write([]byte("a line\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -366,15 +358,13 @@ func TestStreamsEndWhenTheHubStops(t *testing.T) {
 	}
 
 	f.Stop()
-	for name, ended := range map[string]<-chan error{"the host's upload": uploaded, "the terminal's input": relayed} {
-		select {
-		case err := <-ended:
-			if err != nil {
-				t.Errorf("%s ended with %v", name, err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Errorf("%s did not end with the hub", name)
+	select {
+	case err := <-uploaded:
+		if err != nil {
+			t.Errorf("the host's upload ended with %v", err)
 		}
+	case <-time.After(5 * time.Second):
+		t.Error("the host's upload did not end with the hub")
 	}
 	for {
 		chunk := waitChunk(t, watch.Updates(), 5*time.Second)

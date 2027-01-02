@@ -53,10 +53,7 @@ func queryParam(name, typ, description string, required bool) param {
 	return param{Name: name, In: "query", Type: typ, Required: required, Description: description}
 }
 
-// headerParam is a required HTTP header -- the deploy webhook's own
-// signature being the one case so far. Unlike a path or query parameter, a
-// header's absence is never optional here: nothing today reads one it does
-// not also require.
+// headerParam is a required HTTP header.
 func headerParam(name, description string) param {
 	return param{Name: name, In: "header", Type: "string", Required: true, Description: description}
 }
@@ -1202,29 +1199,20 @@ func (a *api) table() []endpoint {
 			Status: http.StatusNoContent,
 		},
 
-		// The two endpoints under /api/ with no bearer token: a deploy webhook
-		// is authenticated by the signature over its own body, under the
-		// application's secret or the git source's. The more specific pattern
+		// The two endpoints under /api/ with no bearer token: both deploy webhooks
+		// answer every request with the refusal. The more specific pattern
 		// takes the pushes, so "github" is never read as an application id.
 		{
 			Method: http.MethodPost, Pattern: HookPath + "{application_id}", Handler: a.deployHook,
-			Summary: "A deploy webhook: no bearer, verified by X-Hub-Signature-256.", Door: doorNone,
-			Params: []param{
-				pathParam("application_id", "the application's id"),
-				headerParam(hub.HookSignatureHeader(), "the body signed with the application's webhook "+
-					"secret: \"sha256=\" and the hex-encoded HMAC-SHA256"),
-			},
+			Summary: "A deploy webhook, refused to everyone: machinator only monitors.", Door: doorNone,
+			Params:  []param{pathParam("application_id", "the application's id")},
 			Request: reflect.TypeOf(map[string]any{}), RequestContentType: "application/json",
 			Response: reflect.TypeOf([]model.Deployment{}), Status: http.StatusAccepted,
 		},
 		{
 			Method: http.MethodPost, Pattern: GitHubHookPath + "{source}", Handler: a.githubHook,
-			Summary: "A GitHub App's push webhook: no bearer, verified by X-Hub-Signature-256.", Door: doorNone,
-			Params: []param{
-				pathParam("source", "the git source's id"),
-				headerParam(hub.HookSignatureHeader(), "the body signed with the git source's own webhook "+
-					"secret: \"sha256=\" and the hex-encoded HMAC-SHA256"),
-			},
+			Summary: "A GitHub App's webhook, refused to everyone: machinator only monitors.", Door: doorNone,
+			Params:  []param{pathParam("source", "the git source's id")},
 			Request: reflect.TypeOf(map[string]any{}), RequestContentType: "application/json",
 			Response: reflect.TypeOf([]model.Deployment{}), Status: http.StatusAccepted,
 		},

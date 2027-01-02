@@ -13,9 +13,6 @@ import (
 // PreviewActor is the actor of what the poll and the removal sweep do: they act for nobody.
 const PreviewActor = "preview"
 
-// previewNotQueued is what a preview's last_error says when the deploy it is owed could not be queued.
-const previewNotQueued = store.PreviewNotQueued
-
 // The refusals of previews, each with the sentence and the status design.md gives it. The API maps them in one
 // place.
 var (
@@ -219,7 +216,6 @@ func (s *Service) SetPreviewSettings(ctx context.Context, p model.Principal, app
 		if err := org.DeleteIdlePreviews(ctx, applicationID); err != nil {
 			return model.PreviewSettings{}, err
 		}
-		s.startPreviewSweep(ctx)
 	}
 	return saved, nil
 }
@@ -509,7 +505,6 @@ func (s *Service) closePullRequest(ctx context.Context, org *store.OrgStore, rep
 		}
 	}
 	if removing {
-		s.startPreviewSweep(ctx)
 	}
 	return nil
 }
@@ -793,7 +788,6 @@ func (s *Service) RemovePreview(ctx context.Context, p model.Principal, id strin
 		if _, err := org.MarkPreviewRemoving(ctx, pv.ID, model.RemovalDismissed); err != nil {
 			return model.Preview{}, err
 		}
-		s.startPreviewSweep(ctx)
 	}
 	s.action(ctx, p, pv.Name, fmt.Sprintf("preview %s of %s removal requested by %s", pv.Name,
 		s.previewBaseName(ctx, org, pv), p.Actor()))

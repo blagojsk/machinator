@@ -135,17 +135,10 @@ const (
 	offlineInterval   = 15 * time.Second
 	retentionInterval = time.Hour
 	rollupInterval    = 5 * time.Minute
-	cloudInterval     = 30 * time.Second
 	secretsInterval   = time.Hour
 	keyReloadInterval = time.Minute
-	// previewInterval is how often the hub polls GitHub for pull requests and sweeps the previews waiting to be
-	// removed. Once a minute is 60 listings an hour per repository against GitHub's 5,000 requests an hour.
-	previewInterval = time.Minute
-	// Deploys queued by a request are dispatched by that request; this
-	// ticker is for the ones nothing handed over -- the management CLI's,
-	// and whatever a restart left behind -- so it runs often enough that
-	// `mach app deploy` feels like a command and not a cron job.
-	dispatchInterval = 5 * time.Second
+	// Nobody waits for a snooze to the second, and a minute is the shortest a person would notice.
+	snoozeInterval = time.Minute
 )
 
 // cloudRequestTimeout bounds one call to a cloud provider: long enough for a
@@ -210,16 +203,6 @@ type Config struct {
 	// SecretsRotateEvery is how old the active data key may get before the hub starts a rotation of its own; <= 0
 	// means it starts none and only finishes one that was begun.
 	SecretsRotateEvery time.Duration
-	// QueueOnly makes the Service write what is asked of it and leave carrying it out to the running hub: no deploy
-	// and no preview sweep starts. The management CLI runs this way, as its other deploy commands do.
-	QueueOnly bool
-
-	// CloudPollInterval is how often a cloud server still creating or deleting is looked at; <= 0 means 30s.
-	CloudPollInterval time.Duration
-
-	// PreviewInterval is how often GitHub is polled for pull requests and the previews waiting to be removed are
-	// swept; <= 0 means a minute.
-	PreviewInterval time.Duration
 
 	// SecurityUpdatesMax is how long security updates may wait, from the agent's security_since, before
 	// updates_pending; RebootMax is the same for reboot_required_since and reboot_pending. <= 0 means 168h.
@@ -339,12 +322,8 @@ type Service struct {
 	commandTimeout time.Duration
 	logsTimeout    time.Duration
 	deployTimeout  time.Duration
-	deferWork      bool
 	proxyTimeout   time.Duration
 	updateTimeout  time.Duration
-
-	cloudPollInterval time.Duration
-	previewEvery      time.Duration
 
 	mailer                 Mailer
 	mailTimeout            time.Duration
@@ -437,12 +416,6 @@ type Service struct {
 	reapplyMu  sync.Mutex
 	reapplying map[string]bool
 
-	// The engine configuration guard and its per-host locks, in engines.go. A mutex of its own, never mu, and never
-	// held across a store call or a command.
-	engineMu     sync.Mutex
-	engineGuards map[string]*engineGuard
-	engineLocks  map[string]*sync.Mutex
-
 	// The subscriber broker, in subscribe.go, for /ui/stream. A mutex of its
 	// own, never mu: Publish runs inside Emit and Ingest, and must never wait
 	// on the command broker's lock or vice versa.
@@ -465,20 +438,10 @@ type Service struct {
 	terminalMu sync.Mutex
 	terminals  map[string]*liveTerminal
 
-	// cloudPolling holds one token while no cloud poll is in flight -- see
-	// startCloudPoll. A provider slow enough to still be running when the
-	// next tick fires is never piled onto with a second sweep, and Run's own
-	// select never waits to take the token itself.
-	cloudPolling chan struct{}
-
-	// secretsRotating is cloudPolling's twin for the secrets rotation, and secretsRotateEvery its schedule: how
-	// old the active data key may get before the hub starts a rotation; zero starts none.
+	// secretsRotating holds one token while no rotation of the secrets is in flight, and secretsRotateEvery is its
+	// schedule: how old the active data key may get before the hub starts one; zero starts none.
 	secretsRotating    chan struct{}
 	secretsRotateEvery time.Duration
-	// previewPolling and previewSweeping each hold one token while no poll of GitHub, or no removal sweep, is in
-	// flight, as cloudPolling does for the cloud poll: a slow GitHub or a slow host is never piled onto.
-	previewPolling  chan struct{}
-	previewSweeping chan struct{}
 	// previewSkips remembers which skipped pull requests were already said so, per process, so a poll that finds
 	// the same pull request over the cap every minute writes one event and not sixty an hour.
 	previewSkips sync.Map
@@ -595,7 +558,6 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		version:                cfg.Version,
 		releases:               cfg.Releases,
 		deployTimeout:          cfg.DeployTimeout,
-		deferWork:              cfg.QueueOnly,
 		streamMax:              cfg.StreamMax,
 		streamGrace:            streamStartGrace,
 		proxyTimeout:           cfg.ProxyTimeout,
@@ -607,25 +569,15 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		stopping:               make(chan struct{}),
 		proxyLocks:             make(map[string]*sync.Mutex),
 		reapplying:             make(map[string]bool),
-		engineGuards:           make(map[string]*engineGuard),
-		engineLocks:            make(map[string]*sync.Mutex),
 		subs:                   make(map[string][]chan Update),
 		streams:                make(map[string]*liveStream),
 		deployStreams:          make(map[string]string),
 		terminals:              make(map[string]*liveTerminal),
-		cloudPolling:           make(chan struct{}, 1),
 		secretsRotating:        make(chan struct{}, 1),
 		secretsRotateEvery:     cfg.SecretsRotateEvery,
-		previewPolling:         make(chan struct{}, 1),
-		previewSweeping:        make(chan struct{}, 1),
 	}
 	s.bgIdle.L = &s.bgMu
-	s.cloudPollInterval = cfg.CloudPollInterval
-	s.previewEvery = cfg.PreviewInterval
-	s.cloudPolling <- struct{}{}
 	s.secretsRotating <- struct{}{}
-	s.previewPolling <- struct{}{}
-	s.previewSweeping <- struct{}{}
 	s.securityUpdatesMax, s.rebootMax = cfg.SecurityUpdatesMax, cfg.RebootMax
 	return s
 }
@@ -667,21 +619,10 @@ func defaultTunnelProviders(log *slog.Logger) func(model.TunnelProvider, model.T
 	}
 }
 
-// Run drives the tickers the hub owns — offline detection, retention, the
-// rollup that feeds it, the deploy and runbook dispatch, the cleanup
-// scheduler, the backup scheduler, the application task scheduler, which on its
-// one-minute tick also decides again the alerts a snooze that has ended held,
-// the alert rule evaluator, the hosted mode's subscriptions reconcile sweep, the sweep
-// that ends a web terminal past one of its limits, and cloud provisioning's
-// own poll of a server still creating or deleting — and returns nil when ctx
-// is done. Everything else the service does happens on the goroutine of
-// whoever calls it.
-//
-// Every tick but the cloud one runs inline, on this same goroutine, because
-// none of them can block on anything but the database. The cloud tick is
-// different: it calls a provider over the network, on a timeout long enough
-// that a slow or unreachable one would otherwise hold this select, and with
-// it every other ticker, hostage until it answers -- see startCloudPoll.
+// Run drives the tickers the hub owns — offline detection, retention, the rollup that feeds it, the alert rule
+// evaluator, the release of ended snoozes, the secrets key and its rotation, and the hosted mode's subscriptions
+// reconcile sweep — and returns nil when ctx is done. None of them acts on a host or at a provider. Everything else
+// the service does happens on the goroutine of whoever calls it.
 func (s *Service) Run(ctx context.Context) error {
 	offline := time.NewTicker(offlineInterval)
 	defer offline.Stop()
@@ -695,49 +636,20 @@ func (s *Service) Run(ctx context.Context) error {
 	defer subscriptions.Stop()
 	rules := time.NewTicker(ruleEvalInterval)
 	defer rules.Stop()
-	dispatch := time.NewTicker(dispatchInterval)
-	defer dispatch.Stop()
-	cleanup := time.NewTicker(cleanupInterval)
-	defer cleanup.Stop()
-	backups := time.NewTicker(backupInterval)
-	defer backups.Stop()
-	tasks := time.NewTicker(taskInterval)
-	defer tasks.Stop()
-	terminals := time.NewTicker(terminalSweep)
-	defer terminals.Stop()
-	cloudEvery := s.cloudPollInterval
-	if cloudEvery <= 0 {
-		cloudEvery = cloudInterval
-	}
-	cloudTicker := time.NewTicker(cloudEvery)
-	defer cloudTicker.Stop()
+	snoozes := time.NewTicker(snoozeInterval)
+	defer snoozes.Stop()
 	secrets := time.NewTicker(secretsInterval)
 	defer secrets.Stop()
 	keyReload := time.NewTicker(keyReloadInterval)
 	defer keyReload.Stop()
-	previewEvery := s.previewEvery
-	if previewEvery <= 0 {
-		previewEvery = previewInterval
-	}
-	previewTicker := time.NewTicker(previewEvery)
-	defer previewTicker.Stop()
 
 	// Once at start: a hub that was down over a weekend should not carry a
 	// weekend of unrolled samples, or a weekend of rows past their retention,
-	// for the first several minutes it is back up. The dispatch is here for
-	// the opposite reason — a deploy queued while the hub was down should
-	// start now, not in five seconds.
+	// for the first several minutes it is back up.
 	s.rollup(ctx)
 	s.prune(ctx)
-	s.dispatchDeployments(ctx)
-	// A run of a runbook is carried out by one hub's goroutine, so a row
-	// still marked running when this hub starts is one a stopped hub left
-	// behind and nothing is coming to finish.
-	s.failRunningRunbookRuns(ctx)
+	s.failUnfinishedWork(ctx)
 	s.startSecretsRotation(ctx)
-	// A removal a stopped hub left in the middle resumes from its columns, so the sweep starts now and not a
-	// minute from now.
-	s.startPreviewSweep(ctx)
 
 	for {
 		select {
@@ -753,27 +665,12 @@ func (s *Service) Run(ctx context.Context) error {
 			s.reconcile(ctx)
 		case <-rules.C:
 			s.evaluateAlertRules(ctx)
-		case <-dispatch.C:
-			s.dispatchDeployments(ctx)
-			s.dispatchRunbookRuns(ctx)
-		case <-cleanup.C:
-			s.runDueCleanups(ctx)
-		case <-backups.C:
-			s.runDueBackups(ctx)
-		case <-tasks.C:
-			s.runDueTasks(ctx)
+		case <-snoozes.C:
 			s.releaseEndedSnoozes(ctx)
-		case <-terminals.C:
-			s.expireTerminals(ctx)
-		case <-cloudTicker.C:
-			s.startCloudPoll(ctx)
 		case <-secrets.C:
 			s.startSecretsRotation(ctx)
 		case <-keyReload.C:
 			s.reloadSecretsKeys(ctx)
-		case <-previewTicker.C:
-			s.startPreviewPoll(ctx)
-			s.startPreviewSweep(ctx)
 		}
 	}
 }
