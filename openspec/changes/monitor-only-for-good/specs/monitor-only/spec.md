@@ -99,9 +99,9 @@ Every other route and tool SHALL work as its spec says; what it changes is the h
 
 Removing a project, an environment, an application, a database's record, an engine target, a schedule, a task, a runbook
 or a credential SHALL remove the hub's rows as its spec says, and SHALL send nothing to a host and nothing to a
-provider. What a removed row named, a container, a DNS record or a tunnel among them, SHALL stay as it is, and the
-dashboard SHALL say so where it asks to confirm the removal of a project, an environment or an application. An
-application with live previews SHALL still refuse to be removed.
+provider. What a removed row named, a container, a DNS record or a tunnel among them, SHALL stay as it is, and the CLI
+SHALL say so when it has removed a project, an environment or an application. An application with live previews SHALL
+still refuse to be removed.
 
 #### Scenario: A project whose domain is served through a tunnel is removed
 - **WHEN** a project is removed that has a domain on a host behind a Cloudflare tunnel
