@@ -3,9 +3,9 @@
 ### Requirement: No door offers an act
 
 The API, MCP, the CLI and the dashboard SHALL offer no act on a host or at a provider, and nothing that exists only for
-one. A removed route SHALL answer 404 as an unknown path does, a removed tool SHALL NOT be listed and SHALL be an
-unknown tool when called, and a removed CLI command SHALL be an unknown command and exit 2. None SHALL answer
-`refused: machinator only monitors`, which is the broker's alone.
+one. A removed route SHALL answer 404 as an unknown path does, or 405 where another method of its path stays; a removed
+tool SHALL NOT be listed and SHALL be an unknown tool when called, and a removed CLI command SHALL be an unknown
+command and exit 2. None SHALL answer `refused: machinator only monitors`, which is the broker's alone.
 
 Gone with 2.0.0: unit, container and stack lifecycle; cleanup schedules and runs; the agent update from the hub, with
 `GET /api/agent/release/{version}/{arch}`; deploys, rollbacks, runtime settings, variables, git sources, registries and
@@ -32,7 +32,7 @@ The hub SHALL keep the tables of the removed features and every row in them, SHA
 and SHALL keep deleting by age what an earlier release deleted by age, stored backups excepted. A value sealed under the
 secrets key SHALL stay sealed, SHALL be rotated with the rest, and SHALL keep a hub from starting without its key, as in
 1.0.0. An alert rule on an engine metric SHALL stay listed and removable, and SHALL never fire or stop another rule from
-being evaluated.
+being evaluated; a new one SHALL be refused as any unknown metric is.
 
 The rows of projects, environments, applications and managed databases SHALL go on deciding what a narrowed member and a
 restricted token reach, and which containers are machinator's own.

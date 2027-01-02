@@ -15,7 +15,8 @@ program that watches every host should not carry the code to change one.
   container and stack lifecycle, cleanup, agent update from the hub, deploys, rollbacks, build packs, runtime settings,
   variables, git sources, registries, both deploy webhooks, previews, domains, the proxy, wildcard domains, tunnels,
   managed databases, their backups and storage targets, tasks, runbooks, cloud servers and the web terminal. Their
-  routes answer 404, their tools are not listed, and their commands are unknown.
+  routes answer 404, or 405 where another method of the path stays, their tools are not listed,
+  and their commands are unknown.
 - **BREAKING** Engine targets, engine samples and alert rules on an engine metric are gone too. None has been sampled
   since 1.0.0. A stored rule on such a metric stays stored, is listed and can be removed, and never fires.
 - **BREAKING** No project, environment or application can be created or changed. Those a hub has are still listed, still
@@ -51,7 +52,7 @@ None.
 
 - The version is 2.0.0. Whoever only monitors has nothing to do but the upgrade, in either order: a 1.0.0 agent works
   with this hub and the other way round.
-- A client that calls a removed route or tool gets 404, or an unknown tool, where 1.0.0 answered a refusal.
+- A client that calls a removed route or tool gets 404 or 405, or an unknown tool, where 1.0.0 answered a refusal.
 - Going back to 1.0.0 needs nothing, on the hub or an agent.
 - **Remove cloud credentials, tunnel credentials, git sources, registries, storage targets and variables on 1.0.0 before
   the upgrade**, or revoke them at the provider. 1.0.0 promised that the first two could be removed at any time; this
