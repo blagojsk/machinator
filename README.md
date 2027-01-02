@@ -383,11 +383,12 @@ backups, tasks, runbooks and terminals, and created servers. This one does none 
 2. Turn previews off on every application (`machinator app preview settings PROJECT ENV APP --disable`) and wait until
    `machinator app preview list PROJECT` is empty: afterwards nothing removes them, and an application that has one
    cannot be removed.
-3. Delete the cloud servers and detach the tunnels you no longer want, and wait until no server is `creating` or
+3. Clear `/admin/stacks` if it lists anything: each row is a container that still has a secret on its command line, and
+   Re-apply is refused afterwards. Do it before the next step: removing a tunnel's credential takes its row off that
+   page, and leaves the container as it is.
+4. Delete the cloud servers and detach the tunnels you no longer want, and wait until no server is `creating` or
    `deleting`: one that still is will be marked failed, and may go on existing, and costing, at its provider. Then
    remove the cloud and tunnel credentials. They can be removed afterwards too, but that only takes them off the hub.
-4. Clear `/admin/stacks` if it lists anything: each row is a container that still has a secret on its command line, and
-   Re-apply is refused afterwards.
 5. Update the agents first, while the older hub can still do it, with `machinator fleet update --version <v> --hub
    <url> --token <token>`. Then update the hub. An agent left behind is asked for nothing but logs by the new hub, and
    would still obey another.
