@@ -1,6 +1,6 @@
 ## Status
 
-Planned on 2027-01-02, and reviewed before any code.
+Shipped on 2027-01-02. The plan was reviewed before any code.
 
 ## Why
 
