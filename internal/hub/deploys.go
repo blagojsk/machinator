@@ -69,6 +69,9 @@ func (s *Service) Deploy(ctx context.Context, p model.Principal, app model.Appli
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return nil, err
 	}
+	if err := refuseAct(); err != nil {
+		return nil, err
+	}
 	if ref != "" && !model.ValidRef(ref) {
 		return nil, fmt.Errorf("%q is not a branch, a tag or a commit: %w", ref, ErrInvalidRef)
 	}
@@ -87,6 +90,9 @@ func (s *Service) Deploy(ctx context.Context, p model.Principal, app model.Appli
 // collapses rather than the case it serves.
 func (s *Service) Rollback(ctx context.Context, p model.Principal, app model.Application, to, actor string) ([]model.Deployment, error) {
 	if err := mayOperate(p, app.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := refuseAct(); err != nil {
 		return nil, err
 	}
 	target, err := s.rollbackTarget(ctx, p, app, to)
@@ -144,6 +150,9 @@ func (s *Service) rollbackTarget(ctx context.Context, p model.Principal, app mod
 // its own -- which is what the dispatch a restart runs depends on.
 func (s *Service) queueDeployments(ctx context.Context, p model.Principal, app model.Application, template model.Deployment) ([]model.Deployment, error) {
 	if err := mayOperate(p, app.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := refuseAct(); err != nil {
 		return nil, err
 	}
 	if len(app.Hosts) == 0 {
@@ -282,6 +291,9 @@ func (s *Service) CreateHookSecret(ctx context.Context, p model.Principal, app m
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return "", err
 	}
+	if err := refuseAct(); err != nil {
+		return "", err
+	}
 	secret, err := s.org(p).SetHookSecret(ctx, app.ID)
 	if err != nil {
 		return "", err
@@ -298,6 +310,9 @@ func (s *Service) CreateHookSecret(ctx context.Context, p model.Principal, app m
 // endpoint answers 404 to all of them and a caller cannot use it to find out
 // which applications exist.
 func (s *Service) HookDeploy(ctx context.Context, applicationID, signature string, body []byte) ([]model.Deployment, error) {
+	if err := refuseAct(); err != nil {
+		return nil, err
+	}
 	app, err := s.st.Across().ApplicationAcrossOrganizations(ctx, applicationID)
 	if err != nil {
 		return nil, err

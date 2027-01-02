@@ -25,6 +25,9 @@ func (s *Service) DestroyDatabase(ctx context.Context, p model.Principal, db mod
 	if err := mayOperate(p, db.ProjectID); err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	org := s.org(p)
 	row, err := org.DatabaseByID(ctx, db.ID)
 	if err != nil {

@@ -206,6 +206,9 @@ func (s *Service) ProvisionServer(ctx context.Context, p model.Principal,
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.CloudServer{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.CloudServer{}, err
+	}
 	if s.publicURL == "" {
 		return model.CloudServer{}, ErrPublicURLRequired
 	}
@@ -315,6 +318,9 @@ func (s *Service) DeleteServer(ctx context.Context, p model.Principal, idOrName 
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if err := org.SetCloudServerStatus(ctx, srv.ID, model.CloudServerDeleting, srv.IPv4); err != nil {
 		return err
 	}
@@ -337,6 +343,9 @@ func (s *Service) RebootServer(ctx context.Context, p model.Principal, idOrName 
 	}
 	srv, err := s.ResolveCloudServer(ctx, p, idOrName)
 	if err != nil {
+		return model.CloudServer{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.CloudServer{}, err
 	}
 	if srv.Status != model.CloudServerRunning {

@@ -155,6 +155,9 @@ func (s *Service) SetPreviewSettings(ctx context.Context, p model.Principal, app
 	if err := requireOwnerOrAdmin(p); err != nil {
 		return model.PreviewSettings{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.PreviewSettings{}, err
+	}
 	if app.PreviewOf != "" {
 		return model.PreviewSettings{}, ErrIsPreview
 	}
@@ -687,6 +690,9 @@ func (s *Service) CreatePreview(ctx context.Context, p model.Principal, req Prev
 	if err := mayOperate(p, base.ProjectID); err != nil {
 		return model.Preview{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Preview{}, err
+	}
 	if base.PreviewOf != "" {
 		return model.Preview{}, ErrIsPreview
 	}
@@ -773,6 +779,9 @@ func (s *Service) RemovePreview(ctx context.Context, p model.Principal, id strin
 		return model.Preview{}, err
 	}
 	if err := mayOperate(p, pv.ProjectID); err != nil {
+		return model.Preview{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.Preview{}, err
 	}
 	switch pv.Status {

@@ -170,10 +170,14 @@ func (s *Service) enqueue(hostID string, cmd model.Command) <-chan model.Command
 // started it was answered with the stream's own id, so there is nobody left
 // to deliver it to. CompleteCommand already treats a result nobody waits for
 // as ordinary.
-func (s *Service) queueOnly(hostID string, cmd model.Command) {
+func (s *Service) queueOnly(hostID string, cmd model.Command) error {
+	if !cmd.Kind.ReadOnly() {
+		return ErrMonitorOnly
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.queueLocked(s.queue(hostID), cmd)
+	return nil
 }
 
 // queueLocked adds cmd to a host's queue and wakes every parked poller. The
@@ -222,6 +226,9 @@ var errWithdrawn = errors.New("withdrawn before any agent took it")
 // resolved a moment ago: a host that is not polling would take the command and
 // never run it, and the caller would learn that only from the timeout.
 func (s *Service) runCommand(ctx context.Context, host model.Host, cmd model.Command, timeout time.Duration) (model.CommandResult, error) {
+	if !cmd.Kind.ReadOnly() {
+		return model.CommandResult{}, ErrMonitorOnly
+	}
 	if !host.Online {
 		return model.CommandResult{}, fmt.Errorf("%w: %s is not reporting", ErrHostUnreachable, host.Name)
 	}
@@ -252,8 +259,11 @@ func (s *Service) runCommand(ctx context.Context, host model.Host, cmd model.Com
 // newCommand validates the target and stamps the command. A name that fails
 // model.ValidName is rejected here, before anything is queued, so the string
 // never reaches a host at all. since and match are the log kinds' own
-// options; the two acting kinds always pass "".
+// options. Every other kind is refused, here and again where a command is queued.
 func (s *Service) newCommand(kind model.CommandKind, target string, lines int, since, match string) (model.Command, error) {
+	if !kind.ReadOnly() {
+		return model.Command{}, ErrMonitorOnly
+	}
 	if !model.ValidName(target) {
 		return model.Command{}, fmt.Errorf("%w: %q", model.ErrInvalidName, target)
 	}
@@ -276,6 +286,9 @@ func (s *Service) newCommand(kind model.CommandKind, target string, lines int, s
 // like "v0.3.1" is not a unit or a container name and a caller reading the
 // error should not have to guess which check refused it.
 func (s *Service) newSelfUpdateCommand(version string) (model.Command, error) {
+	if err := refuseAct(); err != nil {
+		return model.Command{}, err
+	}
 	if !model.ValidVersion(version) {
 		return model.Command{}, fmt.Errorf("%w: %q", model.ErrInvalidVersion, version)
 	}

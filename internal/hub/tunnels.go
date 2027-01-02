@@ -185,6 +185,9 @@ func (s *Service) AttachTunnel(ctx context.Context, p model.Principal,
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.TunnelState{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.TunnelState{}, err
+	}
 	if err := s.refuseTunnelOnPreviewHost(ctx, p, host); err != nil {
 		return model.TunnelState{}, err
 	}
@@ -237,6 +240,9 @@ func (s *Service) AttachTunnel(ctx context.Context, p model.Principal,
 func (s *Service) AttachRelay(ctx context.Context, p model.Principal,
 	host, relay model.Host) (model.TunnelState, error) {
 	if err := refuseRestrictedToken(p); err != nil {
+		return model.TunnelState{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.TunnelState{}, err
 	}
 	if err := s.refuseTunnelOnPreviewHost(ctx, p, host); err != nil {
@@ -293,6 +299,9 @@ func (s *Service) AttachRelay(ctx context.Context, p model.Principal,
 // serving a name the hub thinks is gone.
 func (s *Service) DetachTunnel(ctx context.Context, p model.Principal, host model.Host) error {
 	if err := refuseRestrictedToken(p); err != nil {
+		return err
+	}
+	if err := refuseAct(); err != nil {
 		return err
 	}
 	if host.TunnelID == "" {

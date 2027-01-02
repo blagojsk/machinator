@@ -98,6 +98,9 @@ func (s *Service) AddApplicationTask(ctx context.Context, p model.Principal, app
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return model.ApplicationTask{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.ApplicationTask{}, err
+	}
 	task.ApplicationID = app.ID
 	if err := task.Validate(); err != nil {
 		return model.ApplicationTask{}, err
@@ -136,6 +139,9 @@ func (s *Service) DeleteApplicationTask(ctx context.Context, p model.Principal, 
 func (s *Service) RunApplicationTask(ctx context.Context, p model.Principal, app model.Application,
 	task model.ApplicationTask) (model.CommandResult, error) {
 	if err := mayOperate(p, app.ProjectID); err != nil {
+		return model.CommandResult{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.CommandResult{}, err
 	}
 	return s.runTask(ctx, app, task, p.Actor())

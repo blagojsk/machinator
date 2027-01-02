@@ -159,6 +159,13 @@ func (s *Service) OpenTerminal(ctx context.Context, p model.Principal, host mode
 	if err := terminalOpenerOf(p); err != nil {
 		return Terminal{}, err
 	}
+	scope, err := s.containerReach(ctx, p, host, container, true)
+	if err != nil {
+		return Terminal{}, err
+	}
+	if err := refuseAct(); err != nil {
+		return Terminal{}, err
+	}
 	if host.Mode == model.ModeSSH {
 		return Terminal{}, fmt.Errorf("%w: %s is reached over SSH", ErrTerminalUnavailable, host.Name)
 	}
@@ -169,10 +176,6 @@ func (s *Service) OpenTerminal(ctx context.Context, p model.Principal, host mode
 	// container name reaches a Docker socket on the other end.
 	if container != "" && !model.ValidName(container) {
 		return Terminal{}, fmt.Errorf("%w: %q", model.ErrInvalidName, container)
-	}
-	scope, err := s.containerReach(ctx, p, host, container, true)
-	if err != nil {
-		return Terminal{}, err
 	}
 
 	cmd, err := s.newCommand(model.OpenTerminal, model.TerminalTarget, 0, "", "")
@@ -208,7 +211,9 @@ func (s *Service) OpenTerminal(ctx context.Context, p model.Principal, host mode
 	s.terminalMu.Lock()
 	s.terminals[t.id] = t
 	s.terminalMu.Unlock()
-	s.queueOnly(host.ID, cmd)
+	if err := s.queueOnly(host.ID, cmd); err != nil {
+		return Terminal{}, err
+	}
 
 	// The page watching the output is what holds the stream open, so the
 	// stream ending is the page going away -- there is nobody left to type.

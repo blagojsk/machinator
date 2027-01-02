@@ -83,6 +83,9 @@ func (s *Service) CreateRunbook(ctx context.Context, p model.Principal, r model.
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.Runbook{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Runbook{}, err
+	}
 	r.CreatedBy = p.Actor()
 	created, err := s.org(p).AddRunbook(ctx, r)
 	if err != nil {
@@ -103,6 +106,9 @@ func (s *Service) UpdateRunbook(ctx context.Context, p model.Principal, idOrName
 	}
 	existing, err := s.ResolveRunbook(ctx, p, idOrName)
 	if err != nil {
+		return model.Runbook{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.Runbook{}, err
 	}
 	r.ID = existing.ID
@@ -188,6 +194,9 @@ func (s *Service) StartRunbook(ctx context.Context, p model.Principal, idOrName 
 	if err := s.checkStepReach(ctx, p, runbook); err != nil {
 		return model.RunbookRun{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.RunbookRun{}, err
+	}
 	// Validated again on the way out: a row written by an older build, or
 	// edited in the database by hand, is refused before a step reaches a
 	// host rather than after.
@@ -231,6 +240,9 @@ func (s *Service) ApproveRun(ctx context.Context, p model.Principal, id string) 
 		return model.RunbookRun{}, err
 	}
 	if err := s.checkStepReach(ctx, p, runbook); err != nil {
+		return model.RunbookRun{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.RunbookRun{}, err
 	}
 	approved, err := s.org(p).ApproveRunbookRun(ctx, run.ID, p.Actor())

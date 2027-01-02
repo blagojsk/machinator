@@ -87,6 +87,9 @@ func (s *Service) CreateDatabase(ctx context.Context, p model.Principal, in NewD
 	if err := mayOperate(p, in.Project.ID); err != nil {
 		return model.Database{}, "", err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Database{}, "", err
+	}
 	if !in.Engine.Valid() {
 		return model.Database{}, "", model.Refused(fmt.Errorf("%q is not a database engine: use %s",
 			in.Engine, engineList()))
@@ -300,6 +303,9 @@ func (s *Service) SetBackupSchedule(ctx context.Context, p model.Principal, db m
 	if err := mayOperate(p, db.ProjectID); err != nil {
 		return model.BackupSchedule{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.BackupSchedule{}, err
+	}
 	target, err := s.ResolveStorageTarget(ctx, p, sched.TargetID)
 	if err != nil {
 		return model.BackupSchedule{}, err
@@ -378,6 +384,9 @@ func (s *Service) BackupDatabase(ctx context.Context, p model.Principal, db mode
 	if err := mayOperate(p, db.ProjectID); err != nil {
 		return model.Backup{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Backup{}, err
+	}
 	target, err := s.backupTarget(ctx, p, db, targetID)
 	if err != nil {
 		return model.Backup{}, err
@@ -421,15 +430,18 @@ func (s *Service) RestoreBackup(ctx context.Context, p model.Principal,
 // verification and a restore.
 func (s *Service) queueRestore(ctx context.Context, p model.Principal, b model.Backup,
 	verify bool) (model.Backup, time.Time, error) {
-	if !b.Status.Restorable() {
-		return model.Backup{}, time.Time{}, fmt.Errorf("backup %s is %s: %w", b.ID, b.Status, ErrNotRestorable)
-	}
 	db, err := s.org(p).DatabaseByID(ctx, b.DatabaseID)
 	if err == nil {
 		err = mayOperate(p, db.ProjectID)
 	}
 	if err != nil {
 		return model.Backup{}, time.Time{}, err
+	}
+	if err := refuseAct(); err != nil {
+		return model.Backup{}, time.Time{}, err
+	}
+	if !b.Status.Restorable() {
+		return model.Backup{}, time.Time{}, fmt.Errorf("backup %s is %s: %w", b.ID, b.Status, ErrNotRestorable)
 	}
 	if !verify {
 		if err := s.beginRestore(db.ID); err != nil {

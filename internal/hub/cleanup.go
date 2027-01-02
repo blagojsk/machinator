@@ -29,6 +29,9 @@ func (s *Service) AddCleanupSchedule(ctx context.Context, p model.Principal, hos
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.CleanupSchedule{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.CleanupSchedule{}, err
+	}
 	sched.HostID = host.ID
 	created, err := s.org(p).AddCleanupSchedule(ctx, sched)
 	if err != nil {
@@ -79,6 +82,9 @@ func (s *Service) DeleteCleanupSchedule(ctx context.Context, p model.Principal, 
 // disagree with itself about.
 func (s *Service) RunCleanup(ctx context.Context, p model.Principal, host model.Host, kinds []model.PruneKind) (model.CommandResult, error) {
 	if err := refuseRestrictedToken(p); err != nil {
+		return model.CommandResult{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.CommandResult{}, err
 	}
 	target, err := model.PruneTarget(kinds)

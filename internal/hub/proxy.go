@@ -134,6 +134,9 @@ func (s *Service) SetDomain(ctx context.Context, p model.Principal, app model.Ap
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return model.Domain{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Domain{}, err
+	}
 	if !model.ValidDomain(d.Domain) {
 		return model.Domain{}, fmt.Errorf("%q is not a hostname: lower-case letters, digits, - and dots: %w",
 			d.Domain, model.ErrInvalidName)
@@ -282,6 +285,9 @@ func (s *Service) RemoveDomain(ctx context.Context, p model.Principal, app model
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if err := s.org(p).DeleteDomain(ctx, d.ID); err != nil {
 		return err
 	}
@@ -324,6 +330,9 @@ func (s *Service) SetHostWildcard(ctx context.Context, p model.Principal, host m
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.Host{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Host{}, err
+	}
 	if domain != "" && !model.ValidDomain(domain) {
 		return model.Host{}, fmt.Errorf("%q is not a hostname: lower-case letters, digits, - and dots: %w",
 			domain, model.ErrInvalidName)
@@ -351,6 +360,9 @@ func (s *Service) SetHostWildcard(ctx context.Context, p model.Principal, host m
 // as much a change the host has to be told about as turning it on.
 func (s *Service) setProxy(ctx context.Context, p model.Principal, host model.Host, enabled bool, email string) (model.ProxyState, error) {
 	if err := refuseRestrictedToken(p); err != nil {
+		return model.ProxyState{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.ProxyState{}, err
 	}
 	if err := s.org(p).SetHostProxy(ctx, host.ID, enabled, email); err != nil {

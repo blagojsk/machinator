@@ -77,6 +77,9 @@ func (s *Service) SetEngine(ctx context.Context, p model.Principal, host model.H
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.EngineTarget{}, false, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.EngineTarget{}, false, err
+	}
 	if !in.Kind.Valid() {
 		return model.EngineTarget{}, false, model.NewEngineRefusal(fmt.Sprintf("%s is not an engine kind", in.Kind))
 	}

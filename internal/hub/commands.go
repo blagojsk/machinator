@@ -154,6 +154,9 @@ func (s *Service) RestartStack(ctx context.Context, p model.Principal, host mode
 // stackAct checks the project's name and the host's snapshot before it queues anything, so a project that is not
 // there is the door's 404 rather than a command that reaches an agent to find nothing.
 func (s *Service) stackAct(ctx context.Context, p model.Principal, host model.Host, kind model.CommandKind, project string) (model.CommandResult, error) {
+	if err := refuseAct(); err != nil {
+		return model.CommandResult{}, err
+	}
 	if !model.ValidName(project) {
 		return model.CommandResult{}, fmt.Errorf("stack %q: %w", project, model.ErrInvalidName)
 	}
@@ -170,6 +173,9 @@ func (s *Service) stackAct(ctx context.Context, p model.Principal, host model.Ho
 // next report and is what turns into an agent_updated event.
 func (s *Service) UpdateAgent(ctx context.Context, p model.Principal, host model.Host, version string) (model.CommandResult, error) {
 	if err := refuseRestrictedToken(p); err != nil {
+		return model.CommandResult{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.CommandResult{}, err
 	}
 	cmd, err := s.newSelfUpdateCommand(version)
@@ -244,6 +250,9 @@ func actionNoun(kind model.CommandKind, target string) string {
 // a result came back, or once the command was queued and no result arrived inside the timeout or before the caller
 // left, since it may have run; a command that never reached the host changed nothing on it and writes none.
 func (s *Service) restart(ctx context.Context, p model.Principal, host model.Host, kind model.CommandKind, target string) (model.CommandResult, error) {
+	if err := refuseAct(); err != nil {
+		return model.CommandResult{}, err
+	}
 	cmd, err := s.newCommand(kind, target, 0, "", "")
 	if err != nil {
 		return model.CommandResult{}, err
