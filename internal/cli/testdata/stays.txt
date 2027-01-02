@@ -43,6 +43,7 @@ app remove
 tag add
 tag remove
 tag list
+secrets retire
 secrets rotate
 secrets status
 events export
