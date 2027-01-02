@@ -148,7 +148,8 @@ check "journal shows the agent starting" bash -c \
 check "default unit keeps the default paths" bash -c \
 	'grep -qx "ExecStart=/usr/local/bin/machinator agent" /etc/systemd/system/machinator-agent.service &&
 		grep -qx "EnvironmentFile=/etc/machinator/agent.env" /etc/systemd/system/machinator-agent.service &&
-		grep -qx "ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket" /etc/systemd/system/machinator-agent.service'
+		grep -qx "ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket" \
+			/etc/systemd/system/machinator-agent.service'
 
 undo_install
 

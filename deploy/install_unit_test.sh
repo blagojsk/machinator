@@ -189,8 +189,9 @@ fn write_watched_files /opt/m watcher "" "$units_dir" "$rules_dir"
 
 # A rule an earlier version wrote goes with every install; a rule somebody else wrote stays.
 for now in watcher ""; do
-	echo '// Written by machinator install.sh: watcher may start, stop and restart these units.' >"$rules_dir/49-watcher.rules"
-	echo '// Written by machinator install.sh: former may start, stop and restart these units.' >"$rules_dir/49-former.rules"
+	for who in watcher former; do
+		echo "// Written by machinator install.sh: $who may start these units." >"$rules_dir/49-$who.rules"
+	done
 	echo '// ours' >"$rules_dir/49-ours.rules"
 	fn write_watched_files /opt/m "$now" "" "$units_dir" "$rules_dir"
 	left=$(cd "$rules_dir" && echo *)
