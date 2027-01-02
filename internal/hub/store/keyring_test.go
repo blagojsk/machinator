@@ -142,8 +142,7 @@ func TestRingOpensWithActiveThenPreviousThenReloads(t *testing.T) {
 	}
 	setUnder := func(t *testing.T, key []byte, name, value string) {
 		t.Helper()
-		set(t, openWithKey(t, dsn, encode(key)).Org(rec.ID), model.Variable{
-			Scope: model.OrganizationScope, Name: name, Value: value})
+		setVariable(t, openWithKey(t, dsn, encode(key)), rec.ID, name, value)
 	}
 	setUnder(t, k1, "OLD", "old")
 	admin := openStore(t, dsn)
@@ -158,16 +157,11 @@ func TestRingOpensWithActiveThenPreviousThenReloads(t *testing.T) {
 		t.Fatalf("UseKeyFiles: %v", err)
 	}
 	read := func(name string) (string, error) {
-		vars, err := st.Org(rec.ID).ListVariables(ctx, store.VariableFilter{})
+		sealed, err := st.Bytes(ctx, `SELECT value_ciphertext FROM variables WHERE org_id = $1 AND name = $2`, rec.ID, name)
 		if err != nil {
 			return "", err
 		}
-		for _, v := range vars {
-			if v.Name == name {
-				return v.Value, nil
-			}
-		}
-		return "", store.ErrNotFound
+		return st.OpenSealed(rec.ID, sealed)
 	}
 
 	t.Run("a value sealed under what is now previous opens", func(t *testing.T) {
@@ -244,19 +238,16 @@ func sealedBytes(t *testing.T, st *store.Store) string {
 	return string(sum)
 }
 
-func addDatabaseUnder(t *testing.T, dsn string, key []byte, orgID string) {
+func addRegistryUnder(t *testing.T, dsn string, key []byte, orgID string) {
 	t.Helper()
-	ctx := context.Background()
-	org := openWithKey(t, dsn, encode(key)).Org(orgID)
-	project, env := projectWithProduction(t, org, "shop")
-	host, _, err := org.AddHost(ctx, "db-1")
+	st := openWithKey(t, dsn, encode(key))
+	sealed, err := st.Seal(orgID, "pw")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = org.AddDatabase(ctx, model.Database{ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID,
-		Name: "orders", Engine: model.EnginePostgreSQL, Version: "18-alpine"}, "pw")
-	if err != nil {
-		t.Fatalf("AddDatabase: %v", err)
+	if err := st.Exec(context.Background(), `INSERT INTO registries (id, org_id, name, server, username, secret_ciphertext,
+		created_at) VALUES ('0badc0de', $1, 'hub', 'registry.example.com', 'bot', $2, now())`, orgID, sealed); err != nil {
+		t.Fatalf("store a registry: %v", err)
 	}
 }
 
@@ -278,8 +269,7 @@ func TestAdoptKeyFile(t *testing.T) {
 		{"a key file and the variable's key", func(t *testing.T) prepared {
 			dsn, envKey, file := storetest.DSN(t), rawKey(t), rawKey(t)
 			rec, _ := openStore(t, dsn).AddOrganization(ctx, "a")
-			set(t, openWithKey(t, dsn, encode(envKey)).Org(rec.ID), model.Variable{
-				Scope: model.OrganizationScope, Name: "V", Value: "v"})
+			setVariable(t, openWithKey(t, dsn, encode(envKey)), rec.ID, "V", "v")
 			return prepared{dsn, encode(envKey), file, envKey}
 		}, ""},
 		{"a key file only on a hub holding nothing", func(t *testing.T) prepared {
@@ -288,33 +278,29 @@ func TestAdoptKeyFile(t *testing.T) {
 		{"a key file only whose key opens the values", func(t *testing.T) prepared {
 			dsn, file := storetest.DSN(t), rawKey(t)
 			rec, _ := openStore(t, dsn).AddOrganization(ctx, "a")
-			set(t, openWithKey(t, dsn, encode(file)).Org(rec.ID), model.Variable{
-				Scope: model.OrganizationScope, Name: "V", Value: "v"})
+			setVariable(t, openWithKey(t, dsn, encode(file)), rec.ID, "V", "v")
 			return prepared{dsn, "", file, file}
 		}, ""},
 		{"a key file only that opens nothing", func(t *testing.T) prepared {
 			dsn := storetest.DSN(t)
 			rec, _ := openStore(t, dsn).AddOrganization(ctx, "a")
-			set(t, openWithKey(t, dsn, randomKey(t)).Org(rec.ID), model.Variable{
-				Scope: model.OrganizationScope, Name: "V", Value: "v"})
+			setVariable(t, openWithKey(t, dsn, randomKey(t)), rec.ID, "V", "v")
 			return prepared{dsn: dsn, fileKey: rawKey(t)}
 		}, "the database holds values in variables sealed under a key this hub was not given; " +
 			"start it once with MACHINATOR_SECRETS_KEY set as well"},
 		{"the wrong variable key", func(t *testing.T) prepared {
 			dsn := storetest.DSN(t)
 			rec, _ := openStore(t, dsn).AddOrganization(ctx, "a")
-			set(t, openWithKey(t, dsn, randomKey(t)).Org(rec.ID), model.Variable{
-				Scope: model.OrganizationScope, Name: "V", Value: "v"})
+			setVariable(t, openWithKey(t, dsn, randomKey(t)), rec.ID, "V", "v")
 			return prepared{dsn: dsn, env: randomKey(t), fileKey: rawKey(t)}
 		}, "MACHINATOR_SECRETS_KEY does not open this database's values in variables"},
 		{"a database left under two keys", func(t *testing.T) prepared {
 			dsn, envKey := storetest.DSN(t), rawKey(t)
 			rec, _ := openStore(t, dsn).AddOrganization(ctx, "a")
-			set(t, openWithKey(t, dsn, encode(envKey)).Org(rec.ID), model.Variable{
-				Scope: model.OrganizationScope, Name: "V", Value: "v"})
-			addDatabaseUnder(t, dsn, rawKey(t), rec.ID)
+			setVariable(t, openWithKey(t, dsn, encode(envKey)), rec.ID, "V", "v")
+			addRegistryUnder(t, dsn, rawKey(t), rec.ID)
 			return prepared{dsn: dsn, env: encode(envKey), fileKey: rawKey(t)}
-		}, "MACHINATOR_SECRETS_KEY does not open this database's values in databases"},
+		}, "MACHINATOR_SECRETS_KEY does not open this database's values in registries"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -462,7 +448,7 @@ func TestAMovedHubStillOpensForTheReleaseBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set(t, f.st.Org(rec.ID), model.Variable{Scope: model.OrganizationScope, Name: "V", Value: "v"})
+	setVariable(t, f.st, rec.ID, "V", "v")
 
 	file := rawKey(t)
 	if adopted, err := f.st.AdoptKeyFile(ctx, file, f.key); err != nil || !adopted {
@@ -485,8 +471,8 @@ func TestAMovedHubStillOpensForTheReleaseBefore(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if vars, err := tt.st.Org(rec.ID).ListVariables(ctx, store.VariableFilter{}); err != nil || len(vars) != 1 {
-				t.Errorf("variables: %v (%d)", err, len(vars))
+			if vars, err := variables(tt.st, rec.ID); err != nil || vars["V"] != "v" {
+				t.Errorf("variables: %v, %v", vars, err)
 			}
 			if secret, err := tt.st.TOTPSecret(ctx, tt.user.ID); err != nil || secret != "JBSWY3DPEHPK3PXP" {
 				t.Errorf("TOTP secret: %v", err)
@@ -601,10 +587,9 @@ func TestRewrapKeys(t *testing.T) {
 		if err := only.UseKeyFiles(ctx, next); err != nil {
 			t.Fatalf("a hub started with next alone: %v", err)
 		}
-		for _, r := range w.sealedReads(t, only) {
-			if err := r.read(ctx); err != nil {
-				t.Errorf("%s unreadable under the next file alone: %v", r.column, err)
-			}
+		_, failed := w.opened(t, only)
+		for table, err := range failed {
+			t.Errorf("%s unreadable under the next file alone: %v", table, err)
 		}
 	})
 

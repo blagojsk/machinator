@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -677,81 +678,45 @@ func TestRemoveSSHHost(t *testing.T) {
 	}
 }
 
-func TestSetHostWildcard(t *testing.T) {
+// TestHostKeepsItsProxyAndTunnel reads what an earlier release recorded on a host, which every host answer carries.
+func TestHostKeepsItsProxyAndTunnel(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, org := newStore(t)
-	h, _, err := org.AddHost(ctx, "web-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
+	_, _, org, rows := earlierStore(t)
+	hosts, err := org.ListHosts(ctx)
+	if err != nil || len(hosts) != 2 {
+		t.Fatalf("ListHosts = %d hosts, %v, want 2", len(hosts), err)
 	}
-	if h.WildcardDomain != "" {
-		t.Fatalf("a new host's wildcard domain = %q, want empty", h.WildcardDomain)
-	}
-
-	if err := org.SetHostWildcard(ctx, h.ID, "apps.web-1.example.com"); err != nil {
-		t.Fatalf("SetHostWildcard: %v", err)
-	}
-	got, err := org.HostByID(ctx, h.ID)
-	if err != nil {
-		t.Fatalf("HostByID: %v", err)
-	}
-	if got.WildcardDomain != "apps.web-1.example.com" {
-		t.Errorf("WildcardDomain = %q, want %q", got.WildcardDomain, "apps.web-1.example.com")
-	}
-
-	t.Run("reflected in ListHosts", func(t *testing.T) {
-		hosts, err := org.ListHosts(ctx)
-		if err != nil {
-			t.Fatalf("ListHosts: %v", err)
-		}
-		var found bool
-		for _, listed := range hosts {
-			if listed.ID != h.ID {
-				continue
+	for _, listed := range hosts {
+		t.Run(listed.Name, func(t *testing.T) {
+			h, err := org.HostByID(ctx, listed.ID)
+			if err != nil {
+				t.Fatalf("HostByID: %v", err)
 			}
-			found = true
-			if listed.WildcardDomain != "apps.web-1.example.com" {
-				t.Errorf("WildcardDomain in list = %q, want %q", listed.WildcardDomain, "apps.web-1.example.com")
+			want := model.Host{}
+			if h.Name == "web-1" {
+				want = model.Host{ProxyEnabled: true, ProxyEmail: "ops@example.test", WildcardDomain: "apps.example.test",
+					TunnelID: rows.TunnelCredential, TunnelHostname: "web-1.example.test", TunnelProviderID: "cf-1"}
 			}
-		}
-		if !found {
-			t.Fatal("the host was not found in ListHosts")
-		}
-	})
-
-	t.Run("clearing it stores empty", func(t *testing.T) {
-		if err := org.SetHostWildcard(ctx, h.ID, ""); err != nil {
-			t.Fatalf("SetHostWildcard: %v", err)
-		}
-		got, err := org.HostByID(ctx, h.ID)
-		if err != nil {
-			t.Fatalf("HostByID: %v", err)
-		}
-		if got.WildcardDomain != "" {
-			t.Errorf("WildcardDomain after clearing = %q, want empty", got.WildcardDomain)
-		}
-	})
-
-	t.Run("another organization's host is ErrNotFound", func(t *testing.T) {
-		_, _, theirHost := secondOrgApp(t, st)
-		if err := org.SetHostWildcard(ctx, theirHost.ID, "apps.example.com"); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("SetHostWildcard(the other organization's host) = %v, want ErrNotFound", err)
-		}
-	})
+			for _, got := range []model.Host{h, listed} {
+				if got.ProxyEnabled != want.ProxyEnabled || got.ProxyEmail != want.ProxyEmail ||
+					got.WildcardDomain != want.WildcardDomain || got.TunnelID != want.TunnelID ||
+					got.TunnelHostname != want.TunnelHostname || got.TunnelProviderID != want.TunnelProviderID {
+					t.Errorf("host = %+v, want the proxy and tunnel of %+v", got, want)
+				}
+			}
+		})
+	}
 }
 
 func TestRemoveHostRemovesItsTags(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("its tags go and no other target's do", func(t *testing.T) {
-		_, org := newStore(t)
+		st, org := newStore(t)
 		doomed := addHost(t, org, "doomed")
 		keeper := addHost(t, org, "keeper")
-		project, err := org.AddProject(ctx, "shop", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		project := storetest.Project(t, st, org.OrgID(), "shop")
 		for _, tag := range []struct {
 			kind   model.TagKind
 			target string

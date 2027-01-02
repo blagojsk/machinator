@@ -212,20 +212,12 @@ func TestConsentedOperatorCannotWidenItsReach(t *testing.T) {
 	ctx := t.Context()
 	actor := model.Principal{OrgID: l.orgID, Token: &model.Token{Name: "setup", Scopes: []model.Scope{model.ScopeRead, model.ScopeAct}},
 		Reach: model.ReachAll()}
-	shop, err := l.svc.AddProject(ctx, actor, "shop", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	blog, err := l.svc.AddProject(ctx, actor, "blog", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	shop, blog := storetest.Project(t, l.st, l.orgID, "shop"), storetest.Project(t, l.st, l.orgID, "blog")
 	_, body := l.form(t, l.exchange(l.code(t, model.RoleOperator, map[string]model.Role{shop.ID: model.RoleOperator})))
 	cs, _ := l.tools(t, body["access_token"].(string))
 
 	for name, args := range map[string]map[string]any{
 		"grant_project_access": {"project": blog.Name, "user": "operator1@example.test", "role": "viewer"},
-		"create_project":       {"name": "forged"},
 	} {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		if err != nil {
@@ -241,8 +233,8 @@ func TestConsentedOperatorCannotWidenItsReach(t *testing.T) {
 			t.Errorf("%s: isError %v, %q; want the tool error for 403", name, res.IsError, text)
 		}
 	}
-	projects, err := l.svc.ListProjects(ctx, actor)
-	if err != nil || len(projects) != 2 {
-		t.Errorf("%d projects after the refused create_project, %v", len(projects), err)
+	members, err := l.svc.ProjectMembers(ctx, actor, blog.Name)
+	if err != nil || len(members) != 0 {
+		t.Errorf("%d grants on the blog after the refused grant_project_access, %v", len(members), err)
 	}
 }

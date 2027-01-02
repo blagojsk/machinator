@@ -80,26 +80,7 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 		p    model.Principal
 	}{{"owner", c.owner}, {"operator", c.operator}, {"viewer grant", c.viewerGrt}, {"consented token", c.consented},
 		{"restricted token", c.restricted}, {"unrestricted token", c.free}}
-	const role = "forbidden: your role in this project does not allow it"
 	const project, every = "forbidden: this needs access to the container's project", "forbidden: this needs access to every project"
-	// want: "" is allowed, "refused" is the product's refusal, which comes after everything about who is asking,
-	// "persons" is ErrTerminalIsAPersons, and anything else is the sentence.
-	terminal := func(container string) map[string]string {
-		switch container {
-		case c.a, c.aDB:
-			return map[string]string{"owner": "refused", "operator": "refused", "viewer grant": role, "consented token": "persons",
-				"restricted token": "persons", "unrestricted token": "persons"}
-		case "":
-			return map[string]string{"owner": "refused", "operator": every, "viewer grant": every, "consented token": "persons",
-				"restricted token": "persons", "unrestricted token": "persons"}
-		}
-		w := map[string]string{"owner": "refused", "operator": project, "viewer grant": project, "consented token": "persons",
-			"restricted token": "persons", "unrestricted token": "persons"}
-		if container == c.loose {
-			w["operator"], w["viewer grant"] = every, every
-		}
-		return w
-	}
 	logs := func(container string) map[string]string {
 		if container == c.a || container == c.aDB {
 			return map[string]string{}
@@ -113,25 +94,14 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 	check := func(t *testing.T, err error, want string) {
 		t.Helper()
 		switch {
-		case want == "refused" && !errors.Is(err, ErrMonitorOnly):
-			t.Errorf("err = %v, want ErrMonitorOnly", err)
 		case want == "" && err != nil:
 			t.Errorf("refused: %v", err)
-		case want == "persons" && !errors.Is(err, ErrTerminalIsAPersons):
-			t.Errorf("err = %v, want ErrTerminalIsAPersons", err)
-		case want != "" && want != "persons" && want != "refused" && (err == nil || err.Error() != want):
+		case want != "" && (err == nil || err.Error() != want):
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
-	for _, container := range []string{c.a, c.aDB, c.b, c.db, c.loose, ""} {
+	for _, container := range []string{c.a, c.aDB, c.b, c.db, c.loose} {
 		for _, who := range people {
-			t.Run("terminal/"+container+"/"+who.name, func(t *testing.T) {
-				_, err := c.OpenTerminal(ctx, who.p, c.host, container)
-				check(t, err, terminal(container)[who.name])
-			})
-			if container == "" {
-				continue
-			}
 			t.Run("logs/"+container+"/"+who.name, func(t *testing.T) {
 				_, err := c.ContainerLogs(ctx, who.p, c.host, container, LogQuery{})
 				check(t, err, logs(container)[who.name])
@@ -142,15 +112,6 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 			})
 		}
 	}
-	t.Run("a refused open writes no terminal opened event", func(t *testing.T) {
-		before := len(c.events.take())
-		_, _ = c.OpenTerminal(ctx, c.operator, c.host, c.b)
-		for _, e := range c.events.take() {
-			if e.Kind == model.EventTerminalOpened {
-				t.Errorf("event %q written for a refusal (%d before)", e.Message, before)
-			}
-		}
-	})
 }
 
 // TestProjectAccessReadsTheProjectsOwnContainers asks as a person and as a token the hub itself authenticated, over
@@ -317,7 +278,7 @@ func TestContainerAccessResolvesTheHostOncePerPage(t *testing.T) {
 	t.Run("the counter sees one door per container read the applications each time", func(t *testing.T) {
 		before := counter.count("FROM applications")
 		for _, ct := range listed {
-			_, _ = c.containerReach(ctx, c.owner, c.host, ct.Name, false)
+			_, _ = c.containerReach(ctx, c.owner, c.host, ct.Name)
 		}
 		if n := counter.count("FROM applications") - before; n <= 1 {
 			t.Errorf("%d reads of the applications for %d containers; the counter proves nothing", n, len(listed))
@@ -340,11 +301,9 @@ func TestContainerAccessResolvesTheHostOncePerPage(t *testing.T) {
 			if n := counter.count("FROM containers") - containers; n != 0 {
 				t.Errorf("%d reads of the containers the page already holds", n)
 			}
-			person := who.p.User != nil
 			for _, ct := range listed {
-				_, readErr := c.containerReach(ctx, who.p, c.host, ct.Name, false)
-				_, shellErr := c.containerReach(ctx, who.p, c.host, ct.Name, true)
-				want := ContainerRights{Read: readErr == nil, Shell: shellErr == nil && person}
+				_, readErr := c.containerReach(ctx, who.p, c.host, ct.Name)
+				want := ContainerRights{Read: readErr == nil}
 				if got[ct.Name] != want {
 					t.Errorf("%s: rights = %+v, want %+v", ct.Name, got[ct.Name], want)
 				}

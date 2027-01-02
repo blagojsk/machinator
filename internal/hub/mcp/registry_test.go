@@ -287,10 +287,9 @@ func TestRegistryFanOut(t *testing.T) {
 		})
 	}
 
-	t.Run("a work notice and a stream chunk update nothing", func(t *testing.T) {
+	t.Run("a stream chunk updates nothing", func(t *testing.T) {
 		r := mcpserver.NewRegistry(newOrgFeeds(), newFakeClock())
 		s := subscribe(t, "org", r, host, fleet, events)
-		r.Dispatch("org", hub.Update{Work: &hub.WorkNotice{Kind: hub.WorkDeployment, ID: "1", State: "running"}})
 		r.Dispatch("org", hub.Update{Stream: &hub.StreamChunk{}})
 		s.quiet(t)
 	})

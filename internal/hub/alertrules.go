@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
@@ -169,11 +168,11 @@ func (s *Service) alertRuleHosts(ctx context.Context, org *store.OrgStore, rule 
 // can lose a rule_fired or rule_cleared for good if the emit that was
 // supposed to follow it never reaches the store.
 func (s *Service) evaluateAlertRuleOnHost(ctx context.Context, org *store.OrgStore, rule model.AlertRule, h model.Host, now time.Time) {
-	value, target, ok, err := s.ruleValue(ctx, org, rule, h)
-	if err != nil {
-		s.log.Error("hub: read engine samples for alert rule", "rule", rule.Name, "host", h.Name, "error", err)
+	if h.Latest == nil {
 		return
 	}
+	// A rule an earlier release stored may name an engine metric, which no sample carries: there is nothing to compare.
+	value, ok := metricFromSample(*h.Latest, rule.Metric)
 	if !ok {
 		return
 	}
@@ -190,7 +189,7 @@ func (s *Service) evaluateAlertRuleOnHost(ctx context.Context, org *store.OrgSto
 			return
 		}
 		if state.Fired {
-			if err := s.emitRuleEvent(ctx, rule, h, value, model.EventRuleCleared, model.Info, now, target); err != nil {
+			if err := s.emitRuleEvent(ctx, rule, h, value, model.EventRuleCleared, model.Info, now); err != nil {
 				s.log.Error("hub: emit rule_cleared", "rule", rule.Name, "host", h.Name, "error", err)
 				return
 			}
@@ -201,7 +200,7 @@ func (s *Service) evaluateAlertRuleOnHost(ctx context.Context, org *store.OrgSto
 	case found && state.Fired:
 		// Already firing: the alert this opened stays open until it clears.
 	case found && now.Sub(state.BreachedSince) >= time.Duration(rule.ForSeconds)*time.Second:
-		if err := s.emitRuleEvent(ctx, rule, h, value, model.EventRuleFired, rule.Severity, now, target); err != nil {
+		if err := s.emitRuleEvent(ctx, rule, h, value, model.EventRuleFired, rule.Severity, now); err != nil {
 			s.log.Error("hub: emit rule_fired", "rule", rule.Name, "host", h.Name, "error", err)
 			return
 		}
@@ -214,7 +213,7 @@ func (s *Service) evaluateAlertRuleOnHost(ctx context.Context, org *store.OrgSto
 	default:
 		fired := rule.ForSeconds <= 0
 		if fired {
-			if err := s.emitRuleEvent(ctx, rule, h, value, model.EventRuleFired, rule.Severity, now, target); err != nil {
+			if err := s.emitRuleEvent(ctx, rule, h, value, model.EventRuleFired, rule.Severity, now); err != nil {
 				s.log.Error("hub: emit rule_fired", "rule", rule.Name, "host", h.Name, "error", err)
 				return
 			}
@@ -230,19 +229,16 @@ func (s *Service) evaluateAlertRuleOnHost(ctx context.Context, org *store.OrgSto
 // store, since that is what decides whether the state transition beside it
 // is safe to persist. kind and severity are the caller's, since a fired
 // event carries the rule's own severity and a cleared one is always
-// informational. target names the engine target an engine metric was read
-// from, and is "" for a host metric.
-func (s *Service) emitRuleEvent(ctx context.Context, rule model.AlertRule, h model.Host, value float64, kind string, severity model.Severity, now time.Time, target string) error {
-	on := h.Name
-	if target != "" {
-		on = fmt.Sprintf("%s (%s)", h.Name, target)
-	}
+// informational.
+func (s *Service) emitRuleEvent(ctx context.Context, rule model.AlertRule, h model.Host, value float64, kind string,
+	severity model.Severity, now time.Time) error {
 	return s.Emit(ctx, rule.OrgID, model.Event{
-		At:       now,
-		HostID:   h.ID,
-		Kind:     kind,
-		Subject:  rule.Name,
-		Message:  fmt.Sprintf("%s: %s on %s is %.2f, %s %.2f", rule.Name, rule.Metric, on, value, opWord(rule.Op), rule.Threshold),
+		At:      now,
+		HostID:  h.ID,
+		Kind:    kind,
+		Subject: rule.Name,
+		Message: fmt.Sprintf("%s: %s on %s is %.2f, %s %.2f", rule.Name, rule.Metric, h.Name, value, opWord(rule.Op),
+			rule.Threshold),
 		Severity: severity,
 	})
 }
@@ -272,102 +268,4 @@ func metricFromSample(sm model.Sample, metric string) (float64, bool) {
 		return diskMaxPercent(sm), true
 	}
 	return sampleMetric(sm, metric)
-}
-
-// ruleValue is the value a rule is compared against on one host and, for an
-// engine metric, the name of the target it came from. A host metric comes
-// from the host's latest sample. An engine metric comes from the worst
-// present target of its kind -- the largest value for gt, the smallest for
-// lt -- so a host is judged on the one target that breaches furthest. ok is
-// false when there is nothing to compare: no latest sample, no target of the
-// kind, every latest sample absent or older than the host's own latest sample by more than offlineAfter (the
-// silence that makes a host offline; both are stamped by the agent's clock, so a skewed clock does not matter, and
-// a target that stopped being sampled is not judged on its last reading), a host with no sample at all, or a connection percentage over a zero
-// maximum. That is "not evaluated", never "cleared".
-func (s *Service) ruleValue(ctx context.Context, org *store.OrgStore, rule model.AlertRule, h model.Host) (value float64, target string, ok bool, err error) {
-	kind, engine := engineMetricKind(rule.Metric)
-	if !engine {
-		if h.Latest == nil {
-			return 0, "", false, nil
-		}
-		value, ok = metricFromSample(*h.Latest, rule.Metric)
-		return value, "", ok, nil
-	}
-	targets, err := org.EngineTargets(ctx, h.ID)
-	if err != nil {
-		return 0, "", false, err
-	}
-	if h.Latest == nil {
-		return 0, "", false, nil
-	}
-	for _, t := range targets {
-		if t.Kind != kind || t.Latest == nil || !t.Latest.Present || h.Latest.At.Sub(t.Latest.At) > s.offlineAfter {
-			continue
-		}
-		v, has := engineMetricValue(*t.Latest, rule.Metric)
-		if !has {
-			continue
-		}
-		worse := v > value
-		if rule.Op == model.OpLessThan {
-			worse = v < value
-		}
-		if !ok || worse {
-			value, target, ok = v, t.Name, true
-		}
-	}
-	return value, target, ok, nil
-}
-
-// engineMetricKind reports which engine a rule metric belongs to.
-func engineMetricKind(metric string) (model.EngineKind, bool) {
-	switch {
-	case strings.HasPrefix(metric, string(model.EngineKindPostgreSQL)+"."):
-		return model.EngineKindPostgreSQL, true
-	case strings.HasPrefix(metric, string(model.EngineKindNginx)+"."):
-		return model.EngineKindNginx, true
-	}
-	return "", false
-}
-
-// engineMetricValue reads one engine metric off a present sample.
-// connections_used_percent is computed here, since only the used count and
-// the maximum are stored; over a zero maximum it has no value, and neither does a cache hit ratio the collector
-// could not measure.
-func engineMetricValue(sm model.EngineSample, metric string) (float64, bool) {
-	if pg := sm.PostgreSQL; pg != nil {
-		switch metric {
-		case model.MetricPostgreSQLConnectionsUsed:
-			return float64(pg.ConnectionsUsed), true
-		case model.MetricPostgreSQLConnectionsUsedPercent:
-			if pg.ConnectionsMax <= 0 {
-				return 0, false
-			}
-			return float64(pg.ConnectionsUsed) / float64(pg.ConnectionsMax) * 100, true
-		case model.MetricPostgreSQLDatabaseBytes:
-			return float64(pg.DatabaseBytes), true
-		case model.MetricPostgreSQLCacheHitRatio:
-			if pg.CacheHitRatio == nil {
-				return 0, false
-			}
-			return *pg.CacheHitRatio, true
-		case model.MetricPostgreSQLReplicationLag:
-			return pg.ReplicationLagSeconds, true
-		case model.MetricPostgreSQLLongestQuery:
-			return pg.LongestQuerySeconds, true
-		}
-	}
-	if ng := sm.Nginx; ng != nil {
-		switch metric {
-		case model.MetricNginxActiveConnections:
-			return float64(ng.ActiveConnections), true
-		case model.MetricNginxReading:
-			return float64(ng.Reading), true
-		case model.MetricNginxWriting:
-			return float64(ng.Writing), true
-		case model.MetricNginxWaiting:
-			return float64(ng.Waiting), true
-		}
-	}
-	return 0, false
 }

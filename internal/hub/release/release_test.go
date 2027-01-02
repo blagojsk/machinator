@@ -171,7 +171,7 @@ func TestVersionsListsAndCaches(t *testing.T) {
 	}
 }
 
-func TestAgentBinaryVerifiesAndExtracts(t *testing.T) {
+func TestBinaryVerifiesAndExtracts(t *testing.T) {
 	tarball := makeTarball(t, "pretend agent binary")
 	tarballName := "machinator_0.3.1_linux_amd64.tar.gz"
 	fake := &fakeGitHub{
@@ -183,9 +183,9 @@ func TestAgentBinaryVerifiesAndExtracts(t *testing.T) {
 	srv := fake.server(t)
 	src := New(Config{Repo: "acme/machinator", APIBase: srv.URL})
 
-	data, sum, err := src.AgentBinary(context.Background(), "v0.3.1", "amd64")
+	data, sum, err := src.Binary(context.Background(), "v0.3.1", "linux", "amd64")
 	if err != nil {
-		t.Fatalf("AgentBinary: %v", err)
+		t.Fatalf("Binary: %v", err)
 	}
 	if string(data) != "pretend agent binary" {
 		t.Errorf("data = %q, want the extracted binary content", data)
@@ -195,15 +195,15 @@ func TestAgentBinaryVerifiesAndExtracts(t *testing.T) {
 	}
 
 	before := fake.requests.Load()
-	if _, _, err := src.AgentBinary(context.Background(), "v0.3.1", "amd64"); err != nil {
-		t.Fatalf("AgentBinary (cached): %v", err)
+	if _, _, err := src.Binary(context.Background(), "v0.3.1", "linux", "amd64"); err != nil {
+		t.Fatalf("Binary (cached): %v", err)
 	}
 	if after := fake.requests.Load(); after != before {
-		t.Errorf("a cached AgentBinary call made %d more requests, want 0", after-before)
+		t.Errorf("a cached Binary call made %d more requests, want 0", after-before)
 	}
 }
 
-func TestAgentBinaryRejectsBadChecksum(t *testing.T) {
+func TestBinaryRejectsBadChecksum(t *testing.T) {
 	tarball := makeTarball(t, "corrupted in transit")
 	tarballName := "machinator_0.3.1_linux_amd64.tar.gz"
 	fake := &fakeGitHub{
@@ -215,8 +215,8 @@ func TestAgentBinaryRejectsBadChecksum(t *testing.T) {
 	srv := fake.server(t)
 	src := New(Config{Repo: "acme/machinator", APIBase: srv.URL})
 
-	if _, _, err := src.AgentBinary(context.Background(), "v0.3.1", "amd64"); err == nil {
-		t.Fatal("AgentBinary succeeded despite a checksum mismatch, want an error")
+	if _, _, err := src.Binary(context.Background(), "v0.3.1", "linux", "amd64"); err == nil {
+		t.Fatal("Binary succeeded despite a checksum mismatch, want an error")
 	}
 }
 
@@ -225,13 +225,13 @@ func TestUnknownVersionAndAssetAreNotFound(t *testing.T) {
 	srv := fake.server(t)
 	src := New(Config{Repo: "acme/machinator", APIBase: srv.URL})
 
-	if _, _, err := src.AgentBinary(context.Background(), "v9.9.9", "amd64"); err == nil {
-		t.Error("AgentBinary for an unknown version succeeded, want ErrNotFound")
+	if _, _, err := src.Binary(context.Background(), "v9.9.9", "linux", "amd64"); err == nil {
+		t.Error("Binary for an unknown version succeeded, want ErrNotFound")
 	}
 	// arm64 was never uploaded for this release, so the asset lookup itself
 	// is what reports not found.
-	if _, _, err := src.AgentBinary(context.Background(), "v0.3.1", "arm64"); err == nil {
-		t.Error("AgentBinary for an unpublished arch succeeded, want ErrNotFound")
+	if _, _, err := src.Binary(context.Background(), "v0.3.1", "linux", "arm64"); err == nil {
+		t.Error("Binary for an unpublished arch succeeded, want ErrNotFound")
 	}
 }
 
@@ -387,11 +387,11 @@ func TestASlowDownloadOutlivesItsCaller(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		if _, _, err := src.AgentBinary(ctx, "v0.3.1", "amd64"); !errors.Is(err, context.DeadlineExceeded) {
+		if _, _, err := src.Binary(ctx, "v0.3.1", "linux", "amd64"); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("the first caller got %v, want its own deadline", err)
 		}
 		time.Sleep(2 * time.Minute)
-		data, _, err := src.AgentBinary(t.Context(), "v0.3.1", "amd64")
+		data, _, err := src.Binary(t.Context(), "v0.3.1", "linux", "amd64")
 		if err != nil || string(data) != "pretend binary" {
 			t.Fatalf("the next caller got %q, %v, want the binary", data, err)
 		}
@@ -408,7 +408,7 @@ func TestADownloadIsGivenUp(t *testing.T) {
 		src := New(Config{HTTPClient: &http.Client{Transport: slowGitHub(t, time.Hour, &tarballs)},
 			Logger: slog.New(slog.NewTextHandler(&logs, nil))})
 		start := time.Now()
-		if _, _, err := src.AgentBinary(t.Context(), "v0.3.1", "amd64"); !errors.Is(err, ErrTooSlow) {
+		if _, _, err := src.Binary(t.Context(), "v0.3.1", "linux", "amd64"); !errors.Is(err, ErrTooSlow) {
 			t.Fatalf("err = %v, want ErrTooSlow", err)
 		}
 		if took := time.Since(start); took != DownloadTimeout {

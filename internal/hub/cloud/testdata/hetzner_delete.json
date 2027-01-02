@@ -1,8 +1,0 @@
-{
-  "action": {
-    "id": 2,
-    "command": "delete_server",
-    "status": "success",
-    "progress": 100
-  }
-}

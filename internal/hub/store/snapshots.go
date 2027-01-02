@@ -312,8 +312,7 @@ func (o *OrgStore) readContainers(ctx context.Context, q querier, hostID, state 
 
 // encodeLabels turns a container's labels into the JSON the labels column
 // holds. A nil map is the empty object, never SQL NULL: the column is NOT
-// NULL and a reader is promised an object, the same rule encodeSource and
-// encodeSettings follow for applications.
+// NULL and a reader is promised an object.
 func encodeLabels(labels map[string]string) ([]byte, error) {
 	if labels == nil {
 		labels = map[string]string{}

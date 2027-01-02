@@ -75,7 +75,7 @@ func TestPollerStreamsUnitLogs(t *testing.T) {
 // for that would stop every other log read on it until the last browser tab closed.
 func TestPollerStreamDoesNotHoldTheQueue(t *testing.T) {
 	st, _, org := storetest.OrgFixture(t)
-	svc := hub.New(st, hub.Config{CommandTimeout: settle}, nil)
+	svc := hub.New(st, hub.Config{}, nil)
 	f := sshtest.New(t, sshtest.Options{})
 	ctx := t.Context()
 

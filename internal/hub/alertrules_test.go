@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -321,232 +322,51 @@ func TestAlertRuleStateSurvivesRestart(t *testing.T) {
 	}
 }
 
-// TestEvaluateEngineMetricRules drives a rule on an engine metric against engine targets' latest samples: the
-// worst present target decides and is named, a host with no target or only absent ones is not evaluated and a
-// firing rule is not cleared by that, a zero connection maximum is skipped, and a rule clears once no target
-// breaches.
-func TestEvaluateEngineMetricRules(t *testing.T) {
-	ctx := context.Background()
-	pg := func(used, max int64) *model.PostgreSQLSample {
-		return &model.PostgreSQLSample{ConnectionsUsed: used, ConnectionsMax: max}
-	}
-	type reading struct {
-		target  string
-		present bool
-		pg      *model.PostgreSQLSample
-	}
-	tests := []struct {
-		name      string
-		metric    string
-		op        string
-		threshold float64
-		targets   []string
-		readings  []reading
-		want      []string // message fragments of the events, in order; nil is no event
-	}{
-		{"percent computed on read", model.MetricPostgreSQLConnectionsUsedPercent, model.OpGreaterThan, 80,
-			[]string{"main"}, []reading{{"main", true, pg(90, 100)}}, []string{"postgresql.connections_used_percent on db-1 (main) is 90.00"}},
-		{"under the threshold", model.MetricPostgreSQLConnectionsUsedPercent, model.OpGreaterThan, 80,
-			[]string{"main"}, []reading{{"main", true, pg(70, 100)}}, nil},
-		{"zero maximum is skipped", model.MetricPostgreSQLConnectionsUsedPercent, model.OpGreaterThan, 0,
-			[]string{"main"}, []reading{{"main", true, pg(5, 0)}}, nil},
-		{"a ratio the collector could not measure is not evaluated", model.MetricPostgreSQLCacheHitRatio, model.OpLessThan, 0.5,
-			[]string{"main"}, []reading{{"main", true, pg(5, 100)}}, nil},
-		{"no target of the kind", model.MetricPostgreSQLConnectionsUsed, model.OpGreaterThan, 0, nil, nil, nil},
-		{"absent sample is skipped", model.MetricPostgreSQLConnectionsUsed, model.OpGreaterThan, 0,
-			[]string{"main"}, []reading{{"main", false, nil}}, nil},
-		{"two targets, the worse one is named", model.MetricPostgreSQLConnectionsUsed, model.OpGreaterThan, 50,
-			[]string{"a", "b"}, []reading{{"a", true, pg(60, 100)}, {"b", true, pg(95, 100)}},
-			[]string{"on db-1 (b) is 95.00"}},
-		{"two targets with lt, the lower one is named", model.MetricPostgreSQLConnectionsUsed, model.OpLessThan, 50,
-			[]string{"a", "b"}, []reading{{"a", true, pg(40, 100)}, {"b", true, pg(10, 100)}},
-			[]string{"on db-1 (b) is 10.00"}},
-		{"an absent target does not hide a breaching one", model.MetricPostgreSQLConnectionsUsed, model.OpGreaterThan, 50,
-			[]string{"a", "b"}, []reading{{"a", false, nil}, {"b", true, pg(95, 100)}},
-			[]string{"on db-1 (b) is 95.00"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newEngineFixture(t)
-			for _, name := range tt.targets {
-				f.set(t, EngineInput{Kind: model.EngineKindPostgreSQL, Name: name, URL: engineURL})
-			}
-			ids := map[string]string{}
-			for _, name := range tt.targets {
-				target, err := f.org.EngineTargetByName(ctx, f.host.ID, name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				ids[name] = target.ID
-			}
-			for _, r := range tt.readings {
-				sample := model.EngineSample{TargetID: ids[r.target], Kind: model.EngineKindPostgreSQL,
-					At: f.clock.Now(), Present: r.present, PostgreSQL: r.pg}
-				if _, err := f.org.AddEngineSamples(ctx, f.host.ID, []model.EngineSample{sample}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := f.CreateAlertRule(ctx, f.principal("claude"), model.AlertRule{
-				Name: "pg", Metric: tt.metric, Op: tt.op, Threshold: tt.threshold,
-				Severity: model.Warning, Enabled: true}, f.host.Name); err != nil {
-				t.Fatalf("CreateAlertRule: %v", err)
-			}
-			f.events.take()
-			f.evaluateAlertRules(ctx)
-			f.evaluateAlertRules(ctx)
-			var got []string
-			for _, e := range f.events.take() {
-				if e.Kind != model.EventRuleFired {
-					t.Errorf("unexpected %s event %q", e.Kind, e.Message)
-				}
-				got = append(got, e.Message)
-			}
-			if len(got) != len(tt.want) {
-				t.Fatalf("events = %q, want %d containing %q", got, len(tt.want), tt.want)
-			}
-			for i, w := range tt.want {
-				if !strings.Contains(got[i], w) {
-					t.Errorf("event %d = %q, want it to contain %q", i, got[i], w)
-				}
+// TestCreateAlertRuleRefusesMetrics checks Service refuses an engine metric as it refuses an unknown one, before it
+// resolves a host or writes anything, with the sentence a door shows.
+func TestCreateAlertRuleRefusesMetrics(t *testing.T) {
+	f := newFixture(t)
+	for _, metric := range []string{"nginx.active_connections", "postgresql.connections_used_percent", "bogus"} {
+		t.Run(metric, func(t *testing.T) {
+			_, err := f.CreateAlertRule(context.Background(), f.principal("operator"), model.AlertRule{
+				Name: "r", Metric: metric, Op: model.OpGreaterThan, Severity: model.Warning}, "no-such-host")
+			if !errors.Is(err, model.ErrInvalidRuleMetric) || !strings.Contains(err.Error(), "unknown metric") {
+				t.Errorf("err = %v, want ErrInvalidRuleMetric saying the metric is unknown (and no host lookup first)", err)
 			}
 		})
 	}
 }
 
-// TestEngineMetricRuleHoldsAndClears covers for_seconds, the clear, and an absent sample leaving a firing rule
-// alone, with the nginx kind.
-func TestEngineMetricRuleHoldsAndClears(t *testing.T) {
+// TestEngineRuleOfAnEarlierRelease: a rule on an engine metric that an earlier release stored is listed, neither fires
+// nor stops the rule after it, and can be removed.
+func TestEngineRuleOfAnEarlierRelease(t *testing.T) {
+	f := newFixture(t)
 	ctx := context.Background()
-	f := newEngineFixture(t)
-	f.set(t, EngineInput{Kind: model.EngineKindNginx, Name: "web"})
-	target, err := f.org.EngineTargetByName(ctx, f.host.ID, "web")
+	host := f.online(t, "web-1")
+	engine := f.earlier(t, host).EngineRule
+	storetest.Exec(t, f.st, `UPDATE alert_rules SET threshold = 0, for_seconds = 0, enabled = true WHERE id = $1`, engine)
+	// Rules are read by name, so this one comes after the engine's.
+	beside, err := f.CreateAlertRule(ctx, f.principal("operator"), model.AlertRule{Name: "zz-disk",
+		Metric: model.MetricDiskMaxPercent, Op: model.OpGreaterThan, Threshold: 50, Severity: model.Warning,
+		Enabled: true}, host.Name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sample := func(present bool, waiting int64) {
-		t.Helper()
-		s := model.EngineSample{TargetID: target.ID, Kind: model.EngineKindNginx, At: f.clock.Now(), Present: present}
-		if present {
-			s.Nginx = &model.NginxSample{Waiting: waiting}
-		}
-		if _, err := f.org.AddEngineSamples(ctx, f.host.ID, []model.EngineSample{s}); err != nil {
-			t.Fatal(err)
-		}
+	rules, err := f.ListAlertRules(ctx, f.principal(""))
+	if err != nil || len(rules) != 2 || rules[0].ID != engine || rules[1].ID != beside.ID {
+		t.Fatalf("ListAlertRules = %+v, %v; want the engine's rule and then the other", rules, err)
 	}
-	if _, err := f.CreateAlertRule(ctx, f.principal("claude"), model.AlertRule{
-		Name: "idle", Metric: model.MetricNginxWaiting, Op: model.OpGreaterThan, Threshold: 10, ForSeconds: 60,
-		Severity: model.Critical, Enabled: true}, ""); err != nil {
-		t.Fatal(err)
-	}
+	f.clock.advance(time.Minute)
+	f.ingest(t, host, withDisk(report(), 90))
 	f.events.take()
-	steps := []struct {
-		name    string
-		advance time.Duration
-		put     func()
-		want    []string
-	}{
-		{"breach starts", 0, func() { sample(true, 50) }, nil},
-		{"held 30s", 30 * time.Second, func() { sample(true, 50) }, nil},
-		{"held 61s fires naming the target", 31 * time.Second, func() { sample(true, 50) }, []string{model.EventRuleFired}},
-		{"absent sample neither clears nor fires", time.Minute, func() { sample(false, 0) }, nil},
-		{"recovery clears", time.Minute, func() { sample(true, 1) }, []string{model.EventRuleCleared}},
-		{"nothing further", time.Minute, func() { sample(true, 1) }, nil},
+	f.evaluateAlertRules(ctx)
+	if got := f.events.take(); len(got) != 1 || got[0].Kind != model.EventRuleFired || got[0].Subject != beside.Name {
+		t.Errorf("events = %+v, want %s fired and nothing else", got, beside.Name)
 	}
-	for _, st := range steps {
-		f.clock.advance(st.advance)
-		st.put()
-		f.evaluateAlertRules(ctx)
-		var kinds []string
-		for _, e := range f.events.take() {
-			kinds = append(kinds, e.Kind)
-			if !strings.Contains(e.Message, "db-1 (web)") && e.Kind == model.EventRuleFired {
-				t.Errorf("%s: message %q does not name the target", st.name, e.Message)
-			}
-		}
-		if strings.Join(kinds, ",") != strings.Join(st.want, ",") {
-			t.Errorf("%s: events %v, want %v", st.name, kinds, st.want)
-		}
+	if err := f.DeleteAlertRule(ctx, f.principal("operator"), engine); err != nil {
+		t.Errorf("DeleteAlertRule: %v", err)
 	}
-}
-
-// TestCreateAlertRuleRefusesMetrics checks Service refuses a counter and an unknown metric before it resolves a
-// host or writes anything, with the sentence a door shows.
-func TestCreateAlertRuleRefusesMetrics(t *testing.T) {
-	f := newFixture(t)
-	tests := []struct{ metric, want string }{
-		{"nginx.requests", "a counter only rises"},
-		{"postgresql.xact_rollback", "a counter only rises"},
-		{"bogus", "unknown metric"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.metric, func(t *testing.T) {
-			_, err := f.CreateAlertRule(context.Background(), f.principal("claude"), model.AlertRule{
-				Name: "r", Metric: tt.metric, Op: model.OpGreaterThan, Severity: model.Warning}, "no-such-host")
-			if !errors.Is(err, model.ErrInvalidRuleMetric) || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("err = %v, want ErrInvalidRuleMetric saying %q (and no host lookup first)", err, tt.want)
-			}
-		})
-	}
-}
-
-// TestEngineMetricRuleSkipsStaleSamples holds an engine rule to a target that is still being sampled: an engine
-// sample older than the host's own latest sample by more than the silence that makes a host offline is not
-// evaluated, so it neither fires nor clears. Both are stamped by the agent's clock, which may be far from the hub's.
-func TestEngineMetricRuleSkipsStaleSamples(t *testing.T) {
-	ctx := context.Background()
-	type step struct {
-		age     time.Duration // how far the engine sample is behind the host's latest sample
-		waiting int64
-		want    []string
-	}
-	tests := []struct {
-		name  string
-		skew  time.Duration // how far the agent's clock is behind the hub's
-		steps []step
-	}{
-		{"a stale breaching sample does not fire", 0, []step{{2 * time.Minute, 50, nil}}},
-		{"a fresh breaching sample fires", 0, []step{{10 * time.Second, 50, []string{model.EventRuleFired}}}},
-		{"an agent clock ten minutes behind is judged on its own clock", 10 * time.Minute,
-			[]step{{10 * time.Second, 50, []string{model.EventRuleFired}}}},
-		{"a stale breaching sample is stale on a skewed clock too", 10 * time.Minute,
-			[]step{{2 * time.Minute, 50, nil}}},
-		{"a stale healthy sample does not clear a firing rule", 0,
-			[]step{{0, 50, []string{model.EventRuleFired}}, {2 * time.Minute, 1, nil}, {0, 1, []string{model.EventRuleCleared}}}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newEngineFixture(t)
-			f.set(t, EngineInput{Kind: model.EngineKindNginx, Name: "web"})
-			target, err := f.org.EngineTargetByName(ctx, f.host.ID, "web")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := f.CreateAlertRule(ctx, f.principal("claude"), model.AlertRule{
-				Name: "idle", Metric: model.MetricNginxWaiting, Op: model.OpGreaterThan, Threshold: 10,
-				Severity: model.Critical, Enabled: true}, ""); err != nil {
-				t.Fatal(err)
-			}
-			for i, st := range tt.steps {
-				f.clock.advance(5*time.Minute + tt.skew) // past the fixture's own hub-stamped sample
-				agentNow := f.clock.Now().Add(-tt.skew)
-				if err := f.org.AddSample(ctx, f.host.ID, model.Sample{At: agentNow}); err != nil {
-					t.Fatal(err)
-				}
-				s := model.EngineSample{TargetID: target.ID, Kind: model.EngineKindNginx, At: agentNow.Add(-st.age),
-					Present: true, Nginx: &model.NginxSample{Waiting: st.waiting}}
-				if _, err := f.org.AddEngineSamples(ctx, f.host.ID, []model.EngineSample{s}); err != nil {
-					t.Fatal(err)
-				}
-				f.events.take()
-				f.evaluateAlertRules(ctx)
-				var kinds []string
-				for _, e := range f.events.take() {
-					kinds = append(kinds, e.Kind)
-				}
-				if strings.Join(kinds, ",") != strings.Join(st.want, ",") {
-					t.Errorf("step %d: events %v, want %v", i, kinds, st.want)
-				}
-			}
-		})
+	if rules, err = f.ListAlertRules(ctx, f.principal("")); err != nil || len(rules) != 1 {
+		t.Errorf("ListAlertRules after the removal = %+v, %v; want one rule", rules, err)
 	}
 }

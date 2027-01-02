@@ -546,7 +546,7 @@ func (s *Service) incidentLogs(ctx context.Context, p model.Principal, host mode
 		return unavailableOr(err)
 	}
 	for _, c := range down {
-		if _, err := reachOfProject(p, projects[c.Name], false); err != nil {
+		if _, err := reachOfProject(p, projects[c.Name]); err != nil {
 			continue // a container the caller may not read inside is a missing entry, never a refusal
 		}
 		if len(logs) >= incidentMaxLogSubjects {

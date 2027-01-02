@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 )
 
@@ -104,15 +103,4 @@ func (r Reach) RoleIn(projectID string) Role {
 		return RoleOwner
 	}
 	return r.projects[projectID]
-}
-
-// ProjectIDs lists the projects a narrowed reach names, sorted; it is empty for
-// a reach of everything.
-func (r Reach) ProjectIDs() []string {
-	ids := make([]string, 0, len(r.projects))
-	for id := range r.projects {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }

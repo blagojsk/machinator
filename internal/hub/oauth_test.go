@@ -379,11 +379,6 @@ func TestConsentedTokenCannotManageAccess(t *testing.T) {
 			return f.o.RevokeProjectAccess(ctx, p, f.shop.Name, operator.User.Email)
 		}},
 		{"ProjectMembers", func(p model.Principal) error { _, err := f.o.ProjectMembers(ctx, p, ""); return err }},
-		{"AddProject", func(p model.Principal) error { _, err := f.o.AddProject(ctx, p, "forged", ""); return err }},
-		{"SetVariable at the organization scope", func(p model.Principal) error {
-			_, err := f.o.SetVariable(ctx, p, model.Variable{Scope: model.OrganizationScope, Name: "FORGED", Value: "v"})
-			return err
-		}},
 	}
 	for _, op := range operations {
 		t.Run(op.name+" is refused to an operator's grant and written for an admin's", func(t *testing.T) {
@@ -399,27 +394,10 @@ func TestConsentedTokenCannotManageAccess(t *testing.T) {
 	if err != nil || len(projects) != 2 {
 		t.Errorf("%d projects after the refusals, %v; want 2", len(projects), err)
 	}
-	variables, err := f.o.Variables(ctx, f.actor, store.VariableFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, v := range variables {
-		if v.Name == "FORGED" {
-			t.Error("a refused SetVariable wrote its variable")
-		}
-	}
-	for _, op := range operations[:1] {
+	for _, op := range operations {
 		if err := op.do(adminToken); err != nil {
 			t.Errorf("admin's grant, %s: %v", op.name, err)
 		}
-	}
-	for _, op := range operations[2:] {
-		if err := op.do(adminToken); err != nil {
-			t.Errorf("admin's grant, %s: %v", op.name, err)
-		}
-	}
-	if err := operations[1].do(adminToken); err != nil {
-		t.Errorf("admin's grant, %s: %v", operations[1].name, err)
 	}
 }
 

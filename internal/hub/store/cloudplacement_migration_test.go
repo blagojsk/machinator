@@ -32,21 +32,18 @@ func TestMigration037CloudServerPlacement(t *testing.T) {
 	}
 
 	t.Run("an older row reads both columns as none", func(t *testing.T) {
-		got, err := st.Org(org.ID).CloudServerByID(ctx, "feedface")
-		if err != nil {
-			t.Fatalf("CloudServerByID: %v", err)
-		}
-		if got.ProjectID != "" || got.EnvironmentID != "" {
-			t.Errorf("placement = %q/%q, want none", got.ProjectID, got.EnvironmentID)
+		if n := count(t, st, `SELECT count(*) FROM cloud_servers WHERE id = 'feedface' AND project_id IS NULL
+			AND environment_id IS NULL`); n != 1 {
+			t.Error("the older row has a placement")
 		}
 	})
 
 	t.Run("running the file again changes nothing", func(t *testing.T) {
-		project, err := st.Org(org.ID).AddProject(ctx, "shop", "")
-		if err != nil {
+		if err := st.Exec(ctx, `INSERT INTO projects (id, org_id, name, created_at) VALUES ('5c5dd082', $1, 'shop',
+			now())`, org.ID); err != nil {
 			t.Fatal(err)
 		}
-		if err := st.Exec(ctx, `UPDATE cloud_servers SET project_id = $1 WHERE id = 'feedface'`, project.ID); err != nil {
+		if err := st.Exec(ctx, `UPDATE cloud_servers SET project_id = '5c5dd082' WHERE id = 'feedface'`); err != nil {
 			t.Fatal(err)
 		}
 		body, err := store.MigrationBody("037_cloud_server_placement.sql")
@@ -56,9 +53,8 @@ func TestMigration037CloudServerPlacement(t *testing.T) {
 		if err := st.Exec(ctx, body); err != nil {
 			t.Fatalf("second run: %v", err)
 		}
-		got, err := st.Org(org.ID).CloudServerByID(ctx, "feedface")
-		if err != nil || got.ProjectID != project.ID {
-			t.Errorf("project after the second run = %q, %v, want %q", got.ProjectID, err, project.ID)
+		if n := count(t, st, `SELECT count(*) FROM cloud_servers WHERE project_id = '5c5dd082'`); n != 1 {
+			t.Error("the second run changed the placement")
 		}
 	})
 }

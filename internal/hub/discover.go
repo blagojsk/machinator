@@ -25,10 +25,9 @@ const (
 )
 
 // composeProjectTrailingID extracts the id a machinator-owned compose
-// project name ends with -- an application's, built by internal/deploy's
-// composeProject as "<project>-<environment>-<application>-<application
-// id>", or a managed database's, built by [model.ComposeProject] as
-// "<project>-<environment>-db-<database id>" -- from a
+// project name ends with -- an application's, which an earlier release named
+// "<project>-<environment>-<application>-<application id>", or a managed
+// database's, "<project>-<environment>-db-<database id>" -- from a
 // com.docker.compose.project label's value. ok is false when the value does
 // not end with what either would have put there.
 var composeProjectIDPattern = regexp.MustCompile(`-([0-9a-f]{8})$`)

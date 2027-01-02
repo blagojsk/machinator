@@ -11,8 +11,8 @@ import (
 	"fmt"
 )
 
-// ErrNoSecretsKey is what every variable read and write returns when no
-// master key has been installed. It is a sentinel because the answer to it is
+// ErrNoSecretsKey is what every read and write of a sealed value returns when
+// no master key has been installed. It is a sentinel because the answer to it is
 // a configuration change and never a retry: the hub refuses to start when the
 // database holds variables and MACHINATOR_SECRETS_KEY does not.
 var ErrNoSecretsKey = errors.New("store: no secrets key configured")
@@ -112,23 +112,7 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-// sealValue encrypts one value for one organization. The result is the nonce
-// followed by the ciphertext and its tag: a fresh random nonce per write,
-// which is what AES-GCM requires of a key used more than once, kept with the
-// ciphertext because it is not a secret and has nowhere else to live.
-//
-// The organization id is the additional data. It is authenticated but not
-// stored, so a row copied into another organization fails to open twice over:
-// under the wrong key, and against the wrong additional data.
-func sealValue(ring *keyRing, orgID, value string) ([]byte, error) {
-	master, err := ring.sealKey()
-	if err != nil {
-		return nil, err
-	}
-	return sealUnder(master, orgID, value)
-}
-
-// sealUnder is sealValue under one named master key.
+// sealUnder encrypts a value of one organization under one named master key.
 func sealUnder(master []byte, orgID, value string) ([]byte, error) {
 	gcm, err := gcmFor(master, orgID)
 	if err != nil {
@@ -147,15 +131,7 @@ func sealWith(gcm cipher.AEAD, aad, value string) ([]byte, error) {
 	return gcm.Seal(nonce, nonce, []byte(value), []byte(aad)), nil
 }
 
-// openValue is sealValue's inverse. Every way of failing -- the wrong key,
-// the wrong organization, a truncated or altered ciphertext -- comes back as
-// the same error, because GCM cannot tell them apart and neither should a
-// caller.
-func openValue(ring *keyRing, orgID string, sealed []byte) (string, error) {
-	return ring.open(func(master []byte) (string, error) { return openUnder(master, orgID, sealed) })
-}
-
-// openUnder is openValue under one named master key.
+// openUnder is sealUnder's inverse.
 func openUnder(master []byte, orgID string, sealed []byte) (string, error) {
 	gcm, err := gcmFor(master, orgID)
 	if err != nil {

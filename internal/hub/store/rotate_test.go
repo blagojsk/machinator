@@ -3,178 +3,91 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
 )
 
 // sealedHub is one organization holding a value in every sealed column of the rotation inventory that hangs off
-// an organization, each written through the store's own writers.
+// an organization: the rows of an earlier release, under [storetest.EarlierSecretsKey].
 type sealedHub struct {
 	dsn     string
 	orgID   string
-	hostID  string
 	appHook string
-	appNone string
+	// held is the number of sealed values by table.
+	held map[string]int
 }
 
-const (
-	sealedVariable = "variable-value"
-	sealedToken    = "cloud-token-value"
-	sealedRegPass  = "registry-password"
-	sealedDBPass   = "database-password"
-	sealedS3Secret = "storage-secret-value"
-	sealedEngURL   = "postgres://engine:secret@db.example.com/orders"
-)
-
-// seedSealedHub writes one value into every organization column under key.
-func seedSealedHub(t *testing.T, key string) sealedHub {
+// seedSealedHub stores the rows of an earlier release in a database of its own.
+func seedSealedHub(t *testing.T) sealedHub {
 	t.Helper()
 	ctx := context.Background()
-	h := sealedHub{dsn: storetest.DSN(t)}
-	st := openWithKey(t, h.dsn, key)
+	h := sealedHub{dsn: storetest.DSN(t), held: map[string]int{}}
+	st := openWithKey(t, h.dsn, storetest.EarlierSecretsKey)
 	rec, err := st.AddOrganization(ctx, "sealed")
 	if err != nil {
 		t.Fatalf("AddOrganization: %v", err)
 	}
 	h.orgID = rec.ID
-	org := st.Org(rec.ID)
-	must := func(what string, err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatalf("%s: %v", what, err)
+	host, relay := addHost(t, st.Org(rec.ID), "db-1"), addHost(t, st.Org(rec.ID), "relay-1")
+	h.appHook = storetest.EarlierReleaseAt(t, h.dsn, rec.ID, host, relay).One.Application
+	for _, c := range orgColumns() {
+		if h.held[c.table] = len(c.values(t, st, rec.ID)); h.held[c.table] == 0 {
+			t.Fatalf("the rows of an earlier release hold no sealed value in %s", c.table)
 		}
 	}
-	set(t, org, model.Variable{Scope: model.OrganizationScope, Name: "V", Value: sealedVariable})
-	_, err = org.AddCloudCredential(ctx, model.Hetzner, "prod", sealedToken)
-	must("AddCloudCredential", err)
-	_, err = org.AddGitSource(ctx, model.DeployKeySource, "ci", model.GitSourceConfig{PrivateKey: fakePrivateKey},
-		"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci")
-	must("AddGitSource", err)
-	_, err = org.AddRegistry(ctx, "hub", model.RegistryCredential{
-		Server: "registry.example.com", Username: "bot", Password: sealedRegPass})
-	must("AddRegistry", err)
-	_, err = org.AddTunnelCredential(ctx, model.CloudflareTunnel, "cf",
-		model.TunnelCredentialConfig{AccountID: "acct", ZoneID: "zone", APIToken: cloudflareAPIToken}, "", "")
-	must("AddTunnelCredential", err)
-
-	project, env := projectWithProduction(t, org, "shop")
-	host, _, err := org.AddHost(ctx, "db-1")
-	must("AddHost", err)
-	h.hostID = host.ID
-	db, err := org.AddDatabase(ctx, model.Database{
-		ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID,
-		Name: "orders", Engine: model.EnginePostgreSQL, Version: "18-alpine",
-	}, sealedDBPass)
-	must("AddDatabase", err)
-	_, err = org.AddStorageTarget(ctx, model.StorageTarget{
-		Name: "s3", Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "backups", AccessKeyID: "AKIA",
-	}, sealedS3Secret)
-	must("AddStorageTarget", err)
-	_, _, err = org.SetEngineTarget(ctx, store.EngineTargetInput{
-		HostID: host.ID, Kind: model.EngineKindPostgreSQL, Name: "external", URL: sealedEngURL})
-	must("SetEngineTarget with a URL", err)
-	_, _, err = org.SetEngineTarget(ctx, store.EngineTargetInput{
-		HostID: host.ID, Kind: model.EngineKindPostgreSQL, Name: "managed", DatabaseID: db.ID})
-	must("SetEngineTarget with a database", err)
-	h.appHook = addApp(t, org, project.ID, env.ID, "with-hook")
-	h.appNone = addApp(t, org, project.ID, env.ID, "without-hook")
-	_, err = org.SetHookSecret(ctx, h.appHook)
-	must("SetHookSecret", err)
 	return h
 }
 
-func addApp(t *testing.T, org *store.OrgStore, projectID, envID, name string) string {
-	t.Helper()
-	app, err := org.AddApplication(context.Background(), model.Application{
-		ProjectID: projectID, EnvironmentID: envID, Name: name, Kind: model.KindCompose})
-	if err != nil {
-		t.Fatalf("AddApplication(%s): %v", name, err)
+// orgColumn is one sealed column of the inventory that hangs off an organization.
+type orgColumn struct{ table, column string }
+
+func orgColumns() []orgColumn {
+	var out []orgColumn
+	for _, name := range store.SealedColumns() {
+		if table, column, _ := strings.Cut(name, "."); table != "users" {
+			out = append(out, orgColumn{table, column})
+		}
 	}
-	return app.ID
+	return out
 }
 
-// sealedReads is one reader per organization column, each of which opens the ciphertext of its own column.
-func (h sealedHub) sealedReads(t *testing.T, st *store.Store) []struct {
-	column string
-	read   func(context.Context) error
-} {
+// values is the column's ciphertexts, by the id of their row.
+func (c orgColumn) values(t *testing.T, st *store.Store, orgID string) [][]byte {
 	t.Helper()
-	org := st.Org(h.orgID)
-	first := func(t *testing.T, ids []string) string {
-		t.Helper()
-		if len(ids) == 0 {
-			t.Fatal("seeded hub lost a row")
+	ctx := context.Background()
+	of := fmt.Sprintf(` FROM %s WHERE org_id = $1 AND %s IS NOT NULL`, c.table, c.column)
+	out := make([][]byte, count(t, st, `SELECT count(*)`+of, orgID))
+	for i := range out {
+		sealed, err := st.Bytes(ctx, `SELECT `+c.column+of+` ORDER BY id OFFSET $2 LIMIT 1`, orgID, i)
+		if err != nil {
+			t.Fatalf("read %s: %v", c.table, err)
 		}
-		return ids[0]
+		out[i] = sealed
 	}
-	return []struct {
-		column string
-		read   func(context.Context) error
-	}{
-		{"variables", func(ctx context.Context) error {
-			_, err := org.ListVariables(ctx, store.VariableFilter{})
-			return err
-		}},
-		{"cloud_credentials", func(ctx context.Context) error {
-			list, err := org.ListCloudCredentials(ctx)
-			if err != nil {
-				return err
+	return out
+}
+
+// opened opens every value of every organization column with st's keys: the plaintexts by table, and the first error
+// of each table that has one.
+func (h sealedHub) opened(t *testing.T, st *store.Store) (values map[string][]string, failed map[string]error) {
+	t.Helper()
+	values, failed = map[string][]string{}, map[string]error{}
+	for _, c := range orgColumns() {
+		for _, sealed := range c.values(t, st, h.orgID) {
+			value, err := st.OpenSealed(h.orgID, sealed)
+			if err != nil && failed[c.table] == nil {
+				failed[c.table] = err
 			}
-			_, _, err = org.CloudCredentialToken(ctx, first(t, ids(list, func(c model.CloudCredential) string { return c.ID })))
-			return err
-		}},
-		{"git_sources", func(ctx context.Context) error {
-			list, err := org.ListGitSources(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = org.GitSourceConfig(ctx, first(t, ids(list, func(c model.GitSource) string { return c.ID })))
-			return err
-		}},
-		{"registries", func(ctx context.Context) error {
-			list, err := org.ListRegistries(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = org.RegistryCredential(ctx, first(t, ids(list, func(c model.Registry) string { return c.ID })))
-			return err
-		}},
-		{"tunnel_credentials", func(ctx context.Context) error {
-			list, err := org.ListTunnelCredentials(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = org.TunnelCredentialConfig(ctx, first(t, ids(list, func(c model.TunnelCredential) string { return c.ID })))
-			return err
-		}},
-		{"databases", func(ctx context.Context) error {
-			dbs, err := org.DatabasesOnHost(ctx, h.hostID)
-			if err != nil {
-				return err
-			}
-			_, err = org.DatabasePassword(ctx, first(t, ids(dbs, func(d model.Database) string { return d.ID })))
-			return err
-		}},
-		{"storage_targets", func(ctx context.Context) error {
-			target, err := org.StorageTargetByName(ctx, "s3")
-			if err != nil {
-				return err
-			}
-			_, err = org.StorageTargetSecret(ctx, target.ID)
-			return err
-		}},
-		{"engine_targets", func(ctx context.Context) error {
-			_, err := org.EngineTargetSpecs(ctx, h.hostID)
-			return err
-		}},
-		{"applications", func(ctx context.Context) error {
-			_, err := org.HookSecret(ctx, h.appHook)
-			return err
-		}},
+			values[c.table] = append(values[c.table], value)
+		}
 	}
+	return values, failed
 }
 
 func ownCount(t *testing.T, r store.Rotation, orgID string) store.RotationCount {
@@ -188,22 +101,15 @@ func ownCount(t *testing.T, r store.Rotation, orgID string) store.RotationCount 
 	return store.RotationCount{}
 }
 
-func ids[T any](list []T, id func(T) string) []string {
-	out := make([]string, 0, len(list))
-	for _, v := range list {
-		out = append(out, id(v))
-	}
-	return out
-}
-
 // TestRotationCoversEverySealedColumn is the defect behind issue 199: a rotation re-encrypted five of the nine
 // organization columns and left the rest under a key nothing holds afterwards.
 func TestRotationCoversEverySealedColumn(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	first, second := randomKey(t), randomKey(t)
-	h := seedSealedHub(t, first)
+	first, second := storetest.EarlierSecretsKey, randomKey(t)
+	h := seedSealedHub(t)
 	st := openWithKey(t, h.dsn, first)
+	before, _ := h.opened(t, st)
 
 	rotation, err := st.RotateSecretsKey(ctx, second)
 	if err != nil {
@@ -211,85 +117,59 @@ func TestRotationCoversEverySealedColumn(t *testing.T) {
 	}
 	c := ownCount(t, rotation, h.orgID)
 	counts := []struct {
-		kind          string
-		got, wantDone int
+		table string
+		got   int
 	}{
-		{"variables", c.Variables, 1}, {"cloud credentials", c.CloudCredentials, 1},
-		{"git sources", c.GitSources, 1}, {"registries", c.Registries, 1},
-		{"tunnel credentials", c.TunnelCredentials, 1}, {"databases", c.Databases, 1},
-		{"storage targets", c.StorageTargets, 1}, {"engine targets", c.EngineTargets, 1},
-		{"hook secrets", c.HookSecrets, 1},
+		{"variables", c.Variables}, {"cloud_credentials", c.CloudCredentials}, {"git_sources", c.GitSources},
+		{"registries", c.Registries}, {"tunnel_credentials", c.TunnelCredentials}, {"databases", c.Databases},
+		{"storage_targets", c.StorageTargets}, {"engine_targets", c.EngineTargets}, {"applications", c.HookSecrets},
+	}
+	if len(counts) != len(h.held) {
+		t.Fatalf("the inventory has %d organization columns, want %d", len(h.held), len(counts))
 	}
 	for _, tt := range counts {
-		t.Run("counts "+tt.kind, func(t *testing.T) {
-			if tt.got != tt.wantDone {
-				t.Errorf("re-encrypted %d %s, want %d", tt.got, tt.kind, tt.wantDone)
+		t.Run("counts "+tt.table, func(t *testing.T) {
+			if tt.got != h.held[tt.table] {
+				t.Errorf("re-encrypted %d values of %s, want %d", tt.got, tt.table, h.held[tt.table])
 			}
 		})
 	}
 
-	fresh := openWithKey(t, h.dsn, second)
-	stale := openWithKey(t, h.dsn, first)
-	for i, r := range h.sealedReads(t, fresh) {
-		t.Run("new key opens "+r.column, func(t *testing.T) {
-			if err := r.read(ctx); err != nil {
+	after, unreadable := h.opened(t, openWithKey(t, h.dsn, second))
+	_, stale := h.opened(t, openWithKey(t, h.dsn, first))
+	for _, tt := range counts {
+		t.Run("new key opens "+tt.table, func(t *testing.T) {
+			if err := unreadable[tt.table]; err != nil {
 				t.Errorf("read under the new key: %v", err)
 			}
+			if !slices.Equal(after[tt.table], before[tt.table]) {
+				t.Error("a value changed")
+			}
 		})
-		t.Run("old key does not open "+r.column, func(t *testing.T) {
-			if err := h.sealedReads(t, stale)[i].read(ctx); !errors.Is(err, store.ErrDecrypt) {
+		t.Run("old key does not open "+tt.table, func(t *testing.T) {
+			if err := stale[tt.table]; !errors.Is(err, store.ErrDecrypt) {
 				t.Errorf("read under the old key = %v, want ErrDecrypt", err)
 			}
 		})
 	}
 
-	t.Run("values read back unchanged", func(t *testing.T) {
-		org := fresh.Org(h.orgID)
-		dbs, err := org.DatabasesOnHost(ctx, h.hostID)
-		if err != nil || len(dbs) != 1 {
-			t.Fatalf("DatabasesOnHost: %v (%d)", err, len(dbs))
-		}
-		if got, err := org.DatabasePassword(ctx, dbs[0].ID); err != nil || got != sealedDBPass {
-			t.Errorf("database password changed or unreadable: %v", err)
-		}
-		target, err := org.StorageTargetByName(ctx, "s3")
-		if err != nil {
-			t.Fatalf("StorageTargetByName: %v", err)
-		}
-		if got, err := org.StorageTargetSecret(ctx, target.ID); err != nil || got != sealedS3Secret {
-			t.Errorf("storage secret changed or unreadable: %v", err)
-		}
-		spec, err := org.EngineTargetSpecs(ctx, h.hostID)
-		if err != nil {
-			t.Fatalf("EngineTargetSpecs: %v", err)
-		}
-		var urls int
-		for _, tg := range spec.Targets {
-			if tg.URL == sealedEngURL {
-				urls++
-			}
-		}
-		if urls != 1 {
-			t.Errorf("%d engine targets carry the original URL, want 1", urls)
-		}
-		if _, err := org.HookSecret(ctx, h.appHook); err != nil {
-			t.Errorf("hook secret unreadable: %v", err)
-		}
-		if _, err := org.HookSecret(ctx, h.appNone); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("an application with no hook = %v, want ErrNotFound", err)
-		}
-	})
-
 	t.Run("a second run changes nothing", func(t *testing.T) {
+		rows := storetest.RowsAt(t, h.dsn)
 		again, err := openWithKey(t, h.dsn, first).RotateSecretsKey(ctx, second)
 		if err != nil {
 			t.Fatalf("second RotateSecretsKey: %v", err)
 		}
-		a := ownCount(t, again, h.orgID)
-		if a.Databases+a.StorageTargets+a.EngineTargets+a.HookSecrets != 0 ||
-			a.SkippedDatabases != 1 || a.SkippedStorageTargets != 1 || a.SkippedEngineTargets != 1 ||
-			a.SkippedHookSecrets != 1 {
-			t.Errorf("second run = %+v, want every new kind skipped and none re-encrypted", a)
+		if got, want := ownCount(t, again, h.orgID), (store.RotationCount{
+			OrgID: h.orgID, SkippedVariables: h.held["variables"], SkippedCloudCredentials: h.held["cloud_credentials"],
+			SkippedGitSources: h.held["git_sources"], SkippedRegistries: h.held["registries"],
+			SkippedTunnelCredentials: h.held["tunnel_credentials"], SkippedDatabases: h.held["databases"],
+			SkippedStorageTargets: h.held["storage_targets"], SkippedEngineTargets: h.held["engine_targets"],
+			SkippedHookSecrets: h.held["applications"],
+		}); got != want {
+			t.Errorf("second run = %+v, want every value skipped and none re-encrypted", got)
+		}
+		if !maps.Equal(storetest.RowsAt(t, h.dsn), rows) {
+			t.Error("the second run wrote a row")
 		}
 	})
 }
@@ -299,8 +179,8 @@ func TestRotationCoversEverySealedColumn(t *testing.T) {
 func TestRotationDoesNotPutAnOlderValueBack(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	first, second := randomKey(t), randomKey(t)
-	h := seedSealedHub(t, first)
+	first, second := storetest.EarlierSecretsKey, randomKey(t)
+	h := seedSealedHub(t)
 	runner := openWithKey(t, h.dsn, first)
 	writer := openWithKey(t, h.dsn, first)
 
@@ -310,7 +190,7 @@ func TestRotationDoesNotPutAnOlderValueBack(t *testing.T) {
 			return
 		}
 		fired++
-		set(t, writer.Org(h.orgID), model.Variable{Scope: model.OrganizationScope, Name: "V", Value: "written-meanwhile"})
+		setVariable(t, writer, h.orgID, "REGION", "written-meanwhile")
 	})
 	rotation, err := runner.RotateSecretsKey(ctx, second)
 	if err != nil {
@@ -320,16 +200,18 @@ func TestRotationDoesNotPutAnOlderValueBack(t *testing.T) {
 		t.Fatal("the hook never ran")
 	}
 	c := ownCount(t, rotation, h.orgID)
-	if c.Variables != 0 || c.SkippedVariables != 1 {
-		t.Errorf("variables re-encrypted %d, skipped %d, want 0 and 1", c.Variables, c.SkippedVariables)
+	if c.Variables != h.held["variables"]-1 || c.SkippedVariables != 1 {
+		t.Errorf("variables re-encrypted %d, skipped %d, want %d and 1", c.Variables, c.SkippedVariables,
+			h.held["variables"]-1)
 	}
 
 	value := func(key string) (string, error) {
-		vars, err := openWithKey(t, h.dsn, key).Org(h.orgID).ListVariables(ctx, store.VariableFilter{})
-		if err != nil || len(vars) != 1 {
-			return "", errors.Join(err, errors.New("want one variable"))
+		sealed, err := runner.Bytes(ctx, `SELECT value_ciphertext FROM variables WHERE org_id = $1 AND name = 'REGION'`,
+			h.orgID)
+		if err != nil {
+			return "", err
 		}
-		return vars[0].Value, nil
+		return openWithKey(t, h.dsn, key).OpenSealed(h.orgID, sealed)
 	}
 	if got, err := value(first); err != nil || got != "written-meanwhile" {
 		t.Fatalf("after the run the variable holds %q, %v; want the value written meanwhile", got, err)

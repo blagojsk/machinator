@@ -792,34 +792,34 @@ func TestRuleCommands(t *testing.T) {
 	}
 }
 
-// TestRuleAddEngineMetrics checks `rule add` takes an engine metric and refuses a cumulative counter with the
-// sentence that says why.
+// TestRuleAddEngineMetrics checks `rule add` refuses an engine metric, which an earlier release took, as it refuses
+// an unknown one, and that a rule of that release is still listed and removed.
 func TestRuleAddEngineMetrics(t *testing.T) {
-	dsn := storetest.DSN(t)
-	tests := []struct {
-		metric string
-		want   string // "" when the rule is added
-	}{
-		{"postgresql.connections_used_percent", ""},
-		{"nginx.waiting", ""},
-		{"nginx.requests", "a counter only rises"},
-		{"postgresql.xact_commit", "a counter only rises"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.metric, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, "rule", "add", "--name", "r-"+tt.metric, "--metric", tt.metric,
+	dsn := earlierDSN(t)
+	for _, metric := range []string{"postgresql.connections_used_percent", "nginx.waiting", "nginx.requests", "load"} {
+		t.Run(metric, func(t *testing.T) {
+			code, _, stderr := runCLI(t, "rule", "add", "--name", "r-"+metric, "--metric", metric,
 				"--op", "gt", "--threshold", "1", "--database-url", dsn)
-			if tt.want == "" {
-				if code != exitOK || !strings.Contains(stdout, "added") {
-					t.Fatalf("exit %d, stdout %q, stderr %q; want the rule added", code, stdout, stderr)
-				}
-				return
-			}
-			if code != exitError || !strings.Contains(stderr, tt.want) {
-				t.Errorf("exit %d, stderr %q; want %d saying %q", code, stderr, exitError, tt.want)
+			if want := `unknown metric "` + metric + `"`; code != exitError || !strings.Contains(stderr, want) {
+				t.Errorf("exit %d, stderr %q; want %d saying %q", code, stderr, exitError, want)
 			}
 		})
 	}
+	t.Run("a stored one is listed and removed", func(t *testing.T) {
+		id := ""
+		code, stdout, stderr := runCLI(t, "rule", "list", "--database-url", dsn)
+		if code != exitOK || !strings.Contains(stdout, "postgresql.connections_used_percent") {
+			t.Fatalf("rule list: exit %d, %q, %s", code, stdout, stderr)
+		}
+		for line := range strings.Lines(stdout) {
+			if strings.Contains(line, "postgresql.") {
+				id = strings.Fields(line)[0]
+			}
+		}
+		if code, _, stderr := runCLI(t, "rule", "remove", id, "--database-url", dsn); code != exitOK {
+			t.Errorf("rule remove: exit %d, %s", code, stderr)
+		}
+	})
 }
 
 // TestRuleRemoveClearsFiredAlert checks that removing a rule while it is

@@ -104,7 +104,7 @@ func TestStacks(t *testing.T) {
 		{name: "a container with no project label is in no stack", wantLen: 0,
 			containers: []model.Container{stackContainer("bare", "running", "", "")}},
 		{name: "a restore's scratch container is not grouped", wantLen: 0,
-			containers: []model.Container{stackContainer(model.VerifyContainer("abcd1234"), "running", "a", "db")}},
+			containers: []model.Container{stackContainer("machinator-verify-abcd1234", "running", "a", "db")}},
 		{name: "stacks are sorted by project", wantLen: 2,
 			containers: []model.Container{stackContainer("z", "running", "zeta", ""), stackContainer("a", "running", "alpha", "")},
 			check: func(t *testing.T, got []model.Stack) {

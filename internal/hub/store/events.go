@@ -25,7 +25,7 @@ const eventColumns = `id, at, host_id, kind, subject, message, severity, actor`
 type EventFilter struct {
 	HostID  string    // "" for every host
 	Kind    string    // "" for every kind
-	Subject string    // "" for every subject; incident_summary and RestoreOutcomeSince set it
+	Subject string    // "" for every subject; incident_summary sets it
 	Since   time.Time // the zero time for no lower bound
 	Limit   int       // zero or less for 100; more than 1000 is capped
 }

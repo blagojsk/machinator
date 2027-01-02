@@ -882,3 +882,30 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 		}
 	})
 }
+
+func eventsOfKind(t *testing.T, f *fixture, kind string) []model.Event {
+	t.Helper()
+	events, err := f.org.Events(context.Background(), store.EventFilter{Kind: kind, Limit: 1000})
+	if err != nil {
+		t.Fatalf("Events: %v", err)
+	}
+	return events
+}
+
+// TestEmitWritesTheEventOfACancelledRequest: the act happened, so its event is kept although the caller went away.
+func TestEmitWritesTheEventOfACancelledRequest(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.emit(ctx, f.orgID, model.Event{Kind: model.EventAction, Subject: "s", Message: "cancelled emit",
+		Severity: model.Info, Actor: "a"})
+	f.action(ctx, f.principal("a"), "s", "cancelled action")
+	var got []string
+	for _, e := range eventsOfKind(t, f, model.EventAction) {
+		got = append(got, e.Message)
+	}
+	slices.Sort(got)
+	if want := []string{"cancelled action", "cancelled emit"}; !slices.Equal(got, want) {
+		t.Errorf("stored %q, want %q", got, want)
+	}
+}
