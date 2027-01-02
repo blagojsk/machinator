@@ -272,26 +272,29 @@ if [ "$(id -u)" -ne 0 ]; then
 		[ "$status" -eq 1 ] && grep -qx 'install.sh: must be run as root' "$work/err" ||
 			fail "$good: exit $status: $(head -n 1 "$work/err")"
 	done
-	# The flags of earlier versions stop nothing, whatever their value and with or without --user. The script is a copy
-	# that looks for pack in $work, so the test reads and writes nothing in /usr/local/bin.
-	script="$work/install.sh"
-	sed "s#/usr/local/bin/pack#$work/pack#g" "$here/install.sh" >"$script"
+	# The flags of earlier versions stop nothing, whatever their value and with or without --user.
 	run_script --relay --act-units 'shop*.service' --with-pack
-	[ "$(sed -n 1,3p "$work/err")" = "--with-pack is ignored: machinator only monitors
+	[ "$(grep ignored "$work/err")" = "--with-pack is ignored: machinator only monitors
 --act-units is ignored: machinator only monitors
 --relay is ignored: machinator only monitors" ] && tail -n 1 "$work/err" | grep -qx 'install.sh: must be run as root' ||
 		fail "the ignored flags: exit $status: $(cat "$work/err")"
-	grep -q "pack is an earlier" "$work/err" && fail "a pack that is not there was named"
-	: >"$work/pack"
-	run_script --with-pack
-	[ "$(sed -n 1,2p "$work/err")" = "--with-pack is ignored: machinator only monitors
-$work/pack is an earlier install's; remove it by hand" ] || fail "an earlier install's pack: $(cat "$work/err")"
-	[ -e "$work/pack" ] || fail "an earlier install's pack was removed"
-	rm "$work/pack"
-	run_script
-	! grep -q pack "$work/err" || fail "pack was named without --with-pack: $(cat "$work/err")"
-	script="$here/install.sh"
 fi
+# An earlier install's pack, for root too: --user root stops each run after the warning. The script is a copy that looks
+# for pack in $work, so the test reads and writes nothing in /usr/local/bin.
+script="$work/install.sh"
+sed "s#/usr/local/bin/pack#$work/pack#g" "$here/install.sh" >"$script"
+run_script --with-pack --user root
+grep -qx -e '--with-pack is ignored: machinator only monitors' "$work/err" || fail "--with-pack: $(cat "$work/err")"
+! grep -q "pack is an earlier" "$work/err" || fail "a pack that is not there was named"
+: >"$work/pack"
+run_script --with-pack --user root
+[ "$(sed -n 1,2p "$work/err")" = "--with-pack is ignored: machinator only monitors
+$work/pack is an earlier install's; remove it by hand" ] || fail "an earlier install's pack: $(cat "$work/err")"
+[ -e "$work/pack" ] || fail "an earlier install's pack was removed"
+run_script --user root
+! grep -q -e "$work/pack" -e "--with-pack is" "$work/err" || fail "pack was named without --with-pack: $(cat "$work/err")"
+rm "$work/pack"
+script="$here/install.sh"
 
 # ------------------------------------------- the host's refusals, with 1 --
 

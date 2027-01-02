@@ -154,13 +154,13 @@ func TestStartFailsWhatWasUnderWay(t *testing.T) {
 		{"", model.EventServerFailed, "web-11",
 			"server web-11 was left deleting and may still exist at hetzner: look there, machinator only monitors"},
 		{host.ID, model.EventDeployFailed, "storefront", "deploy 4 of storefront was left running and may be half done" +
-			" on its host: look there, machinator only monitors"},
+			" on web-1: look there, machinator only monitors"},
 		{host.ID, model.EventDeployFailed, "api",
 			"deploy 2 of api was left queued and did not start: machinator only monitors"},
 		{"", model.EventDeployFailed, "api", "rollback 3 of api was left running and may be half done" +
-			" on its 2 hosts: look there, machinator only monitors"},
+			" on web-1: look there, machinator only monitors"},
 		{"", model.EventDeployFailed, "api", "deploy 4 of api was left running and may be half done" +
-			" on its host: look there, machinator only monitors"},
+			" on the removed host gone: look there, machinator only monitors"},
 		{host.ID, model.EventBackupFailed, "cache",
 			"a backup of cache was left running and may be incomplete: machinator only monitors"},
 		{"", model.EventRunbookFailed, "release", "run " + rows.RunningRun + " of runbook release was left running and" +
@@ -216,16 +216,14 @@ func TestStartFailsWhatWasUnderWay(t *testing.T) {
 func TestAReportOfTheFirstRelease(t *testing.T) {
 	f := newFixture(t)
 	host := f.online(t, "web-1")
-	rows := f.earlier(t, host)
+	f.earlier(t, host)
 	body, err := os.ReadFile(filepath.Join("..", "model", "testdata", "report_1.0.0.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	const target = `"target_id": "targetid"`
-	if !strings.Contains(string(body), target) {
+	if !strings.Contains(string(body), `"target_id"`) {
 		t.Fatal("the report carries no engine sample")
 	}
-	body = []byte(strings.ReplaceAll(string(body), target, `"target_id": "`+rows.EngineTarget+`"`))
 	var r model.Report
 	if err := json.Unmarshal(body, &r); err != nil {
 		t.Fatal(err)

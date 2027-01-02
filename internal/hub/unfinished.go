@@ -3,7 +3,9 @@ package hub
 import (
 	"context"
 	"fmt"
+	"strings"
 
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -15,24 +17,30 @@ const unfinishedText = "machinator only monitors: this was not carried out, or n
 // more, and a row left as it is would show as under way for ever, or start when an older release is put back. Each is
 // one event, since no page lists those rows; none of these kinds opens an alert, which nothing would resolve.
 func (s *Service) failUnfinishedWork(ctx context.Context) {
-	left, err := s.st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, unfinishedText)
+	events, err := s.st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, unfinishedText, s.describeUnfinished)
 	if err != nil {
 		s.log.Error("hub: fail unfinished work", "error", err)
 		return
 	}
+	for _, e := range events {
+		s.afterEvent(context.WithoutCancel(ctx), e.OrgID, e.Event)
+	}
+}
+
+// describeUnfinished makes the one warning for each thing left under way.
+func (s *Service) describeUnfinished(left store.Unfinished) []store.OrgEvent {
+	var events []store.OrgEvent
+	at := s.now()
 	warn := func(orgID, hostID, kind, subject, format string, args ...any) {
-		s.emit(ctx, orgID, model.Event{
-			HostID: hostID, Kind: kind, Subject: subject, Severity: model.Warning, Message: fmt.Sprintf(format, args...),
-		})
+		events = append(events, store.OrgEvent{OrgID: orgID, Event: model.Event{
+			At: at, HostID: hostID, Kind: kind, Subject: subject, Severity: model.Warning,
+			Message: fmt.Sprintf(format, args...),
+		}})
 	}
 	for _, d := range left.Deployments {
 		how := "queued and did not start: machinator only monitors"
 		if d.Status == "running" {
-			where := "its host"
-			if d.Hosts > 1 {
-				where = fmt.Sprintf("its %d hosts", d.Hosts)
-			}
-			how = "running and may be half done on " + where + ": look there, machinator only monitors"
+			how = "running and may be half done on " + strings.Join(d.Hosts, ", ") + ": look there, machinator only monitors"
 		}
 		warn(d.OrgID, d.HostID, model.EventDeployFailed, d.Application,
 			"%s %d of %s was left %s", d.Kind, d.Number, d.Application, how)
@@ -56,4 +64,5 @@ func (s *Service) failUnfinishedWork(ctx context.Context) {
 			"server %s was left %s and may still exist at %s: look there, machinator only monitors",
 			srv.Name, srv.Status, srv.Provider)
 	}
+	return events
 }

@@ -87,7 +87,8 @@ An agent of 1.0.0 SHALL report to this hub and answer its log commands, and an a
 hub of 1.0.0. A key of a report or a command that a removed feature used SHALL be ignored where it arrives. An agent
 SHALL answer every kind but the four log kinds with `refused: this agent is monitor-only`, one it has never heard of
 included. A flag or a variable that an earlier release read for a removed feature SHALL be accepted, SHALL change
-nothing and SHALL be named in the log once.
+nothing and SHALL be named in the log once. A variable that only `deploy/compose.yml` passed on reaches no program and
+is named nowhere.
 
 #### Scenario: The hub is upgraded first
 - **WHEN** an agent of 1.0.0 reports to this hub and its log is followed
@@ -136,8 +137,9 @@ waiting for an approval, approved or `running`, and every cloud server left `cre
 starts if an older release is put back. It SHALL resolve the alert of a run that waited. It SHALL write one warning
 event for each of them, once: `deploy_failed`, `backup_failed`, `runbook_failed` or `server_failed`, with the
 application, database, runbook or server as its subject and with its host where there is a single one the hub knows. A
-deployment for several hosts is one event. The event of a deployment that was `running` SHALL say that its host may be
-half done, and a server's that it may still exist at its provider. None of these events SHALL open an alert, since
+deployment for several hosts is one event. The event of a deployment that was `running` SHALL name each host that may be
+half done, a removed one by its id, and a server's SHALL say that it may still exist at its provider. The rows and their
+events SHALL be stored together or not at all. None of these events SHALL open an alert, since
 nothing would resolve it.
 
 #### Scenario: A hub older than 1.0.0 is upgraded straight to this release
@@ -147,5 +149,5 @@ nothing would resolve it.
 
 #### Scenario: A deployment was under way on two hosts
 - **WHEN** the hub starts with a deployment `running` on one host and `queued` on another
-- **THEN** one `deploy_failed` event names the application and no host, says that its 2 hosts may be half done, and
-  opens no alert
+- **THEN** one `deploy_failed` event for the application names the first host as one that may be half done, and opens no
+  alert

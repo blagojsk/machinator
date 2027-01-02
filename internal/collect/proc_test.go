@@ -1,6 +1,7 @@
 package collect
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -207,23 +208,27 @@ func TestListenersMissingRoot(t *testing.T) {
 // socket it owns must still be reported -- absence of an owner is not
 // absence of the listener -- just with PID 0 and no command, and the read
 // overall must not fail.
-func TestListenersPermissionDenied(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads a directory whatever its mode")
+// deniedFS refuses to list one directory, as the kernel does for everyone but root and the process's own user. A file
+// mode would not do: the test may run as root.
+type deniedFS struct {
+	fs.ReadLinkFS
+	dir string
+}
+
+func (d deniedFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if name == d.dir {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrPermission}
 	}
+	return fs.ReadDir(d.ReadLinkFS, name)
+}
+
+func TestListenersPermissionDenied(t *testing.T) {
 	procDir := filepath.Join(t.TempDir(), "proc")
 	if err := copyDir(t, "testdata/proc", procDir); err != nil {
 		t.Fatalf("copyDir: %v", err)
 	}
-	fdDir := filepath.Join(procDir, "3000", "fd")
-	if err := os.Chmod(fdDir, 0o000); err != nil {
-		t.Fatalf("chmod fd dir: %v", err)
-	}
-	// A permission a test itself cannot restore would leave the temp dir
-	// undeletable by t.TempDir's own cleanup.
-	t.Cleanup(func() { _ = os.Chmod(fdDir, 0o700) })
 
-	h := NewHost(os.DirFS(procDir), os.DirFS("testdata/etc"), "/", LocalSystem{})
+	h := NewHost(deniedFS{os.DirFS(procDir).(fs.ReadLinkFS), "3000/fd"}, os.DirFS("testdata/etc"), "/", LocalSystem{})
 	listeners := h.Listeners()
 
 	for _, l := range listeners {

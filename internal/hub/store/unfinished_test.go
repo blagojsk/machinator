@@ -11,6 +11,7 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 func TestFailUnfinishedWork(t *testing.T) {
@@ -33,7 +34,25 @@ func TestFailUnfinishedWork(t *testing.T) {
 	st.Clock = func() time.Time { return now }
 	before := storetest.Rows(t, st)
 
-	got, err := st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, "the hub stopped")
+	t.Run("an event that cannot be stored leaves every row as it was", func(t *testing.T) {
+		_, err := st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, "the hub stopped",
+			func(store.Unfinished) []store.OrgEvent {
+				return []store.OrgEvent{{OrgID: orgID, Event: model.Event{Kind: model.EventDeployFailed, HostID: "no-host"}}}
+			})
+		if err == nil {
+			t.Error("no error")
+		}
+		if !maps.Equal(storetest.Rows(t, st), before) {
+			t.Error("a row changed")
+		}
+	})
+
+	var got store.Unfinished
+	keep := func(left store.Unfinished) []store.OrgEvent {
+		got = left
+		return nil
+	}
+	_, err = st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, "the hub stopped", keep)
 	if err != nil {
 		t.Fatalf("FailUnfinishedWorkAcrossOrganizations: %v", err)
 	}
@@ -44,10 +63,12 @@ func TestFailUnfinishedWork(t *testing.T) {
 			{OrgID: orgID, Name: "web-11", Status: "deleting", Provider: "hetzner"},
 		},
 		Deployments: []store.UnfinishedDeployment{
-			{OrgID: orgID, HostID: web.ID, Application: "api", Kind: "deploy", Number: 2, Hosts: 1, Status: "queued"},
-			{OrgID: orgID, Application: "api", Kind: "rollback", Number: 3, Hosts: 2, Status: "running"},
-			{OrgID: orgID, Application: "api", Kind: "deploy", Number: 4, Hosts: 1, Status: "running"},
-			{OrgID: orgID, HostID: web.ID, Application: "storefront", Kind: "deploy", Number: 4, Hosts: 1, Status: "running"},
+			{OrgID: orgID, HostID: web.ID, Application: "api", Kind: "deploy", Number: 2, Status: "queued"},
+			{OrgID: orgID, Application: "api", Kind: "rollback", Number: 3, Hosts: []string{"relay-1"}, Status: "running"},
+			{OrgID: orgID, Application: "api", Kind: "deploy", Number: 4, Hosts: []string{"the removed host gone"},
+				Status: "running"},
+			{OrgID: orgID, HostID: web.ID, Application: "storefront", Kind: "deploy", Number: 4, Hosts: []string{"web-1"},
+				Status: "running"},
 		},
 		Backups: []store.UnfinishedBackup{{OrgID: orgID, HostID: web.ID, Database: "cache"}},
 		Runs: []store.UnfinishedRun{
@@ -107,9 +128,9 @@ func TestFailUnfinishedWork(t *testing.T) {
 	})
 	t.Run("a second call writes nothing", func(t *testing.T) {
 		now = now.Add(time.Hour)
-		again, err := st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, "the hub stopped")
-		if err != nil || len(again.Servers)+len(again.Deployments)+len(again.Backups)+len(again.Runs) != 0 {
-			t.Errorf("second call = %+v, %v, want nothing", again, err)
+		_, err := st.Across().FailUnfinishedWorkAcrossOrganizations(ctx, "the hub stopped", keep)
+		if err != nil || len(got.Servers)+len(got.Deployments)+len(got.Backups)+len(got.Runs) != 0 {
+			t.Errorf("second call = %+v, %v, want nothing", got, err)
 		}
 		if !maps.Equal(storetest.Rows(t, st), after) {
 			t.Error("the second call changed a row")

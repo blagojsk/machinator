@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 // Unfinished is what an earlier release left under way. A HostID is "" when there is no single host to name or the
@@ -21,11 +23,12 @@ type UnfinishedServer struct {
 	OrgID, HostID, Name, Status, Provider string
 }
 
-// UnfinishedDeployment is one deployment of an application. Hosts is how many it had not ended on, and Status is
-// running when it had started on any of those, and queued otherwise.
+// UnfinishedDeployment is one deployment of an application. Hosts names those it was running on, a removed one by its
+// id, and Status is running when there is one, and queued otherwise.
 type UnfinishedDeployment struct {
 	OrgID, HostID, Application, Kind string
-	Number, Hosts                    int
+	Number                           int
+	Hosts                            []string
 	Status                           string
 }
 
@@ -39,13 +42,22 @@ type UnfinishedRun struct {
 	OrgID, ID, Runbook, Status string
 }
 
+// OrgEvent is an event and the organization it belongs to.
+type OrgEvent struct {
+	OrgID string
+	model.Event
+}
+
 // FailUnfinishedWorkAcrossOrganizations marks failed whatever an earlier release left under way, in every
-// organization, and returns it. reason goes into the log of a deployment and of a backup. No run waits for an
-// approval after it, so the alerts that say one does are resolved with them.
-func (a *AcrossStore) FailUnfinishedWorkAcrossOrganizations(ctx context.Context, reason string) (Unfinished, error) {
-	var left Unfinished
+// organization, and returns the events that describe makes of it, stored with the rows or not at all: a row that is
+// failed is never found again. reason goes into the log of a deployment and of a backup. No run waits for an approval
+// after it, so the alerts that say one does are resolved with them.
+func (a *AcrossStore) FailUnfinishedWorkAcrossOrganizations(ctx context.Context, reason string,
+	describe func(Unfinished) []OrgEvent) ([]OrgEvent, error) {
+	var events []OrgEvent
 	err := a.within(ctx, func(tx pgx.Tx) error {
 		now := a.st.now()
+		var left Unfinished
 		var err error
 		// A deployment for several hosts is a row for each, which share its number. Neither it nor a database has a
 		// foreign key to its host, and an event does.
@@ -55,7 +67,9 @@ func (a *AcrossStore) FailUnfinishedWorkAcrossOrganizations(ctx context.Context,
 				UPDATE deployments d SET status = 'failed', finished_at = $1, log = log || $2 || E'\n'
 				FROM left_over WHERE d.id = left_over.id
 				RETURNING d.org_id, d.application_id, d.host_id, d.kind, d.number, left_over.status)
-			SELECT f.org_id, CASE WHEN count(*) = 1 THEN COALESCE(min(h.id), '') ELSE '' END, a.name, f.kind, f.number, count(*),
+			SELECT f.org_id, CASE WHEN count(*) = 1 THEN COALESCE(min(h.id), '') ELSE '' END, a.name, f.kind, f.number,
+				array_agg(COALESCE(h.name, 'the removed host ' || f.host_id) ORDER BY h.name, f.host_id)
+					FILTER (WHERE f.status = 'running'),
 				CASE WHEN bool_or(f.status = 'running') THEN 'running' ELSE 'queued' END
 			FROM failed f JOIN applications a ON a.id = f.application_id LEFT JOIN hosts h ON h.id = f.host_id
 			GROUP BY f.org_id, a.id, a.name, f.kind, f.number ORDER BY f.org_id, a.name, a.id, f.number`,
@@ -86,16 +100,26 @@ func (a *AcrossStore) FailUnfinishedWorkAcrossOrganizations(ctx context.Context,
 			WHERE kind = 'runbook_pending' AND resolved_at IS NULL`, now); err != nil {
 			return err
 		}
-		left.Servers, err = collect[UnfinishedServer](ctx, tx, `WITH left_over AS (
+		if left.Servers, err = collect[UnfinishedServer](ctx, tx, `WITH left_over AS (
 				SELECT id, status FROM cloud_servers WHERE status IN ('creating', 'deleting') FOR UPDATE)
 			UPDATE cloud_servers c SET status = 'failed' FROM left_over WHERE c.id = left_over.id
-			RETURNING c.org_id, COALESCE(c.host_id, ''), c.name, left_over.status, c.provider`)
-		return err
+			RETURNING c.org_id, COALESCE(c.host_id, ''), c.name, left_over.status, c.provider`); err != nil {
+			return err
+		}
+		events = describe(left)
+		for i := range events {
+			o := a.st.Org(events[i].OrgID)
+			events[i].Event = o.prepareEvent(events[i].Event)
+			if err := o.insertEvent(ctx, tx, &events[i].Event); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return Unfinished{}, fmt.Errorf("store: fail unfinished work: %w", err)
+		return nil, fmt.Errorf("store: fail unfinished work: %w", err)
 	}
-	return left, nil
+	return events, nil
 }
 
 // collect runs a query and reads its rows into T's fields, in their order.
