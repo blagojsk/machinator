@@ -23,7 +23,7 @@ var refusals = []error{
 	model.ErrRefused, model.ErrInvalidGrantRole, store.ErrNameTaken,
 	model.ErrInvalidName, model.ErrInvalidVersion, model.ErrInvalidSettings, model.ErrInvalidTask,
 	model.ErrInvalidRunbook, model.ErrInvalidSnooze, model.ErrInvalidEngine,
-	store.ErrCloudCredentialInUse, store.ErrRunbookInFlight,
+	store.ErrRunbookInFlight,
 	ErrInvalidEnv, ErrServerNotRunning, ErrPreviewDeploy, ErrEnvironmentNeedsProject,
 	ErrBuildHostIsTarget, ErrBuildHostNeedsRegistry, ErrGitSourceInUse, ErrGitSourceKind,
 	ErrHostNotInApplication, ErrInvalidPort, ErrInvalidRef, ErrNoStorageTarget, ErrNoTunnel,
@@ -33,8 +33,7 @@ var refusals = []error{
 
 // IsRefusal reports whether err refuses what was asked. The API, MCP and the dashboard show such an error's text and
 // log any other. A provider's answer is one too: it is its own status and message, and never the request or the
-// token that reached it. ErrTunnelInUse is not listed, because it also wraps a failed delete: the store's refusal
-// under it is what matches.
+// token that reached it.
 func IsRefusal(err error) bool {
 	var cloudErr *cloud.Error
 	var tunnelErr *tunnel.Error

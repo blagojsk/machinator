@@ -25,9 +25,6 @@ import (
 
 // The errors a caller distinguishes.
 var (
-	// ErrTunnelInUse is returned when a credential a host is still reached
-	// through is asked to be removed.
-	ErrTunnelInUse = errors.New("the tunnel credential is still in use")
 	// ErrTunnelProvider is returned when a credential of one provider is
 	// asked for something only the other can do -- attaching a relay
 	// credential by name, say, which the hub creates rather than takes.
@@ -117,8 +114,8 @@ func (s *Service) AddTunnelCredential(ctx context.Context, p model.Principal,
 	return cred, nil
 }
 
-// DeleteTunnelCredential removes a credential, refusing while a host is still
-// reached through it.
+// DeleteTunnelCredential removes a credential, and the record of the hosts reached through it. The tunnel stays at its
+// provider and on its host.
 func (s *Service) DeleteTunnelCredential(ctx context.Context, p model.Principal, idOrName string) error {
 	if err := refuseRestrictedToken(p); err != nil {
 		return err
@@ -128,7 +125,7 @@ func (s *Service) DeleteTunnelCredential(ctx context.Context, p model.Principal,
 		return err
 	}
 	if err := s.org(p).DeleteTunnelCredential(ctx, cred.ID); err != nil {
-		return fmt.Errorf("%w: %w", ErrTunnelInUse, err)
+		return err
 	}
 	s.action(ctx, p, cred.Name, fmt.Sprintf("tunnel credential %s removed by %s", cred.Name, p.Actor()))
 	return nil

@@ -151,8 +151,8 @@ func TestAlertRuleSourceRegistryAndTunnelCredentialTools(t *testing.T) {
 			wantErr: hub.ErrTunnelProvider.Error(),
 		},
 		{
-			name: "delete_tunnel_credential is refused while a host is reached through it", tool: "delete_tunnel_credential",
-			args: map[string]any{"credential": "in-use-cf"}, wantErr: hub.ErrTunnelInUse.Error(),
+			name: "delete_tunnel_credential while a host is reached through it", tool: "delete_tunnel_credential", events: 1,
+			args: map[string]any{"credential": "in-use-cf"},
 		},
 		{
 			name: "delete_tunnel_credential of another organization's credential", tool: "delete_tunnel_credential",

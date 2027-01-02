@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -159,30 +158,11 @@ func (o *OrgStore) CloudCredentialToken(ctx context.Context, id string) (model.C
 	return c, token, nil
 }
 
-// ErrCloudCredentialInUse is returned by DeleteCloudCredential when a server
-// provisioned on it is still live: deleting the credential would leave
-// deleteAtProvider with no token to ask the provider to delete that server,
-// orphaning a billed machine neither the ticker nor a later delete could ever
-// reach again.
-var ErrCloudCredentialInUse = errors.New("store: cloud credential is provisioning or has a live server")
-
-// DeleteCloudCredential removes one credential by id, refusing while it has
-// a server that is not yet deleted -- see ErrCloudCredentialInUse. A server
-// it once provisioned keeps its own row after that -- credential_id is set
-// NULL by the migration's ON DELETE SET NULL, never cascaded -- so removing
-// a credential never erases the history of what it created.
+// DeleteCloudCredential removes one credential by id. A server it provisioned keeps its own row, whose credential_id the
+// foreign key sets NULL, so removing a credential never erases the history of what it created.
 func (o *OrgStore) DeleteCloudCredential(ctx context.Context, id string) error {
 	subject := fmt.Sprintf("store: delete cloud credential %q", id)
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
-		var inUse int
-		const check = `SELECT COUNT(*) FROM cloud_servers
-			WHERE org_id = $1 AND credential_id = $2 AND status <> 'deleted'`
-		if err := tx.QueryRow(ctx, check, o.orgID, id).Scan(&inUse); err != nil {
-			return 0, err
-		}
-		if inUse > 0 {
-			return 0, ErrCloudCredentialInUse
-		}
 		tag, err := tx.Exec(ctx, `DELETE FROM cloud_credentials WHERE org_id = $1 AND id = $2`, o.orgID, id)
 		return tag.RowsAffected(), err
 	})

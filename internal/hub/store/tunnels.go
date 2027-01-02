@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -171,33 +170,15 @@ func (o *OrgStore) TunnelCredentialConfig(ctx context.Context, id string) (model
 	return config, nil
 }
 
-// DeleteTunnelCredential removes a credential, refusing while a host is still
-// reached through it. The hosts column would be set to NULL by the foreign
-// key and the host would silently stop being reachable; this is what turns
-// that into a sentence naming the hosts to detach first.
+// DeleteTunnelCredential removes a credential and detaches every host that names it. The foreign key alone would leave
+// those hosts the public name of a tunnel they no longer have.
 func (o *OrgStore) DeleteTunnelCredential(ctx context.Context, id string) error {
 	subject := fmt.Sprintf("store: delete tunnel credential %q", id)
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
-		const named = `SELECT name FROM hosts WHERE org_id = $1 AND tunnel_id = $2 ORDER BY name`
-		rows, err := tx.Query(ctx, named, o.orgID, id)
-		if err != nil {
+		const detach = `UPDATE hosts SET tunnel_id = NULL, tunnel_hostname = '', tunnel_provider_id = '',
+			tunnel_stack_revision = 1 WHERE org_id = $1 AND tunnel_id = $2`
+		if _, err := tx.Exec(ctx, detach, o.orgID, id); err != nil {
 			return 0, err
-		}
-		var users []string
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			users = append(users, name)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
-		if len(users) > 0 {
-			return 0, model.Refused(fmt.Errorf("it still reaches %s", strings.Join(users, ", ")))
 		}
 		tag, err := tx.Exec(ctx, `DELETE FROM tunnel_credentials WHERE org_id = $1 AND id = $2`, o.orgID, id)
 		return tag.RowsAffected(), err

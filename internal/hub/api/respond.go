@@ -93,6 +93,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
+// decodeAct reads the body of an act. One that does not decode is not judged: Service refuses every act, after it has
+// checked who is asking.
+func decodeAct(w http.ResponseWriter, r *http.Request, v any) { _ = decodeJSON(w, r, v) }
+
 // writeServiceError maps an error from Service to the status the api spec
 // assigns it. The switch is errors.Is throughout, per the sentinels Service
 // documents — never a string compared against err.Error().
@@ -184,8 +188,6 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		a.log.Error("api: could not decrypt a stored value", "error", err)
 		writeError(w, http.StatusInternalServerError, "could not decrypt a stored value")
 	case errors.Is(err, hub.ErrInvalidEnv):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, store.ErrCloudCredentialInUse):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case hub.IsProviderOutage(err):
 		// A provider's own 429 or 5xx is not the caller's mistake -- unlike

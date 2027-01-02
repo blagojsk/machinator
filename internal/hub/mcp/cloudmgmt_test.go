@@ -8,7 +8,6 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/cloud"
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -113,8 +112,8 @@ func TestCloudCredentialAndServerTools(t *testing.T) {
 			args: map[string]any{"server": otherServer.ID}, wantErr: "not found: server",
 		},
 		{
-			name: "delete_cloud_credential is refused while a server is live", tool: "delete_cloud_credential",
-			args: map[string]any{"credential": "in-use"}, wantErr: store.ErrCloudCredentialInUse.Error(),
+			name: "delete_cloud_credential while a server is live", tool: "delete_cloud_credential", events: 1,
+			args: map[string]any{"credential": "in-use"},
 		},
 		{
 			name: "delete_cloud_credential of another organization's credential", tool: "delete_cloud_credential",

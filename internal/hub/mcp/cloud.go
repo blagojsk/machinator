@@ -141,7 +141,7 @@ type cloudCredentialIn struct {
 }
 
 const descDeleteCloudCredential = "Delete a cloud credential. Requires the act scope and records an action event " +
-	"naming the caller. It is refused while a server provisioned with it is still there."
+	"naming the caller. Only the hub's record goes: a server provisioned with it stays at its provider."
 
 // deleteCloudCredential checks the act scope and removes one credential.
 func (t *toolset) deleteCloudCredential(ctx context.Context, _ *mcp.CallToolRequest, in cloudCredentialIn) (*mcp.CallToolResult, struct{}, error) {
