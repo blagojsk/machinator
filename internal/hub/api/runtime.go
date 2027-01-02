@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -76,10 +75,7 @@ func (a *api) createApplicationTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req taskRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	// A task nobody said anything about is enabled: the point of writing one
 	// down is that it runs, and "enabled": false is how a caller says
 	// otherwise.

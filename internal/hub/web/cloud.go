@@ -161,10 +161,7 @@ func placementLabel(srv model.CloudServer, names placementNames) string {
 func (s *server) handleCreateCloudServer(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	viewer := viewerFrom(ctx)
-	if err := r.ParseForm(); err != nil {
-		s.serverError(w, hub.ErrMonitorOnly)
-		return
-	}
+	_ = r.ParseForm() // Service refuses whatever was sent, after it has checked who sent it
 	req := hub.ProvisionRequest{
 		Credential: r.PostFormValue("credential"), Name: r.PostFormValue("name"), Region: r.PostFormValue("region"),
 		Size: r.PostFormValue("size"), Image: r.PostFormValue("image"),

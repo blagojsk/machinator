@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -32,10 +31,7 @@ func (a *api) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req updateRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	result, err := a.svc.UpdateAgent(r.Context(), principalFrom(r.Context()), host, req.Version)
 	if err != nil {
 		a.writeServiceError(w, err)

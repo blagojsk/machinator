@@ -1,8 +1,6 @@
 package api
 
 import (
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/blagojsk/machinator/internal/hub"
@@ -42,12 +40,7 @@ func (a *api) deployApplication(w http.ResponseWriter, r *http.Request) {
 	var req deployRequest
 	// The body is optional and has always been: a deploy of what the
 	// application points at names nothing.
-	if r.ContentLength != 0 {
-		if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
-			a.writeServiceError(w, hub.ErrMonitorOnly)
-			return
-		}
-	}
+	decodeAct(w, r, &req)
 	rows, err := a.svc.Deploy(r.Context(), principalFrom(r.Context()), app, req.Ref, "")
 	if err != nil {
 		a.writeRequestError(w, err)
@@ -66,12 +59,7 @@ func (a *api) rollbackApplication(w http.ResponseWriter, r *http.Request) {
 	var req rollbackRequest
 	// The body is optional: no body at all means the previous succeeded
 	// deployment, which is what a rollback usually means.
-	if r.ContentLength != 0 {
-		if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
-			a.writeServiceError(w, hub.ErrMonitorOnly)
-			return
-		}
-	}
+	decodeAct(w, r, &req)
 	rows, err := a.svc.Rollback(r.Context(), principalFrom(r.Context()), app, req.To, "")
 	if err != nil {
 		a.writeRequestError(w, err)

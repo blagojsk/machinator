@@ -99,10 +99,7 @@ func (a *api) listCloudServers(w http.ResponseWriter, r *http.Request) {
 // created (still "creating") server and 201.
 func (a *api) createCloudServer(w http.ResponseWriter, r *http.Request) {
 	var req cloudServerRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	created, err := a.svc.ProvisionServer(r.Context(), principalFrom(r.Context()), hub.ProvisionRequest{
 		Credential: req.Credential, Name: req.Name, Region: req.Region, Size: req.Size, Image: req.Image,
 		Project: req.Project, Environment: req.Environment,

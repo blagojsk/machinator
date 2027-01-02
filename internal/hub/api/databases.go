@@ -1,8 +1,6 @@
 package api
 
 import (
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/blagojsk/machinator/internal/hub"
@@ -160,12 +158,7 @@ func (a *api) backupDatabase(w http.ResponseWriter, r *http.Request) {
 	var req backupRequest
 	// The body is optional: none at all means the target the database is
 	// already backed up to, which is what asking for a backup usually means.
-	if r.ContentLength != 0 {
-		if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
-			a.writeServiceError(w, hub.ErrMonitorOnly)
-			return
-		}
-	}
+	decodeAct(w, r, &req)
 	row, err := a.svc.BackupDatabase(r.Context(), principalFrom(r.Context()), db, req.Target, "")
 	if err != nil {
 		a.writeRequestError(w, err)
@@ -218,10 +211,7 @@ func (a *api) setSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req scheduleRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	stored, err := a.svc.SetBackupSchedule(r.Context(), principalFrom(r.Context()), db, model.BackupSchedule{
 		EveryHours: req.EveryHours,
 		AtMinute:   req.AtMinute,

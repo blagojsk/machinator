@@ -45,9 +45,11 @@ func TestEveryActingFormShowsTheRefusal(t *testing.T) {
 					t.Errorf("%s: %d %.200s, want 403 and the refusal", name, rec.Code, rec.Body)
 				}
 			}
-			rec := f.post(t, path, nil, member)
-			if rec.Code/100 != 4 || strings.Contains(rec.Body.String(), "machinator only monitors") {
-				t.Errorf("a viewer: %d %.200s, want the refusal of the role", rec.Code, rec.Body)
+			for _, form := range []url.Values{nil, nonsense} {
+				rec := f.post(t, path, form, member)
+				if rec.Code/100 != 4 || strings.Contains(rec.Body.String(), "machinator only monitors") {
+					t.Errorf("a viewer with %v: %d %.200s, want the refusal of the role", form, rec.Code, rec.Body)
+				}
 			}
 		})
 	}

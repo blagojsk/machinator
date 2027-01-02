@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -117,10 +116,7 @@ func (a *api) setProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req proxyRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	principal := principalFrom(r.Context())
 	var state model.ProxyState
 	var err error
@@ -156,10 +152,7 @@ func (a *api) setWildcard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req wildcardBody
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	updated, err := a.svc.SetHostWildcard(r.Context(), principalFrom(r.Context()), host, req.Domain)
 	if err != nil {
 		a.writeRequestError(w, err)

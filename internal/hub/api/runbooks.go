@@ -3,7 +3,6 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -34,10 +33,7 @@ func (a *api) listRunbooks(w http.ResponseWriter, r *http.Request) {
 // and 201.
 func (a *api) createRunbook(w http.ResponseWriter, r *http.Request) {
 	var req runbookRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	created, err := a.svc.CreateRunbook(r.Context(), principalFrom(r.Context()), model.Runbook{
 		Name:        req.Name,
 		Description: req.Description,
@@ -74,9 +70,7 @@ func (a *api) getRunbook(w http.ResponseWriter, r *http.Request) {
 // description and steps whole.
 func (a *api) updateRunbook(w http.ResponseWriter, r *http.Request) {
 	var req runbookRequest
-	// A body that does not decode is left to the refusal below, which follows the lookup: another organization's runbook
-	// is a 404 whatever was sent.
-	_ = decodeJSON(w, r, &req)
+	decodeAct(w, r, &req)
 	updated, err := a.svc.UpdateRunbook(r.Context(), principalFrom(r.Context()), r.PathValue("id"), model.Runbook{
 		Name:        req.Name,
 		Description: req.Description,

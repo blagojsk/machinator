@@ -6,7 +6,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -54,8 +53,7 @@ const descAttachTunnel = "Put a host with no public address of its own in front 
 	"asynchronous: this returns the state immediately and how the host took it arrives as a tunnel_configured " +
 	"or tunnel_failed event."
 
-// attachTunnel checks the act scope, resolves the host and whichever of the
-// two ways was named, and attaches it.
+// attachTunnel checks the act scope, resolves the host, and answers the refusal.
 func (t *toolset) attachTunnel(ctx context.Context, _ *mcp.CallToolRequest, in attachTunnelIn) (*mcp.CallToolResult, model.TunnelState, error) {
 	if err := t.requireAct(ctx); err != nil {
 		return nil, model.TunnelState{}, err
@@ -64,29 +62,9 @@ func (t *toolset) attachTunnel(ctx context.Context, _ *mcp.CallToolRequest, in a
 	if err != nil {
 		return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
 	}
-	if (in.Credential == "") == (in.Relay == "") {
-		return nil, model.TunnelState{}, hub.ErrMonitorOnly
-	}
-	if in.Relay != "" {
-		relay, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Relay)
-		if err != nil {
-			return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("host %q", in.Relay))
-		}
-		state, err := t.svc.AttachRelay(ctx, t.caller(ctx), host, relay)
-		if err != nil {
-			return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("relay %q for %q", in.Relay, host.Name))
-		}
-		return nil, state, nil
-	}
-	cred, err := t.svc.ResolveTunnelCredential(ctx, t.caller(ctx), in.Credential)
-	if err != nil {
-		return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("tunnel credential %q", in.Credential))
-	}
-	state, err := t.svc.AttachTunnel(ctx, t.caller(ctx), host, cred)
-	if err != nil {
-		return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("tunnel %q for %q", in.Credential, host.Name))
-	}
-	return nil, state, nil
+	// Neither way is looked up: the answer is the same whatever was named.
+	_, err = t.svc.AttachTunnel(ctx, t.caller(ctx), host, model.TunnelCredential{})
+	return nil, model.TunnelState{}, t.toolErr(err, fmt.Sprintf("tunnel on host %q", in.Host))
 }
 
 const descDetachTunnel = "Stop reaching a host through a tunnel: the host's connector or reverse tunnel is taken " +
@@ -155,7 +133,7 @@ type deleteTunnelCredentialIn struct {
 }
 
 const descDeleteTunnelCredential = "Delete a tunnel credential. Requires the act scope and records an action " +
-	"event naming the caller. It is refused while a host is still reached through it: detach_tunnel first."
+	"event naming the caller. Only the hub's record goes: a tunnel made with it stays at its provider and on its host."
 
 // deleteTunnelCredential checks the act scope and removes one credential.
 func (t *toolset) deleteTunnelCredential(ctx context.Context, _ *mcp.CallToolRequest, in deleteTunnelCredentialIn) (*mcp.CallToolResult, struct{}, error) {

@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -41,10 +40,7 @@ func (a *api) createCleanupSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req cleanupRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	sched := model.CleanupSchedule{
 		Kinds:        pruneKindsOf(req.Kinds),
 		EveryHours:   req.EveryHours,
@@ -105,10 +101,7 @@ func (a *api) runCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req cleanupRunRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		a.writeServiceError(w, hub.ErrMonitorOnly)
-		return
-	}
+	decodeAct(w, r, &req)
 	kinds := pruneKindsOf(req.Kinds)
 	result, err := a.svc.RunCleanup(r.Context(), principalFrom(r.Context()), host, kinds)
 	if err != nil {

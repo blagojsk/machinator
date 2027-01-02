@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 const monitorOnlyBody = `{"error":"refused: machinator only monitors"}`
@@ -119,6 +121,15 @@ func TestEveryActingRouteIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := storetest.ActTargets(t, h.st, h.org, h.host, relay)
+	elsewhere, err := h.org.AddProject(ctx, "elsewhere", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, restricted, err := h.org.CreateToken(ctx, "ci", []model.Scope{model.ScopeRead, model.ScopeAct}, time.Time{},
+		elsewhere.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	before := storetest.Rows(t, h.st)
 	for route := range refusedRoutes {
 		method, pattern, _ := strings.Cut(route, " ")
@@ -130,6 +141,12 @@ func TestEveryActingRouteIsRefused(t *testing.T) {
 				if got := body(t, resp); resp.StatusCode != http.StatusForbidden ||
 					strings.TrimSpace(string(got)) != monitorOnlyBody {
 					t.Errorf("with %s: %d %s, want 403 %s", name, resp.StatusCode, got, monitorOnlyBody)
+				}
+			}
+			for _, payload := range []string{"", "{}", "{"} {
+				resp := h.doRaw(method, path, restricted, payload)
+				if got := body(t, resp); resp.StatusCode/100 != 4 || strings.TrimSpace(string(got)) == monitorOnlyBody {
+					t.Errorf("a token of another project with %q: %d %s, want its own refusal", payload, resp.StatusCode, got)
 				}
 			}
 			resp := h.doRaw(method, path, h.readToken, "{}")

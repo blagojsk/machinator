@@ -94,6 +94,12 @@ func TestEveryActingToolIsRefused(t *testing.T) {
 			}
 		})
 	}
+	for _, way := range []string{"relay", "credential"} {
+		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": a.Host.Name, way: "no-such-thing"})
+		if got := contentText(t, res); !res.IsError || got != "refused: machinator only monitors" {
+			t.Errorf("attach_tunnel with an unknown %s: %q, want the refusal", way, got)
+		}
+	}
 	if walked != len(refusedTools) {
 		t.Errorf("walked %d tools, want %d", walked, len(refusedTools))
 	}
