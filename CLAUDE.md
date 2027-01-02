@@ -7,11 +7,12 @@ to — **built so an AI operator can do anything a person can through it, and no
 
 **Never store a token or a host secret in clear.** Store its SHA-256; show the secret once, when it is created.
 
-**Never perform an action — anything that changes a host or the hub's configuration — without the `act` scope**, and
-never without writing an `action` event that names the actor.
+**Never change the hub's records or configuration without the `act` scope**, and never without writing an `action` event
+that names the actor. Nothing here changes a host.
 
 **Never add an endpoint or a tool that runs an arbitrary command on a host.** The constants in `model.CommandKind`
-are the whole vocabulary; a new one is a new constant, a new agent handler, and an archived change that shipped it.
+are the whole vocabulary, and each only reads a log; a new one only reads too, and is a new constant, a new agent
+handler, and an archived change that shipped it.
 
 **Never open an inbound port on an agent.** The agent only ever connects out to the hub.
 
@@ -22,7 +23,7 @@ container name is rejected by `model.ValidName` before it is used — rejected, 
 
 Whoever works here never changes a DNS record, MX, SPF and name servers included, and never sets a key, secret or
 password on a host or in GitHub, by hand or by running machinator. What the product does for its operator is not limited
-by this. A scratch hub gets users, tokens and passwords of its own, and never a credential for a real zone, host or
+by this. A scratch hub gets users, tokens and passwords of its own, and never a credential for a real host or
 account: where a planned change must be tried against a real one, the owner runs that part, and a session records the
 answers and corrects the code.
 
@@ -36,7 +37,8 @@ answers and corrects the code.
 - Mark a pull request ready. Each branch from master has a pull request for transparency only; marking it ready asks for
   the owner's green light ("From a branch to master" below).
 - Modify `go.mod`, or add a migration. The three dependencies on record — `pgx`, the MCP Go SDK and
-  `golang.org/x/crypto` for SSH mode — are the whole list: Docker is spoken to with `net/http` over its socket and
+  `golang.org/x/crypto` for SSH mode — are the whole list; `golang.org/x/oauth2` is required for the end-to-end tests
+  alone. Docker is spoken to with `net/http` over its socket and
   systemd through its own CLI on purpose, and HTMX and uPlot are the dashboard's whole front-end toolkit. An addition is
   measured against "is this genuinely more than a few hundred lines of well-scoped Go?", not convenience, and its reason
   is written here.
@@ -52,7 +54,6 @@ nothing and approves nothing.
 # The agent
 
 - `systemctl`, `journalctl` and the Docker socket are reached from `internal/collect` and nowhere else.
-- A restart's output is the tool's combined stdout and stderr.
 
 # The hub
 

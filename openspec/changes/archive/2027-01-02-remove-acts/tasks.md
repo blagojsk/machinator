@@ -59,7 +59,7 @@
       them. Verified by `openspec validate --all --strict`.
 - [x] 5.5 The emptied specs are deleted when this change is archived. Verified by `openspec list --specs`.
 
-- [ ] 5.6 The lines of `CLAUDE.md` that this change makes untrue are put to the owner. Verified by their answer.
+- [x] 5.6 The lines of `CLAUDE.md` that this change makes untrue are put to the owner. Verified by their answer.
 
 ## 6. The whole
 

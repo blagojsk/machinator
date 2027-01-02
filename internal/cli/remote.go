@@ -18,9 +18,9 @@ import (
 )
 
 // runRemote routes `machinator remote`: every subcommand that drives a
-// running hub over HTTP with an API token,
-// names with --hub/MACHINATOR_HUB_URL and --token/MACHINATOR_API_TOKEN, over the
-// API's read side and its snoozes. See runHost for how -h, --help, help and a
+// running hub over HTTP, over the API's read side and its snoozes. The hub and
+// the API token are named with --hub/MACHINATOR_HUB_URL and
+// --token/MACHINATOR_API_TOKEN. See runHost for how -h, --help, help and a
 // bare `remote` are answered.
 func runRemote(ctx context.Context, e env, args []string) error {
 	if len(args) == 0 {
