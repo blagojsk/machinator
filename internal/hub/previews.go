@@ -482,7 +482,6 @@ func (s *Service) closePullRequest(ctx context.Context, org *store.OrgStore, rep
 	if err != nil {
 		return err
 	}
-	removing := false
 	for _, pv := range rows {
 		switch pv.Status {
 		case model.PreviewActive:
@@ -491,7 +490,6 @@ func (s *Service) closePullRequest(ctx context.Context, org *store.OrgStore, rep
 				return err
 			}
 			if moved {
-				removing = true
 				s.emit(ctx, org.OrgID(), model.Event{
 					Kind: model.EventAction, Subject: pv.Name, Severity: model.Info, Actor: actor,
 					Message: fmt.Sprintf("preview %s of %s removal requested by %s: pull request closed",
@@ -503,8 +501,6 @@ func (s *Service) closePullRequest(ctx context.Context, org *store.OrgStore, rep
 				return err
 			}
 		}
-	}
-	if removing {
 	}
 	return nil
 }

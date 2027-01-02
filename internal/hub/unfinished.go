@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
@@ -16,11 +17,26 @@ const unfinishedText = "machinator only monitors: this was not carried out, or n
 // so only rows that cannot be written would keep it going.
 const maxUnfinishedSweeps = 50
 
-// failUnfinishedWork fails every deployment that is queued or running and every runbook run that is approved or
-// running. Nothing carries them out any more, and a row left as it is would show as under way for ever, or start when
+// failUnfinishedWork fails every cloud server that is being created or deleted, every deployment that is queued or
+// running and every runbook run that is approved or running. Nothing carries them out any more, and a row left as it is would show as under way for ever, or start when
 // an older release is put back.
 func (s *Service) failUnfinishedWork(ctx context.Context) {
 	across := s.st.Across()
+	servers, err := across.CloudServersInFlightAcrossOrganizations(ctx)
+	if err != nil {
+		s.log.Error("hub: list cloud servers in flight", "error", err)
+	}
+	for _, srv := range servers {
+		if err := s.st.Org(srv.OrgID).SetCloudServerStatus(ctx, srv.ID, model.CloudServerFailed, srv.IPv4); err != nil {
+			s.log.Error("hub: settle cloud server", "server", srv.ID, "error", err)
+			continue
+		}
+		s.emit(ctx, srv.OrgID, model.Event{
+			HostID: srv.HostID, Kind: model.EventServerFailed, Subject: srv.Name, Severity: model.Warning,
+			Message: fmt.Sprintf("server %s was left %s and may still exist at %s: look there, machinator only monitors",
+				srv.Name, srv.Status, srv.Provider),
+		})
+	}
 	for range maxUnfinishedSweeps {
 		queued, err := across.QueuedDeploymentsAcrossOrganizations(ctx)
 		if err != nil {
@@ -64,7 +80,7 @@ func (s *Service) failUnfinishedWork(ctx context.Context) {
 			if err != nil {
 				s.log.Error("hub: runbook of run", "run", run.ID, "error", err)
 			}
-			s.finishRunbookRun(ctx, run, runbook, model.RunFailed, unfinishedText)
+			s.finishRunbookRun(ctx, run, runbook, model.RunFailed, "the upgrade: "+unfinishedText)
 		}
 	}
 }

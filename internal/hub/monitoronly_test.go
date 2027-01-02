@@ -446,8 +446,22 @@ func TestStartFailsWhatWasUnderWayAndActsOnNothing(t *testing.T) {
 	if _, err := a.org.ClaimRunbookRun(ctx, started.ID); err != nil {
 		t.Fatal(err)
 	}
+	deleting, err := a.org.AddCloudServer(ctx, model.CloudServer{
+		Provider: model.Hetzner, Name: "web-10", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.org.SetCloudServerStatus(ctx, deleting.ID, model.CloudServerDeleting, ""); err != nil {
+		t.Fatal(err)
+	}
 	a.runOnce(t)
 
+	for _, id := range []string{a.server.ID, deleting.ID} { // the fixture's own is being created
+		if got, err := a.org.CloudServerByID(ctx, id); err != nil || got.Status != model.CloudServerFailed {
+			t.Errorf("server %s is %s, %v; want failed", id, got.Status, err)
+		}
+	}
 	for _, id := range []string{a.deployed.ID, running[0].ID} {
 		if d, err := a.org.DeploymentByID(ctx, id); err != nil || d.Status != model.DeploymentFailed {
 			t.Errorf("deployment %s is %s, %v; want failed", id, d.Status, err)
@@ -464,7 +478,8 @@ func TestStartFailsWhatWasUnderWayAndActsOnNothing(t *testing.T) {
 	for _, e := range a.events.take() {
 		kinds[e.Kind]++
 	}
-	if want := map[string]int{model.EventDeployFailed: 2, model.EventRunbookFailed: 2}; !maps.Equal(kinds, want) {
+	if want := map[string]int{model.EventDeployFailed: 2, model.EventRunbookFailed: 2,
+		model.EventServerFailed: 2}; !maps.Equal(kinds, want) {
 		t.Errorf("wrote the events %v, want %v", kinds, want)
 	}
 
