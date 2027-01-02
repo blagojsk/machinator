@@ -303,6 +303,8 @@ refused until you say so:
 mach host ssh-trust web-2   # forget the pin; the next connection pins what the host presents
 ```
 
+DSA (`ssh-dss`) keys are refused, as the key file and as the host's own key.
+
 The account needs to read `/proc` and `/etc` for metrics, run `systemctl` and `journalctl` (the `systemd-journal` group)
 for units and their logs, and belong to the `docker` group for containers. That group is as good as root, so leave it
 out where containers need not be watched. A missing

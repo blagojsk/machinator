@@ -1,13 +1,18 @@
 package sshmode
 
 import (
+	"encoding/asn1"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
+	"github.com/blagojsk/machinator/internal/model"
 )
 
 func TestDialPinsAndVerifiesTheHostKey(t *testing.T) {
@@ -76,5 +81,26 @@ func TestDialRejectsAnUnknownClientKey(t *testing.T) {
 	host.SSHKeyPath = other.ClientKeyPath // a good key, for a different host
 	if _, _, err := dial(t.Context(), host, 10*time.Second); err == nil {
 		t.Fatal("dial with an unauthorized key returned no error")
+	}
+}
+
+// x/crypto 0.57 parsed this key, and the dial went on to the network.
+func TestDialRefusesADSAKeyFile(t *testing.T) {
+	p, q := new(big.Int).Lsh(big.NewInt(1), 1023), new(big.Int).Lsh(big.NewInt(1), 159)
+	der, err := asn1.Marshal(struct {
+		Version       int
+		P, Q, G, Y, X *big.Int
+	}{0, p, q, big.NewInt(2), big.NewInt(2), big.NewInt(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "id_dsa")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "DSA PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host := model.Host{Name: "old", SSHAddress: "127.0.0.1", SSHPort: 1, SSHUser: "deploy", SSHKeyPath: path}
+	_, _, err = dial(t.Context(), host, time.Second)
+	if err == nil || !strings.Contains(err.Error(), "key at "+path+" for old") {
+		t.Errorf("dial with a DSA key file = %v, want the key refused by name", err)
 	}
 }
