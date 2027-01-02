@@ -209,18 +209,9 @@ func (s *server) handleSetDomain(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
-		return
-	}
-	port := 0
-	if raw := r.PostFormValue("port"); raw != "" {
-		port, err = strconv.Atoi(raw)
-		if err != nil {
-			http.Error(w, "port must be a number", http.StatusBadRequest)
-			return
-		}
-	}
+	// A form that makes no sense is left to Service, which says first whether this person may ask at all.
+	_ = r.ParseForm()
+	port, _ := strconv.Atoi(r.PostFormValue("port"))
 	_, err = s.svc.SetDomain(ctx, principal, app, model.Domain{
 		Domain:  r.PostFormValue("domain"),
 		HostID:  r.PostFormValue("host"),

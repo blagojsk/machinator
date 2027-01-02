@@ -58,8 +58,8 @@ func TestAlertRuleSourceRegistryAndTunnelCredentialTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddHost: %v", err)
 	}
-	if _, err := f.svc.AttachTunnel(ctx, actor, cfHost, cred); err != nil {
-		t.Fatalf("AttachTunnel: %v", err)
+	if err := f.org.SetHostTunnel(ctx, cfHost.ID, cred.ID, "cf-host.example.test", "cf-1"); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
 	}
 	envs, err := f.svc.ListEnvironments(ctx, actor, project.ID)
 	if err != nil {
@@ -151,8 +151,8 @@ func TestAlertRuleSourceRegistryAndTunnelCredentialTools(t *testing.T) {
 			wantErr: hub.ErrTunnelProvider.Error(),
 		},
 		{
-			name: "delete_tunnel_credential is refused while a host is reached through it", tool: "delete_tunnel_credential",
-			args: map[string]any{"credential": "in-use-cf"}, wantErr: hub.ErrTunnelInUse.Error(),
+			name: "delete_tunnel_credential while a host is reached through it", tool: "delete_tunnel_credential", events: 1,
+			args: map[string]any{"credential": "in-use-cf"},
 		},
 		{
 			name: "delete_tunnel_credential of another organization's credential", tool: "delete_tunnel_credential",

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/internal/hub/release"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
@@ -564,43 +564,6 @@ func TestLogsBadSinceIs400(t *testing.T) {
 	}
 }
 
-func TestRestartActionEvent(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		resp := h.do("GET", "/api/agent/commands?wait=5", h.hostSecret, nil)
-		out := decode[struct {
-			Commands []model.Command `json:"commands"`
-		}](t, resp)
-		if len(out.Commands) != 1 {
-			t.Errorf("polled commands = %d, want 1", len(out.Commands))
-			return
-		}
-		resultResp := h.do("POST", "/api/agent/results", h.hostSecret, model.CommandResult{
-			ID: out.Commands[0].ID, OK: true, Output: "restarted",
-		})
-		resultResp.Body.Close()
-	}()
-
-	resp := h.do("POST", "/api/hosts/web-1/units/nginx.service/restart", h.actToken, nil)
-	result := decode[model.CommandResult](t, resp)
-	<-done
-	if !result.OK {
-		t.Fatalf("result = %+v", result)
-	}
-
-	events := decode[[]model.Event](t, h.do("GET", "/api/events?kind=action", h.readToken, nil))
-	if len(events) != 1 {
-		t.Fatalf("action events = %d, want 1", len(events))
-	}
-	if events[0].Actor != "actor" {
-		t.Fatalf("actor = %q, want %q", events[0].Actor, "actor")
-	}
-}
-
 // TestExportEvents is the audit trail export: both formats, and the
 // organization boundary the rest of the API holds.
 func TestExportEvents(t *testing.T) {
@@ -691,42 +654,6 @@ func TestExportEvents(t *testing.T) {
 		}
 		resp.Body.Close()
 	})
-}
-
-func TestRestartNoPoller(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-
-	resp := h.do("POST", "/api/hosts/web-1/units/nginx.service/restart", h.actToken, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusGatewayTimeout {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusGatewayTimeout, body(t, resp))
-	}
-}
-
-func TestRestartHostOffline(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-	if err := h.org.SetHostOnline(context.Background(), h.host.ID, false); err != nil {
-		t.Fatalf("SetHostOnline: %v", err)
-	}
-
-	resp := h.do("POST", "/api/hosts/web-1/units/nginx.service/restart", h.actToken, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusServiceUnavailable, body(t, resp))
-	}
-}
-
-func TestRestartInvalidName(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-
-	resp := h.do("POST", "/api/hosts/web-1/units/a;b/restart", h.actToken, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-	}
 }
 
 func TestRestartUnknownHost(t *testing.T) {
@@ -1278,6 +1205,18 @@ func TestReleasesUnavailableWithoutASource(t *testing.T) {
 	}
 }
 
+func TestAgentReleaseSaysTheDownloadWasTooSlow(t *testing.T) {
+	h := newTestHub(t, func(c *hub.Config) { c.Releases = &fakeReleases{err: release.ErrTooSlow} })
+	resp := h.do("GET", "/api/agent/release/v0.3.1/amd64", h.hostSecret, nil)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusServiceUnavailable)
+	}
+	if text := body(t, resp); !strings.Contains(text, hub.ErrReleaseTooSlow.Error()) {
+		t.Errorf("body = %s, want %q", text, hub.ErrReleaseTooSlow)
+	}
+}
+
 func TestListReleasesMarksCurrent(t *testing.T) {
 	fake := &fakeReleases{versions: []string{"v0.3.1", "v0.2.0"}}
 	h := newTestHub(t, func(c *hub.Config) { c.Releases = fake; c.Version = "v0.2.0" })
@@ -1380,43 +1319,6 @@ func TestAgentReleaseInvalidVersionIs400(t *testing.T) {
 	}
 }
 
-func TestUpdateAgentActionEvent(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		resp := h.do("GET", "/api/agent/commands?wait=5", h.hostSecret, nil)
-		out := decode[struct {
-			Commands []model.Command `json:"commands"`
-		}](t, resp)
-		if len(out.Commands) != 1 {
-			t.Errorf("polled commands = %d, want 1", len(out.Commands))
-			return
-		}
-		if out.Commands[0].Kind != model.SelfUpdate || out.Commands[0].Target != "v0.3.1" {
-			t.Errorf("command = %+v, want a self_update to v0.3.1", out.Commands[0])
-		}
-		resultResp := h.do("POST", "/api/agent/results", h.hostSecret, model.CommandResult{
-			ID: out.Commands[0].ID, OK: true, Output: "updated; restarting",
-		})
-		resultResp.Body.Close()
-	}()
-
-	resp := h.do("POST", "/api/hosts/web-1/update", h.actToken, map[string]string{"version": "v0.3.1"})
-	result := decode[model.CommandResult](t, resp)
-	<-done
-	if !result.OK {
-		t.Fatalf("result = %+v", result)
-	}
-
-	events := decode[[]model.Event](t, h.do("GET", "/api/events?kind=action", h.readToken, nil))
-	if len(events) != 1 || events[0].Actor != "actor" || events[0].Subject != "v0.3.1" {
-		t.Fatalf("events = %+v, want one action on v0.3.1 by actor", events)
-	}
-}
-
 func TestUpdateAgentRequiresAct(t *testing.T) {
 	h := newTestHub(t)
 	h.report(t)
@@ -1425,134 +1327,5 @@ func TestUpdateAgentRequiresAct(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusForbidden, body(t, resp))
-	}
-}
-
-func TestUpdateAgentInvalidVersionIs400(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-
-	resp := h.do("POST", "/api/hosts/web-1/update", h.actToken, map[string]string{"version": "not-a-version"})
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-	}
-}
-
-func TestLifecycleRoutes(t *testing.T) {
-	routes := []struct {
-		name, path, target string
-	}{
-		{"start_unit", "units/%s/start", "nginx.service"},
-		{"stop_unit", "units/%s/stop", "nginx.service"},
-		{"enable_unit", "units/%s/enable", "nginx.service"},
-		{"disable_unit", "units/%s/disable", "nginx.service"},
-		{"start_container", "containers/%s/start", "app"},
-		{"stop_container", "containers/%s/stop", "app"},
-	}
-	path := func(host, route, target string) string {
-		return "/api/hosts/" + host + "/" + fmt.Sprintf(route, target)
-	}
-	// answer polls once as the host's agent and posts result for the command it was handed.
-	answer := func(t *testing.T, h *testHub, kind model.CommandKind, target string, result model.CommandResult) func() {
-		t.Helper()
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			out := decode[struct {
-				Commands []model.Command `json:"commands"`
-			}](t, h.do("GET", "/api/agent/commands?wait=5", h.hostSecret, nil))
-			if len(out.Commands) != 1 || out.Commands[0].Kind != kind || out.Commands[0].Target != target {
-				t.Errorf("polled commands = %+v, want one %s of %s", out.Commands, kind, target)
-				return
-			}
-			result.ID = out.Commands[0].ID
-			h.do("POST", "/api/agent/results", h.hostSecret, result).Body.Close()
-		}()
-		return func() { <-done }
-	}
-	for _, rt := range routes {
-		kind := model.CommandKind(rt.name)
-		t.Run(rt.name+" ok", func(t *testing.T) {
-			h := newTestHub(t)
-			h.report(t)
-			wait := answer(t, h, kind, rt.target, model.CommandResult{OK: true, Output: "done"})
-			resp := h.do("POST", path("web-1", rt.path, rt.target), h.actToken, nil)
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d, want 200, body = %s", resp.StatusCode, body(t, resp))
-			}
-			result := decode[model.CommandResult](t, resp)
-			wait()
-			if !result.OK || result.Output != "done" {
-				t.Errorf("result = %+v, want ok with the host's output", result)
-			}
-			events := decode[[]model.Event](t, h.do("GET", "/api/events?kind=action", h.readToken, nil))
-			if len(events) != 1 || events[0].Actor != "actor" || events[0].Subject != rt.target {
-				t.Errorf("action events = %+v, want one by the token on %s", events, rt.target)
-			}
-		})
-		t.Run(rt.name+" tool failed", func(t *testing.T) {
-			h := newTestHub(t)
-			h.report(t)
-			wait := answer(t, h, kind, rt.target, model.CommandResult{Error: "systemctl said no"})
-			resp := h.do("POST", path("web-1", rt.path, rt.target), h.actToken, nil)
-			if resp.StatusCode != http.StatusOK {
-				t.Fatalf("status = %d, want 200, body = %s", resp.StatusCode, body(t, resp))
-			}
-			result := decode[model.CommandResult](t, resp)
-			wait()
-			if result.OK || result.Error != "systemctl said no" {
-				t.Errorf("result = %+v, want ok false with the error", result)
-			}
-		})
-		t.Run(rt.name+" read-only token", func(t *testing.T) {
-			h := newTestHub(t)
-			resp := h.do("POST", path("does-not-exist", rt.path, rt.target), h.readToken, nil)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusForbidden {
-				t.Fatalf("status = %d, want 403", resp.StatusCode)
-			}
-			if msg := errorMessage(t, resp); msg != "forbidden: act scope required" {
-				t.Errorf("error = %q, want the act scope refusal", msg)
-			}
-		})
-		t.Run(rt.name+" another organization's host", func(t *testing.T) {
-			h := newTestHub(t)
-			resp := h.do("POST", path(h.bHost.Name, rt.path, rt.target), h.actToken, nil)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusNotFound {
-				t.Fatalf("status = %d, want 404, body = %s", resp.StatusCode, body(t, resp))
-			}
-		})
-		t.Run(rt.name+" invalid name", func(t *testing.T) {
-			h := newTestHub(t)
-			h.report(t)
-			resp := h.do("POST", path("web-1", rt.path, "a;b"), h.actToken, nil)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, want 400, body = %s", resp.StatusCode, body(t, resp))
-			}
-		})
-		t.Run(rt.name+" host not reporting", func(t *testing.T) {
-			h := newTestHub(t)
-			h.report(t)
-			if err := h.org.SetHostOnline(context.Background(), h.host.ID, false); err != nil {
-				t.Fatalf("SetHostOnline: %v", err)
-			}
-			resp := h.do("POST", path("web-1", rt.path, rt.target), h.actToken, nil)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusServiceUnavailable {
-				t.Fatalf("status = %d, want 503, body = %s", resp.StatusCode, body(t, resp))
-			}
-		})
-		t.Run(rt.name+" no answer", func(t *testing.T) {
-			h := newTestHub(t)
-			h.report(t)
-			resp := h.do("POST", path("web-1", rt.path, rt.target), h.actToken, nil)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusGatewayTimeout {
-				t.Fatalf("status = %d, want 504, body = %s", resp.StatusCode, body(t, resp))
-			}
-		})
 	}
 }

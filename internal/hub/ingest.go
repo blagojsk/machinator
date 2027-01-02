@@ -105,7 +105,6 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 			s.log.Debug("hub: engine samples dropped", "host", host.Name, "dropped", dropped)
 		}
 	}
-	s.syncEngines(ctx, host, r, now)
 	// Processes is an inventory, not a state machine: it is replaced like
 	// every other snapshot, but nothing here diffs it, because there is no
 	// "process failed" event to raise.

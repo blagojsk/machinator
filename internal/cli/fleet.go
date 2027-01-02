@@ -67,6 +67,9 @@ func runFleetUpdate(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if len(rest) > 0 {
 		return usagef(fs.Usage, "unexpected argument %q", rest[0])
 	}

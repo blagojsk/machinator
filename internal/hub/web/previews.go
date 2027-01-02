@@ -146,29 +146,13 @@ func (s *server) handlePreviewSettings(w http.ResponseWriter, r *http.Request) {
 	enabled := r.FormValue("enabled") != ""
 	host := strings.TrimSpace(r.FormValue("host"))
 	in := hub.PreviewSettingsUpdate{Enabled: &enabled, Host: &host}
-	var err error
-	if in.MaxCount, err = formInt(r, "max_count"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if in.MaxAgeDays, err = formInt(r, "max_age_days"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if raw := strings.TrimSpace(r.FormValue("cpus")); raw != "" {
-		cpus, perr := strconv.ParseFloat(raw, 64)
-		if perr != nil {
-			http.Error(w, "cpus must be a number, e.g. 0.5", http.StatusBadRequest)
-			return
-		}
+	// A field that is no number is left out, and the rest to Service, which says first whether this person may ask at all.
+	in.MaxCount, _ = formInt(r, "max_count")
+	in.MaxAgeDays, _ = formInt(r, "max_age_days")
+	if cpus, err := strconv.ParseFloat(strings.TrimSpace(r.FormValue("cpus")), 64); err == nil {
 		in.CPUs = &cpus
 	}
-	if raw := strings.TrimSpace(r.FormValue("memory")); raw != "" {
-		memory, perr := strconv.ParseUint(raw, 10, 64)
-		if perr != nil {
-			http.Error(w, "memory must be a whole number of bytes", http.StatusBadRequest)
-			return
-		}
+	if memory, err := strconv.ParseUint(strings.TrimSpace(r.FormValue("memory")), 10, 64); err == nil {
 		in.Memory = &memory
 	}
 	if _, err := s.svc.SetPreviewSettings(ctx, principal, r.PathValue("id"), in); err != nil {
@@ -184,11 +168,7 @@ func (s *server) handlePreviewSettings(w http.ResponseWriter, r *http.Request) {
 func (s *server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	principal := viewerFrom(ctx).Principal()
-	number, err := formInt(r, "pull_request")
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
+	number, _ := formInt(r, "pull_request")
 	req := hub.PreviewRequest{
 		ApplicationID: r.PathValue("id"),
 		Branch:        strings.TrimSpace(r.FormValue("branch")),

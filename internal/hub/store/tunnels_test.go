@@ -375,10 +375,9 @@ func TestSetHostTunnel(t *testing.T) {
 	})
 }
 
-// TestDeleteTunnelCredentialRefusedWhileHostUsesIt checks the sentence
-// DeleteTunnelCredential turns the foreign key into: it names the host that
-// still reaches the credential, and succeeds once that host is detached.
-func TestDeleteTunnelCredentialRefusedWhileHostUsesIt(t *testing.T) {
+// TestDeleteTunnelCredentialDetachesItsHosts checks that a credential in use goes, and takes the record of the tunnel
+// off the host with it.
+func TestDeleteTunnelCredentialDetachesItsHosts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newTunnelFixture(t)
@@ -392,22 +391,15 @@ func TestDeleteTunnelCredentialRefusedWhileHostUsesIt(t *testing.T) {
 		t.Fatalf("SetHostTunnel: %v", err)
 	}
 
-	err = f.org.DeleteTunnelCredential(ctx, cred.ID)
-	if err == nil {
-		t.Fatal("DeleteTunnelCredential while in use was accepted")
-	}
-	if !strings.Contains(err.Error(), "web-1") {
-		t.Errorf("error = %q, want it to name %q", err, "web-1")
-	}
-
-	if err := f.org.SetHostTunnel(ctx, hostID, "", "", ""); err != nil {
-		t.Fatalf("SetHostTunnel(detach): %v", err)
-	}
 	if err := f.org.DeleteTunnelCredential(ctx, cred.ID); err != nil {
 		t.Fatalf("DeleteTunnelCredential: %v", err)
 	}
 	if _, err := f.org.TunnelCredentialByID(ctx, cred.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("TunnelCredentialByID after delete = %v, want ErrNotFound", err)
+	}
+	host, err := f.org.HostByID(ctx, hostID)
+	if err != nil || host.TunnelID != "" || host.TunnelHostname != "" || host.TunnelProviderID != "" {
+		t.Errorf("host = %+v, %v; want no tunnel on it", host, err)
 	}
 }
 

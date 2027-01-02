@@ -19,17 +19,9 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-# /run/dbus/system_bus_socket is how `systemctl` reaches systemd itself.
-# Verified on an Ubuntu host under this exact hardening: unit
-# collection, container collection and a restart all worked with ProtectSystem
-# strict and only these two paths writable.
-# A bin dir at the end of this line is where a self_update command writes its
-# replacement binary beside the running one, then renames it in; a
-# monitor-only install leaves it off.
-ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket /usr/local/bin
-# /var/lib/machinator, created and made writable by systemd, is where a
-# deploy keeps each application's checkout and its .env: ProtectSystem=strict
-# would otherwise make the whole of /var read-only to this unit.
+# The sockets below are how the agent reads Docker and systemd. Its own binary is read-only to it: it updates nothing.
+ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket
+# /var/lib/machinator, created by systemd, is where the agent keeps os-updates.json.
 StateDirectory=machinator
 
 [Install]

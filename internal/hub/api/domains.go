@@ -59,44 +59,15 @@ func (a *api) listDomains(w http.ResponseWriter, r *http.Request) {
 	writeList(w, http.StatusOK, domains)
 }
 
-// createDomain handles POST …/domains: it gives the application a domain on
-// one of its hosts and sends that host its route set. Setting the same
-// domain again replaces it and keeps its id, so this answers 201 either way
-// -- there is one row afterwards whichever it was.
+// createDomain handles POST /api/projects/{project}/environments/{env}/applications/{app}/domains, which is refused to
+// everyone. It reads no body: a host named there would be looked up before the refusal.
 func (a *api) createDomain(w http.ResponseWriter, r *http.Request) {
 	app, ok := a.resolveApplication(w, r)
 	if !ok {
 		return
 	}
-	var req domainRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
-	principal := principalFrom(r.Context())
-	host, err := a.svc.ResolveHost(r.Context(), principal, req.Host)
-	if err != nil {
-		a.writeServiceError(w, err)
-		return
-	}
-	tls := true
-	if req.TLS != nil {
-		tls = *req.TLS
-	}
-	created, err := a.svc.SetDomain(r.Context(), principal, app, model.Domain{
-		HostID:     host.ID,
-		Domain:     req.Domain,
-		Service:    req.Service,
-		Port:       req.Port,
-		Primary:    req.Primary,
-		RedirectTo: req.RedirectTo,
-		TLS:        tls,
-	})
-	if err != nil {
-		a.writeRequestError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, created)
+	_, err := a.svc.SetDomain(r.Context(), principalFrom(r.Context()), app, model.Domain{})
+	a.writeServiceError(w, err)
 }
 
 // deleteDomain handles DELETE …/domains/{id}. {id} is a domain id or the
@@ -145,10 +116,7 @@ func (a *api) setProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req proxyRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	principal := principalFrom(r.Context())
 	var state model.ProxyState
 	var err error
@@ -184,10 +152,7 @@ func (a *api) setWildcard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req wildcardBody
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	updated, err := a.svc.SetHostWildcard(r.Context(), principalFrom(r.Context()), host, req.Domain)
 	if err != nil {
 		a.writeRequestError(w, err)

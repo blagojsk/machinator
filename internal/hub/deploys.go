@@ -69,6 +69,9 @@ func (s *Service) Deploy(ctx context.Context, p model.Principal, app model.Appli
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return nil, err
 	}
+	if err := refuseAct(); err != nil {
+		return nil, err
+	}
 	if ref != "" && !model.ValidRef(ref) {
 		return nil, fmt.Errorf("%q is not a branch, a tag or a commit: %w", ref, ErrInvalidRef)
 	}
@@ -87,6 +90,9 @@ func (s *Service) Deploy(ctx context.Context, p model.Principal, app model.Appli
 // collapses rather than the case it serves.
 func (s *Service) Rollback(ctx context.Context, p model.Principal, app model.Application, to, actor string) ([]model.Deployment, error) {
 	if err := mayOperate(p, app.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := refuseAct(); err != nil {
 		return nil, err
 	}
 	target, err := s.rollbackTarget(ctx, p, app, to)
@@ -144,6 +150,9 @@ func (s *Service) rollbackTarget(ctx context.Context, p model.Principal, app mod
 // its own -- which is what the dispatch a restart runs depends on.
 func (s *Service) queueDeployments(ctx context.Context, p model.Principal, app model.Application, template model.Deployment) ([]model.Deployment, error) {
 	if err := mayOperate(p, app.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := refuseAct(); err != nil {
 		return nil, err
 	}
 	if len(app.Hosts) == 0 {
@@ -282,6 +291,9 @@ func (s *Service) CreateHookSecret(ctx context.Context, p model.Principal, app m
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return "", err
 	}
+	if err := refuseAct(); err != nil {
+		return "", err
+	}
 	secret, err := s.org(p).SetHookSecret(ctx, app.ID)
 	if err != nil {
 		return "", err
@@ -298,6 +310,9 @@ func (s *Service) CreateHookSecret(ctx context.Context, p model.Principal, app m
 // endpoint answers 404 to all of them and a caller cannot use it to find out
 // which applications exist.
 func (s *Service) HookDeploy(ctx context.Context, applicationID, signature string, body []byte) ([]model.Deployment, error) {
+	if err := refuseAct(); err != nil {
+		return nil, err
+	}
 	app, err := s.st.Across().ApplicationAcrossOrganizations(ctx, applicationID)
 	if err != nil {
 		return nil, err
@@ -371,7 +386,7 @@ func (s *Service) startDeployment(ctx context.Context, d model.Deployment) {
 // order by a race, and the last deployment to reach the host is the one that
 // decides what runs there.
 func (s *Service) startDeployments(ctx context.Context, ds []model.Deployment) {
-	if len(ds) == 0 || s.deferWork {
+	if len(ds) == 0 {
 		return
 	}
 	// WithoutCancel keeps the request's values -- there are none the store
@@ -615,49 +630,6 @@ func (s *Service) finishDeployment(ctx context.Context, d model.Deployment, stat
 			s.reconfigureProxy(ctx, host)
 		}
 	}
-}
-
-// dispatchDeployments picks up the deployments no request handed over: one
-// the management CLI queued straight into the database, and one a hub that
-// restarted left behind. It also fails the deployments a restart left
-// running, which nothing is waiting for any more.
-func (s *Service) dispatchDeployments(ctx context.Context) {
-	queued, err := s.st.Across().QueuedDeploymentsAcrossOrganizations(ctx)
-	if err != nil {
-		s.log.Error("hub: list queued deployments", "error", err)
-		return
-	}
-	// Grouped by host, not started one by one: the query is ordered oldest
-	// first, and two rows for one host have to reach it in that order.
-	for _, byHost := range deploymentsByHost(queued) {
-		s.startDeployments(ctx, byHost)
-	}
-
-	// A deployment claimed by a hub that is gone has nobody left to finish
-	// it. The cutoff is the whole time a deploy is allowed plus the grace
-	// the wait itself carries, so a deploy that is genuinely still running
-	// is never mistaken for an abandoned one.
-	stale, err := s.st.Across().RunningDeploymentsAcrossOrganizations(ctx, s.now().Add(-s.deployTimeout-deployGrace))
-	if err != nil {
-		s.log.Error("hub: list running deployments", "error", err)
-		return
-	}
-	for _, d := range stale {
-		s.finishDeployment(ctx, d, model.DeploymentFailed,
-			"the hub stopped while this deployment was running; what the host did with it is not recorded\n", "", nil)
-	}
-}
-
-// deploymentsByHost groups deployments by the host that carries them out,
-// each group keeping the order it arrived in. Map iteration decides which
-// host goes first, which nothing depends on; what matters is the order
-// within one host's slice.
-func deploymentsByHost(ds []model.Deployment) map[string][]model.Deployment {
-	out := make(map[string][]model.Deployment)
-	for _, d := range ds {
-		out[d.HostID] = append(out[d.HostID], d)
-	}
-	return out
 }
 
 // deployGrace is how much longer than the command wait a deployment's own

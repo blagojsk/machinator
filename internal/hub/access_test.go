@@ -44,8 +44,8 @@ func newAccessFixture(t *testing.T) *accessFixture {
 		if err != nil {
 			t.Fatalf("AddApplication(%s): %v", name, err)
 		}
-		task, err := f.svc.AddApplicationTask(ctx, f.actor, app, model.ApplicationTask{
-			Name: "nightly", Argv: []string{"echo", "hi"}, Schedule: "every 1h", Enabled: true,
+		task, err := f.org.AddApplicationTask(ctx, model.ApplicationTask{
+			ApplicationID: app.ID, Name: "nightly", Argv: []string{"echo", "hi"}, Schedule: "every 1h", Enabled: true,
 		})
 		if err != nil {
 			t.Fatalf("AddApplicationTask(%s): %v", name, err)
@@ -230,6 +230,8 @@ func verdict(err error) string {
 		return "notfound"
 	case errors.Is(err, ErrForbidden):
 		return "forbidden"
+	case errors.Is(err, ErrMonitorOnly):
+		return "refused"
 	}
 	return "error: " + err.Error()
 }
@@ -368,39 +370,40 @@ func TestWritesNeedTheEffectiveRole(t *testing.T) {
 	targets := []target{{f.shop, f.shopApp}, {f.blog, f.blogApp}}
 	writes := []struct {
 		name string
+		act  bool // refused to everyone whose role would do
 		do   func(p model.Principal, tg target) error
 	}{
-		{"SetVariable at the application", func(p model.Principal, tg target) error {
+		{"SetVariable at the application", false, func(p model.Principal, tg target) error {
 			_, err := f.svc.SetVariable(ctx, p, model.Variable{
 				Scope: model.ApplicationScope, ScopeID: tg.app.ID, Name: "A", Value: "1"})
 			return err
 		}},
-		{"SetVariable at the project", func(p model.Principal, tg target) error {
+		{"SetVariable at the project", false, func(p model.Principal, tg target) error {
 			_, err := f.svc.SetVariable(ctx, p, model.Variable{
 				Scope: model.ProjectScope, ScopeID: tg.project.ID, Name: "P", Value: "1"})
 			return err
 		}},
-		{"AddEnvironment", func(p model.Principal, tg target) error {
+		{"AddEnvironment", false, func(p model.Principal, tg target) error {
 			_, err := f.svc.AddEnvironment(ctx, p, tg.project.ID, "env-"+string(p.Reach.RoleIn(tg.project.ID))+p.Actor())
 			return err
 		}},
-		{"AddApplicationTask", func(p model.Principal, tg target) error {
+		{"AddApplicationTask", true, func(p model.Principal, tg target) error {
 			_, err := f.svc.AddApplicationTask(ctx, p, tg.app, model.ApplicationTask{
 				Name: "t-" + p.Actor(), Argv: []string{"true"}, Schedule: "every 1h", Enabled: true})
 			return err
 		}},
-		{"SetTag at the application", func(p model.Principal, tg target) error {
+		{"SetTag at the application", false, func(p model.Principal, tg target) error {
 			return f.svc.SetTag(ctx, p, model.TagApplication, tg.app.ID, "x")
 		}},
-		{"CreateHookSecret", func(p model.Principal, tg target) error {
+		{"CreateHookSecret", true, func(p model.Principal, tg target) error {
 			_, err := f.svc.CreateHookSecret(ctx, p, tg.app)
 			return err
 		}},
-		{"SetApplicationSettings", func(p model.Principal, tg target) error {
+		{"SetApplicationSettings", false, func(p model.Principal, tg target) error {
 			_, err := f.svc.SetApplicationSettings(ctx, p, tg.app, model.RuntimeSettings{})
 			return err
 		}},
-		{"UpdateProject", func(p model.Principal, tg target) error {
+		{"UpdateProject", false, func(p model.Principal, tg target) error {
 			_, err := f.svc.UpdateProject(ctx, p, tg.project.ID, tg.project.Name, "d")
 			return err
 		}},
@@ -410,6 +413,9 @@ func TestWritesNeedTheEffectiveRole(t *testing.T) {
 			for _, tg := range targets {
 				t.Run(pr.name+"/"+w.name+"/"+tg.project.Name, func(t *testing.T) {
 					want := pr.expectation(tg.project.ID, f.shop.ID, true)
+					if w.act && want == "ok" {
+						want = "refused"
+					}
 					if got := verdict(w.do(pr.p, tg)); got != want {
 						t.Errorf("answered %s, want %s", got, want)
 					}
@@ -575,7 +581,7 @@ func TestRunbooksAreCheckedAgainstTheReachOfRequesterAndApprover(t *testing.T) {
 	owner := f.person(t, "rb-owner@example.test", model.RoleOwner, nil)
 	operator := f.person(t, "rb-op@example.test", model.RoleOperator, map[string]model.Role{f.shop.ID: model.RoleOperator})
 	plan := func(name string, app model.Application) model.Runbook {
-		rb, err := f.svc.CreateRunbook(ctx, owner, model.Runbook{Name: name, Steps: []model.RunbookStep{
+		rb, err := f.org.AddRunbook(ctx, model.Runbook{Name: name, Steps: []model.RunbookStep{
 			{Kind: model.StepDeployApplication, Application: app.ID, NeedsApproval: true}}})
 		if err != nil {
 			t.Fatalf("CreateRunbook: %v", err)
@@ -593,14 +599,13 @@ func TestRunbooksAreCheckedAgainstTheReachOfRequesterAndApprover(t *testing.T) {
 			t.Errorf("%d runs were queued, %v", len(runs), err)
 		}
 	})
-	t.Run("a run naming a reached application is queued", func(t *testing.T) {
-		run, err := f.svc.StartRunbook(ctx, operator, shopPlan.Name)
-		if err != nil || run.Status != model.RunPendingApproval {
-			t.Fatalf("StartRunbook = %+v, %v", run, err)
+	t.Run("a run naming a reached application is refused as every act is", func(t *testing.T) {
+		if _, err := f.svc.StartRunbook(ctx, operator, shopPlan.Name); !errors.Is(err, ErrMonitorOnly) {
+			t.Fatalf("StartRunbook = %v, want ErrMonitorOnly", err)
 		}
 	})
 	t.Run("an approver who does not reach the application is refused", func(t *testing.T) {
-		run, err := f.svc.StartRunbook(ctx, owner, blogPlan.Name)
+		run, err := f.org.AddRunbookRun(ctx, blogPlan.ID, "owner", "")
 		if err != nil {
 			t.Fatal(err)
 		}

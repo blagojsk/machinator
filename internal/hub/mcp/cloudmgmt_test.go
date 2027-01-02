@@ -8,7 +8,6 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/cloud"
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -30,22 +29,24 @@ func TestCloudCredentialAndServerTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddCloudCredential: %v", err)
 	}
-	server, err := f.svc.ProvisionServer(ctx, actor, hub.ProvisionRequest{
-		Credential: inUse.ID, Name: "web-1", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	server, err := f.st.Org(actor.OrgID).AddCloudServer(ctx, model.CloudServer{
+		CredentialID: inUse.ID, Provider: model.Hetzner, ProviderID: "srv-1", Name: "web-1",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
 	})
 	if err != nil {
-		t.Fatalf("ProvisionServer: %v", err)
+		t.Fatalf("AddCloudServer: %v", err)
 	}
 	neighbour := f.otherOrgPrincipal(t)
 	otherCred, err := f.svc.AddCloudCredential(ctx, neighbour, model.Hetzner, "theirs", "sk-theirs")
 	if err != nil {
 		t.Fatalf("AddCloudCredential (other org): %v", err)
 	}
-	otherServer, err := f.svc.ProvisionServer(ctx, neighbour, hub.ProvisionRequest{
-		Credential: otherCred.ID, Name: "theirs-1", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	otherServer, err := f.st.Org(neighbour.OrgID).AddCloudServer(ctx, model.CloudServer{
+		CredentialID: otherCred.ID, Provider: model.Hetzner, ProviderID: "srv-1", Name: "theirs-1",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
 	})
 	if err != nil {
-		t.Fatalf("ProvisionServer (other org): %v", err)
+		t.Fatalf("AddCloudServer: %v", err)
 	}
 	cs := f.actorServer(t)
 
@@ -111,8 +112,8 @@ func TestCloudCredentialAndServerTools(t *testing.T) {
 			args: map[string]any{"server": otherServer.ID}, wantErr: "not found: server",
 		},
 		{
-			name: "delete_cloud_credential is refused while a server is live", tool: "delete_cloud_credential",
-			args: map[string]any{"credential": "in-use"}, wantErr: store.ErrCloudCredentialInUse.Error(),
+			name: "delete_cloud_credential while a server is live", tool: "delete_cloud_credential", events: 1,
+			args: map[string]any{"credential": "in-use"},
 		},
 		{
 			name: "delete_cloud_credential of another organization's credential", tool: "delete_cloud_credential",

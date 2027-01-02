@@ -6,8 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/blagojsk/machinator/internal/hub"
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/model"
@@ -47,44 +45,23 @@ func (f *fixture) deployApp(t *testing.T, actor model.Principal, hostNames ...st
 	return f.addApplication(t, actor, project.ID, ids)
 }
 
+// addDeployment stores a deployment of app to its first host.
+func (f *fixture) addDeployment(t *testing.T, app model.Application) model.Deployment {
+	t.Helper()
+	rows, err := f.org.AddDeployments(context.Background(),
+		model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "actor"}, app.Hosts[:1])
+	if err != nil {
+		t.Fatalf("AddDeployments: %v", err)
+	}
+	return rows[0]
+}
+
 // deployArgs is the three names every deploy tool takes, read straight off
 // an application: its own id resolves the same as the name it was created
 // with, and using ids here keeps these tests independent of what addProject
 // and addApplication chose to call theirs.
 func deployArgs(app model.Application) map[string]any {
 	return map[string]any{"project": app.ProjectID, "environment": app.EnvironmentID, "application": app.ID}
-}
-
-// TestDeployApplicationTool checks that deploy_application queues one row
-// per host sharing a number, before any of them has been claimed.
-func TestDeployApplicationTool(t *testing.T) {
-	f := newDeployFixture(t)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	app := f.deployApp(t, actor, "web-1", "web-2")
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	res := callTool(t, cs, "deploy_application", deployArgs(app))
-	if res.IsError {
-		t.Fatalf("IsError, content = %v", res.Content)
-	}
-	var rows []model.Deployment
-	decode(t, res, &rows)
-	if len(rows) != 2 {
-		t.Fatalf("deploy_application returned %d rows, want one per host", len(rows))
-	}
-	for _, d := range rows {
-		if d.Status != model.DeploymentQueued {
-			t.Errorf("status = %q, want %q", d.Status, model.DeploymentQueued)
-		}
-		if d.Number != rows[0].Number {
-			t.Errorf("numbers = %d and %d, want one shared", rows[0].Number, d.Number)
-		}
-		if d.ApplicationID != app.ID {
-			t.Errorf("application_id = %q, want %q", d.ApplicationID, app.ID)
-		}
-	}
 }
 
 // TestDeployApplicationForbidden checks that a read-only token's call is
@@ -126,34 +103,6 @@ func TestRollbackApplicationForbidden(t *testing.T) {
 	}
 }
 
-// TestRollbackApplicationNothingToRollBackTo drives rollback_application on
-// an application that has never deployed. It comes back as a tool result
-// with IsError set and the reason in its text, the way "not found" does --
-// the call named a real application and asked something of it that cannot be
-// done yet, which is a thing a model reads and decides on, not a protocol
-// failure it cannot introspect.
-func TestRollbackApplicationNothingToRollBackTo(t *testing.T) {
-	f := newDeployFixture(t)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	app := f.deployApp(t, actor, "web-1")
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "rollback_application", Arguments: deployArgs(app),
-	})
-	if err != nil {
-		t.Fatalf("CallTool: %v, want a tool result carrying the refusal", err)
-	}
-	if !res.IsError {
-		t.Fatal("IsError = false, want the refusal as a tool error")
-	}
-	if text := contentText(t, res); !strings.Contains(text, "no earlier succeeded deployment") {
-		t.Errorf("content = %q, want it to contain %q", text, "no earlier succeeded deployment")
-	}
-}
-
 // TestListDeploymentsTool checks that an application with nothing queued
 // against it lists as [] rather than null, and that a queued deploy shows up
 // in the same list a read-only token can read.
@@ -175,11 +124,7 @@ func TestListDeploymentsTool(t *testing.T) {
 		t.Fatalf("list_deployments = %+v, want none before a deploy", none)
 	}
 
-	actServer := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	actCS := connect(t, actServer)
-	if res := callTool(t, actCS, "deploy_application", deployArgs(app)); res.IsError {
-		t.Fatalf("deploy_application: IsError, content = %v", res.Content)
-	}
+	f.addDeployment(t, app)
 
 	after := callTool(t, readCS, "list_deployments", deployArgs(app))
 	if after.IsError {
@@ -209,24 +154,16 @@ func TestGetDeploymentTool(t *testing.T) {
 	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
 	cs := connect(t, server)
 
-	deployed := callTool(t, cs, "deploy_application", deployArgs(app))
-	if deployed.IsError {
-		t.Fatalf("deploy_application: IsError, content = %v", deployed.Content)
-	}
-	var rows []model.Deployment
-	decode(t, deployed, &rows)
-	if len(rows) != 1 {
-		t.Fatalf("deploy_application returned %+v, want 1 row", rows)
-	}
+	row := f.addDeployment(t, app)
 
-	res := callTool(t, cs, "get_deployment", map[string]any{"deployment": rows[0].ID})
+	res := callTool(t, cs, "get_deployment", map[string]any{"deployment": row.ID})
 	if res.IsError {
 		t.Fatalf("IsError, content = %v", res.Content)
 	}
 	var got model.Deployment
 	decode(t, res, &got)
-	if got.ID != rows[0].ID {
-		t.Errorf("get_deployment id = %q, want %q", got.ID, rows[0].ID)
+	if got.ID != row.ID {
+		t.Errorf("get_deployment id = %q, want %q", got.ID, row.ID)
 	}
 
 	missing := callTool(t, cs, "get_deployment", map[string]any{"deployment": "00000000"})

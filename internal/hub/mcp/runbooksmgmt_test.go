@@ -16,42 +16,21 @@ func TestRunbookManagementTools(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	step := func(unit string) model.RunbookStep {
-		return model.RunbookStep{Kind: model.StepRestartUnit, Host: "web1", Unit: unit, NeedsApproval: true}
-	}
-	mk := func(p model.Principal, name string) model.Runbook {
-		rb, err := f.svc.CreateRunbook(ctx, p, model.Runbook{Name: name, Steps: []model.RunbookStep{step("nginx.service")}})
-		if err != nil {
-			t.Fatalf("CreateRunbook %s: %v", name, err)
-		}
-		return rb
-	}
-	editable, doomed, busy := mk(actor, "editable"), mk(actor, "doomed"), mk(actor, "busy")
+	editable, doomed, busy := f.addRunbook(t, actor, "editable"), f.addRunbook(t, actor, "doomed"), f.addRunbook(t, actor, "busy")
 	neighbour := f.otherOrgPrincipal(t)
-	other := mk(neighbour, "theirs")
-	otherRun, err := f.svc.StartRunbook(ctx, neighbour, other.ID)
-	if err != nil {
-		t.Fatalf("StartRunbook (other org): %v", err)
-	}
-	_ = otherRun
+	other := f.addRunbook(t, neighbour, "theirs")
+	f.addRun(t, neighbour, other)
 
 	// A run of "doomed", decided by a person, so that it is a run the delete
 	// takes with it and not one that holds it back.
-	decided, err := f.svc.StartRunbook(ctx, actor, doomed.ID)
-	if err != nil {
-		t.Fatalf("StartRunbook: %v", err)
-	}
+	decided := f.addRun(t, actor, doomed)
 	person := model.Principal{OrgID: f.orgID, User: &model.User{Email: "alice@example.test"}, Role: model.RoleOperator, Reach: model.ReachAll()}
 	if _, err := f.svc.RejectRun(ctx, person, decided.ID); err != nil {
 		t.Fatalf("RejectRun: %v", err)
 	}
-	first, err := f.svc.StartRunbook(ctx, actor, busy.ID)
-	if err != nil {
-		t.Fatalf("StartRunbook: %v", err)
-	}
+	first := f.addRun(t, actor, busy)
 	cs := f.actorServer(t)
 
-	newSteps := []map[string]any{{"kind": "stop_unit", "host": "web1", "unit": "cron.service", "needs_approval": true}}
 	f.runToolCases(t, cs, "actor", []toolCase{
 		{
 			name: "get_runbook by name", tool: "get_runbook", args: map[string]any{"runbook": "editable"},
@@ -60,35 +39,6 @@ func TestRunbookManagementTools(t *testing.T) {
 		{
 			name: "get_runbook of another organization's runbook", tool: "get_runbook",
 			args: map[string]any{"runbook": other.ID}, wantErr: "not found: runbook",
-		},
-		{
-			name: "update_runbook replaces the runbook whole", tool: "update_runbook", events: 1,
-			args: map[string]any{"runbook": "editable", "name": "edited", "steps": newSteps},
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				var got model.Runbook
-				decode(t, res, &got)
-				if got.ID != editable.ID || got.Name != "edited" || got.Description != "" ||
-					len(got.Steps) != 1 || got.Steps[0].Kind != model.StepStopUnit {
-					t.Errorf("runbook = %+v, want the same row replaced whole", got)
-				}
-				f.sameAsRoute(t, res, "/api/runbooks/"+editable.ID)
-			},
-		},
-		{
-			name: "update_runbook refuses a step outside the vocabulary", tool: "update_runbook",
-			args: map[string]any{"runbook": "edited", "name": "edited",
-				"steps": []map[string]any{{"kind": "delete_everything", "needs_approval": true}}},
-			wantErr: model.ErrInvalidRunbook.Error(),
-		},
-		{
-			name: "update_runbook is refused while a run is outstanding", tool: "update_runbook",
-			args:    map[string]any{"runbook": "busy", "name": "busy", "steps": newSteps},
-			wantErr: store.ErrRunbookInFlight.Error(),
-		},
-		{
-			name: "update_runbook of another organization's runbook", tool: "update_runbook",
-			args:    map[string]any{"runbook": other.ID, "name": "mine", "steps": newSteps},
-			wantErr: "not found: runbook",
 		},
 		{
 			name: "delete_runbook is refused while a run is outstanding", tool: "delete_runbook",
@@ -110,14 +60,8 @@ func TestRunbookManagementTools(t *testing.T) {
 	})
 
 	// Two more runs of "busy", so that there are three to order and cap.
-	second, err := f.svc.StartRunbook(ctx, actor, busy.ID)
-	if err != nil {
-		t.Fatalf("StartRunbook: %v", err)
-	}
-	third, err := f.svc.StartRunbook(ctx, actor, busy.ID)
-	if err != nil {
-		t.Fatalf("StartRunbook: %v", err)
-	}
+	second := f.addRun(t, actor, busy)
+	third := f.addRun(t, actor, busy)
 	f.runToolCases(t, cs, "actor", []toolCase{
 		{
 			name: "list_runbook_runs is newest first and keeps to its runbook", tool: "list_runbook_runs",

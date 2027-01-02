@@ -143,7 +143,7 @@ func printAppUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s app deploy APP --project P --env E [--ref REF]\n", Program)
 	fmt.Fprintf(w, "  %s app rollback APP --project P --env E [--to DEPLOYMENT]\n", Program)
 	fmt.Fprintf(w, "  %s app deployments APP --project P --env E [--limit N]\n", Program)
-	fmt.Fprintf(w, "  %s app hook APP --project P --env E    prints the webhook secret once\n", Program)
+	fmt.Fprintf(w, "  %s app hook APP --project P --env E\n", Program)
 	fmt.Fprintf(w, "  %s app domain add|list|remove ...   domains, over a running hub\n", Program)
 	fmt.Fprintf(w, "  %s app settings <show|set> APP --project P --env E ...\n", Program)
 	fmt.Fprintf(w, "  %s app task <add|list|remove|run> ...\n", Program)
@@ -221,6 +221,9 @@ func runProjectList(ctx context.Context, e env, args []string) error {
 	})
 }
 
+// leftRunning says what a removal does not touch.
+const leftRunning = "what it ran on a host, its DNS records and its tunnels stay as they are"
+
 func runProjectRemove(ctx context.Context, e env, args []string) error {
 	fs := newFlagSet(e.stderr, "project remove", "PROJECT [flags]")
 	dsn := databaseFlag(fs)
@@ -240,7 +243,7 @@ func runProjectRemove(ctx context.Context, e env, args []string) error {
 		if err := w.org.DeleteProject(ctx, project.ID); err != nil {
 			return err
 		}
-		fmt.Fprintf(e.stdout, "removed %s and everything under it\n", project.Name)
+		fmt.Fprintf(e.stdout, "removed %s and everything under it from the hub; %s\n", project.Name, leftRunning)
 		return nil
 	})
 }
@@ -339,7 +342,7 @@ func runEnvRemove(ctx context.Context, e env, args []string) error {
 		if err := w.org.DeleteEnvironment(ctx, env.ID); err != nil {
 			return err
 		}
-		fmt.Fprintf(e.stdout, "removed %s and its applications\n", env.Name)
+		fmt.Fprintf(e.stdout, "removed %s and its applications from the hub; %s\n", env.Name, leftRunning)
 		return nil
 	})
 }
@@ -680,7 +683,7 @@ func runAppRemove(ctx context.Context, e env, args []string) error {
 		if err := w.org.DeleteApplication(ctx, app.ID); err != nil {
 			return err
 		}
-		fmt.Fprintf(e.stdout, "removed %s\n", app.Name)
+		fmt.Fprintf(e.stdout, "removed %s from the hub; %s\n", app.Name, leftRunning)
 		return nil
 	})
 }

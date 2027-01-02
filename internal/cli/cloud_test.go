@@ -96,38 +96,6 @@ func TestCloudCredentialCommands(t *testing.T) {
 	}
 }
 
-// TestCloudServerAddRequiresPublicURL is what the flow refuses before it
-// ever reaches a credential, a host or a provider: the cloud-provisioning
-// spec is explicit that there is no point creating a server whose agent
-// has nowhere to report to.
-func TestCloudServerAddRequiresPublicURL(t *testing.T) {
-	dsn := storetest.DSN(t)
-	t.Setenv("MACHINATOR_HUB_PUBLIC_URL", "")
-
-	code, _, stderr := runCLI(t, "cloud", "server", "add",
-		"--credential", "does-not-matter", "--name", "web-1",
-		"--region", "fsn1", "--size", "cx22", "--image", "ubuntu-24.04",
-		"--database-url", dsn)
-	if code != exitUsage {
-		t.Fatalf("exit = %d, want %d (a usage mistake); stderr: %s", code, exitUsage, stderr)
-	}
-	if !strings.Contains(stderr, "--public-url") && !strings.Contains(stderr, "MACHINATOR_HUB_PUBLIC_URL") {
-		t.Errorf("stderr does not name the missing public URL:\n%s", stderr)
-	}
-}
-
-// TestCloudServerAddRequiresEveryFlag checks the other half of the same
-// refusal: --public-url alone is not enough without a credential, a name, a
-// region, a size and an image.
-func TestCloudServerAddRequiresEveryFlag(t *testing.T) {
-	dsn := storetest.DSN(t)
-	code, _, stderr := runCLI(t, "cloud", "server", "add",
-		"--public-url", "https://hub.example.com", "--database-url", dsn)
-	if code != exitUsage {
-		t.Fatalf("exit = %d, want %d; stderr: %s", code, exitUsage, stderr)
-	}
-}
-
 // TestCloudOptionsRequiresCredential is options' own usage check, before it
 // would otherwise try to resolve one against the database.
 func TestCloudOptionsRequiresCredential(t *testing.T) {
@@ -233,12 +201,6 @@ func newCloudSetup(t *testing.T) *cloudSetup {
 	return &cloudSetup{dsn: dsn, key: key, st: st, org: org}
 }
 
-func (c *cloudSetup) addArgs(name string, extra ...string) []string {
-	return append([]string{"cloud", "server", "add", "--credential", "prod", "--name", name, "--region", "fsn1",
-		"--size", "cx22", "--image", "ubuntu-24.04", "--public-url", "https://hub.example.com",
-		"--secrets-key", c.key, "--database-url", c.dsn}, extra...)
-}
-
 func (c *cloudSetup) hosts(t *testing.T) int {
 	t.Helper()
 	hosts, err := c.org.ListHosts(context.Background())
@@ -246,147 +208,6 @@ func (c *cloudSetup) hosts(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return len(hosts)
-}
-
-func TestCloudServerAddPlacement(t *testing.T) {
-	c := newCloudSetup(t)
-	ctx := context.Background()
-
-	t.Run("--env alone is a usage error and creates no host", func(t *testing.T) {
-		code, _, stderr := runCLI(t, c.addArgs("web-0", "--env", "production")...)
-		if code != exitUsage || !strings.Contains(stderr, "--env needs --project") {
-			t.Fatalf("exit %d, stderr: %s", code, stderr)
-		}
-		if c.hosts(t) != 0 {
-			t.Error("a host was created")
-		}
-	})
-
-	refusals := []struct {
-		name  string
-		extra []string
-		want  string
-	}{
-		{"an unknown project", []string{"--project", "nothing"}, `no project "nothing"`},
-		{"an environment that is not in the project", []string{"--project", "shop", "--env", "nothing"},
-			`no environment "nothing" in this project`},
-	}
-	for _, tt := range refusals {
-		t.Run(tt.name+" is refused, naming it, with no host", func(t *testing.T) {
-			code, _, stderr := runCLI(t, c.addArgs("web-0", tt.extra...)...)
-			if code != exitError || !strings.Contains(stderr, tt.want) {
-				t.Fatalf("exit %d, stderr: %s", code, stderr)
-			}
-			if c.hosts(t) != 0 {
-				t.Error("a host was created")
-			}
-		})
-	}
-
-	t.Run("another project's environment id is refused", func(t *testing.T) {
-		billing, err := c.org.ProjectByName(ctx, "billing")
-		if err != nil {
-			t.Fatal(err)
-		}
-		other, err := c.org.EnvironmentByName(ctx, billing.ID, "production")
-		if err != nil {
-			t.Fatal(err)
-		}
-		fake := &fakeProvider{}
-		code, _, stderr := runFake(t, fake, c.addArgs("web-0", "--project", "shop", "--env", other.ID)...)
-		if code != exitError || !strings.Contains(stderr, "in project") {
-			t.Fatalf("exit %d, stderr: %s", code, stderr)
-		}
-		if c.hosts(t) != 0 || len(fake.created) != 0 {
-			t.Error("something was created")
-		}
-	})
-
-	t.Run("the whole command stores the ids and list shows the placement", func(t *testing.T) {
-		fake := &fakeProvider{}
-		if code, _, stderr := runFake(t, fake, c.addArgs("web-1", "--project", "shop", "--env", "production")...); code != exitOK {
-			t.Fatalf("add: %d %s", code, stderr)
-		}
-		if code, _, stderr := runFake(t, fake, c.addArgs("web-2")...); code != exitOK {
-			t.Fatalf("add: %d %s", code, stderr)
-		}
-		if code, _, stderr := runFake(t, fake, c.addArgs("web-3", "--project", "billing")...); code != exitOK {
-			t.Fatalf("add: %d %s", code, stderr)
-		}
-		shop, _ := c.org.ProjectByName(ctx, "shop")
-		prod, _ := c.org.EnvironmentByName(ctx, shop.ID, "production")
-		row, err := c.org.CloudServerByName(ctx, "web-1")
-		if err != nil || row.ProjectID != shop.ID || row.EnvironmentID != prod.ID {
-			t.Fatalf("stored %+v, %v, want shop and its production", row, err)
-		}
-		if row.ProviderID != "srv-1" {
-			t.Errorf("provider id = %q", row.ProviderID)
-		}
-
-		code, stdout, stderr := runCLI(t, "cloud", "server", "list", "--database-url", c.dsn)
-		if code != exitOK {
-			t.Fatalf("list: %d %s", code, stderr)
-		}
-		lines := strings.Split(strings.TrimSpace(stdout), "\n")
-		if head := strings.Fields(lines[0]); head[len(head)-2] != "ID" || head[len(head)-1] != "PLACEMENT" {
-			t.Errorf("header = %q, want it to end ID PLACEMENT", lines[0])
-		}
-		for name, want := range map[string]string{"web-1": "shop/production", "web-2": "-", "web-3": "billing"} {
-			fields := strings.Fields(lineOf(t, stdout, name))
-			if got := fields[len(fields)-1]; got != want {
-				t.Errorf("%s PLACEMENT = %q, want %q", name, got, want)
-			}
-		}
-
-		t.Run("remove deletes at the provider through the builder", func(t *testing.T) {
-			if code, _, stderr := runFake(t, fake, "cloud", "server", "remove", "web-1", "--secrets-key", c.key,
-				"--database-url", c.dsn); code != exitOK {
-				t.Fatalf("remove: %d %s", code, stderr)
-			}
-			if !reflect.DeepEqual(fake.deleted, []string{"srv-1"}) {
-				t.Errorf("provider deletes = %v, want [srv-1]", fake.deleted)
-			}
-			after, _ := c.org.CloudServerByName(ctx, "web-1")
-			if after.Status != model.CloudServerDeleted {
-				t.Errorf("status = %q", after.Status)
-			}
-			if _, err := c.org.HostByID(ctx, row.HostID); err == nil {
-				t.Error("the host is still there")
-			}
-		})
-
-		t.Run("options prints what the builder's provider offers", func(t *testing.T) {
-			code, stdout, stderr := runFake(t, fake, "cloud", "options", "--credential", "prod", "--secrets-key", c.key,
-				"--database-url", c.dsn)
-			if code != exitOK {
-				t.Fatalf("options: %d %s", code, stderr)
-			}
-			for _, want := range []string{"REGIONS", "fsn1", "SIZES", "cx22", "IMAGES", "ubuntu-24.04"} {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("options printed:\n%s\nmissing %q", stdout, want)
-				}
-			}
-		})
-	})
-
-	t.Run("cloud server reboot is an unknown command", func(t *testing.T) {
-		code, _, stderr := runCLI(t, "cloud", "server", "reboot", "web-1", "--database-url", c.dsn)
-		if code != exitUsage || !strings.Contains(stderr, `"reboot" is not a cloud server subcommand`) {
-			t.Errorf("exit %d, stderr: %s", code, stderr)
-		}
-	})
-}
-
-// lineOf returns the line of table whose first field is name.
-func lineOf(t *testing.T, table, name string) string {
-	t.Helper()
-	for _, line := range strings.Split(table, "\n") {
-		if f := strings.Fields(line); len(f) > 0 && f[0] == name {
-			return line
-		}
-	}
-	t.Fatalf("no row for %q in:\n%s", name, table)
-	return ""
 }
 
 func TestProvisionCloudServerUndoesWhatItCreated(t *testing.T) {

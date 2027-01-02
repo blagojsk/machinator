@@ -1,14 +1,11 @@
 package hub
 
 import (
-	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -66,89 +63,4 @@ func TestDatabaseComposeRefusesAnEngineItDoesNotName(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCreateMariaDBDatabase(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("refuses an engine outside the four and writes no row", func(t *testing.T) {
-		f := newDBFixture(t)
-		_, _, err := f.CreateDatabase(ctx, f.actor, NewDatabase{
-			Project: f.project, Environment: f.env, Host: f.host, Name: "app", Engine: "mongodb",
-		})
-		if err == nil {
-			t.Fatal("accepted mongodb")
-		}
-		for _, engine := range []string{"postgresql", "mysql", "mariadb", "redis"} {
-			if !strings.Contains(err.Error(), engine) {
-				t.Errorf("error %q does not list %s", err, engine)
-			}
-		}
-		rows, err := f.org.DatabasesOnHost(ctx, f.host.ID)
-		if err != nil || len(rows) != 0 {
-			t.Errorf("rows = %+v, %v, want none", rows, err)
-		}
-	})
-
-	t.Run("a MariaDB database sits at revision 2 and is not a stack to re-apply", func(t *testing.T) {
-		f := newDBFixture(t)
-		fakeAgent(t, f.fixture, f.host.ID, (&dbAgent{}).reply)
-		db, _, err := f.CreateDatabase(ctx, f.actor, f.newDatabase(model.EngineMariaDB, "maria"))
-		if err != nil {
-			t.Fatalf("CreateDatabase: %v", err)
-		}
-		f.settledDatabase(t, db.ID)
-		if got := f.revision(t, db.ID); got != model.StackRevisionEnvFile {
-			t.Errorf("revision = %d, want %d", got, model.StackRevisionEnvFile)
-		}
-		rows, err := f.StacksToReapply(ctx, operatorViewer)
-		if err != nil || len(rows) != 0 {
-			t.Errorf("StacksToReapply = %+v, %v, want none", rows, err)
-		}
-		if err := f.ReapplyDatabaseStack(ctx, operatorViewer, db.ID); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("ReapplyDatabaseStack = %v, want not found", err)
-		}
-	})
-
-	t.Run("an application resolves a mysql-scheme URL, and a hand-set variable wins", func(t *testing.T) {
-		f := newDBFixture(t)
-		fakeAgent(t, f.fixture, f.host.ID, (&dbAgent{}).reply)
-		app, err := f.AddApplication(ctx, f.actor, model.Application{
-			ProjectID: f.project.ID, EnvironmentID: f.env.ID, Name: "web", Kind: model.KindCompose,
-		})
-		if err != nil {
-			t.Fatalf("AddApplication: %v", err)
-		}
-		db, _, err := f.CreateDatabase(ctx, f.actor, f.newDatabase(model.EngineMariaDB, "maria"))
-		if err != nil {
-			t.Fatalf("CreateDatabase: %v", err)
-		}
-		f.settledDatabase(t, db.ID)
-		name := model.DatabaseVariable("maria")
-		find := func() *model.ResolvedVariable {
-			resolved, err := f.ResolvedVariables(ctx, f.actor, app.ID)
-			if err != nil {
-				t.Fatalf("ResolvedVariables: %v", err)
-			}
-			for i := range resolved {
-				if resolved[i].Name == name {
-					return &resolved[i]
-				}
-			}
-			return nil
-		}
-		got := find()
-		if got == nil || !got.Secret || !strings.HasPrefix(got.Value, "mysql://root:") {
-			t.Fatalf("variable = %+v, want a secret beginning mysql://root:", got)
-		}
-		manual := "mariadb://manual@elsewhere/maria"
-		if _, err := f.SetVariable(ctx, f.actor, model.Variable{
-			Scope: model.ApplicationScope, ScopeID: app.ID, Name: name, Value: manual,
-		}); err != nil {
-			t.Fatalf("SetVariable: %v", err)
-		}
-		if got := find(); got == nil || got.Value != manual {
-			t.Errorf("variable = %+v, want the hand-set value", got)
-		}
-	})
 }

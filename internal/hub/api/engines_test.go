@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -32,23 +33,11 @@ func TestEngineRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("post creates with 201 and replaces with 200, and the URL is never echoed", func(t *testing.T) {
-		first := h.do("POST", path, h.actToken, engineBody)
-		if first.StatusCode != http.StatusCreated {
-			t.Fatalf("create status = %d, body = %s", first.StatusCode, body(t, first))
-		}
-		created := decode[model.EngineTarget](t, first)
-		if created.Name != "external" || created.Kind != model.EngineKindPostgreSQL || created.DatabaseID != "" {
-			t.Errorf("created = %+v", created)
-		}
-		second := h.do("POST", path, h.actToken, engineBody)
-		if second.StatusCode != http.StatusOK {
-			t.Fatalf("replace status = %d, body = %s", second.StatusCode, body(t, second))
-		}
-		if replaced := decode[model.EngineTarget](t, second); replaced.ID != created.ID {
-			t.Errorf("a replace changed the id from %q to %q", created.ID, replaced.ID)
-		}
-	})
+	if _, _, err := h.org.SetEngineTarget(t.Context(), store.EngineTargetInput{HostID: h.host.ID,
+		Kind: model.EngineKindPostgreSQL, Name: "external", URL: "postgres://monitor:" + engineSecret + "@db.internal/app",
+	}); err != nil {
+		t.Fatalf("SetEngineTarget: %v", err)
+	}
 
 	t.Run("each read carries the target with latest null and no URL", func(t *testing.T) {
 		resp := h.do("GET", path, h.readToken, nil)
@@ -56,41 +45,7 @@ func TestEngineRoutes(t *testing.T) {
 		if !strings.Contains(text, `"latest":null`) || strings.Contains(text, engineSecret) || strings.Contains(text, "url") {
 			t.Errorf("list body = %s", text)
 		}
-		events := body(t, h.do("GET", "/api/events", h.readToken, nil))
-		if !strings.Contains(events, "engine external (postgresql) set on web-1 by actor") ||
-			strings.Contains(events, engineSecret) {
-			t.Errorf("events = %s", events)
-		}
 	})
-
-	refusals := []struct {
-		name    string
-		payload map[string]any
-		want    string
-	}{
-		{"an unknown kind", map[string]any{"kind": "mysql", "name": "m", "url": "x"}, "mysql is not an engine kind"},
-		{"postgresql with neither", map[string]any{"kind": "postgresql", "name": "p"},
-			"a postgresql engine takes exactly one of database and url"},
-		{"nginx with a database", map[string]any{"kind": "nginx", "name": "n", "database": "orders"},
-			"an nginx engine takes no database"},
-		{"an unknown database", map[string]any{"kind": "postgresql", "name": "p", "database": "nothing"},
-			"database nothing is not a postgresql database on this host"},
-		{"a url with no password", map[string]any{"kind": "postgresql", "name": "p", "url": "postgres://monitor@db/app"},
-			"url must carry a user, a password and a host"},
-		{"a kind change", map[string]any{"kind": "nginx", "name": "external"},
-			"engine external is a postgresql target; remove it to change its kind"},
-	}
-	for _, tt := range refusals {
-		t.Run(tt.name+" is a 400 with its sentence", func(t *testing.T) {
-			resp := h.do("POST", path, h.actToken, tt.payload)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, body = %s", resp.StatusCode, body(t, resp))
-			}
-			if got := errorMessage(t, resp); got != tt.want {
-				t.Errorf("error = %q, want %q", got, tt.want)
-			}
-		})
-	}
 
 	t.Run("a read-only token is forbidden before the host is looked up", func(t *testing.T) {
 		for _, c := range []struct{ method, path string }{
@@ -135,11 +90,11 @@ func TestEngineMetricsRoute(t *testing.T) {
 	h := newTestHub(t, func(c *hub.Config) { c.Clock = func() time.Time { return now } })
 	installSecretsKey(t, h.st)
 	h.report(t)
-	resp := h.do("POST", "/api/hosts/web-1/engines", h.actToken, map[string]any{"kind": "nginx", "name": "web"})
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create: %d %s", resp.StatusCode, body(t, resp))
+	target, _, err := h.org.SetEngineTarget(t.Context(),
+		store.EngineTargetInput{HostID: h.host.ID, Kind: model.EngineKindNginx, Name: "web"})
+	if err != nil {
+		t.Fatalf("SetEngineTarget: %v", err)
 	}
-	target := decode[model.EngineTarget](t, resp)
 
 	samples := []model.EngineSample{
 		{TargetID: target.ID, Kind: model.EngineKindNginx, At: now.Add(-3 * time.Minute), Present: true,

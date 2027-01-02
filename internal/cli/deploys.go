@@ -6,7 +6,6 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/api"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -30,6 +29,9 @@ func runAppDeploy(ctx context.Context, e env, args []string) error {
 	ref := fs.String("ref", "", "a branch, a tag or a commit to deploy instead of the application's own source ref")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := refuseAct(); err != nil {
 		return err
 	}
 	if len(rest) != 1 {
@@ -63,6 +65,9 @@ func runAppRollback(ctx context.Context, e env, args []string) error {
 	to := fs.String("to", "", "the deployment id to put back; omit for the previous succeeded one")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := refuseAct(); err != nil {
 		return err
 	}
 	if len(rest) != 1 {
@@ -125,38 +130,17 @@ func runAppDeployments(ctx context.Context, e env, args []string) error {
 	})
 }
 
-func runAppHook(ctx context.Context, e env, args []string) error {
+func runAppHook(_ context.Context, e env, args []string) error {
 	fs := newFlagSet(e.stderr, "app hook", "APP [flags]")
-	dsn := databaseFlag(fs)
-	orgName := orgFlag(fs)
-	key := secretsKeyFlag(fs)
-	projectName := fs.String("project", "", "the project's id or name; required")
-	envName := fs.String("env", "", "the environment's id or name inside that project; required")
-	rest, err := parseArgs(fs, args)
-	if err != nil {
+	databaseFlag(fs)
+	orgFlag(fs)
+	secretsKeyFlag(fs)
+	fs.String("project", "", "the project's id or name")
+	fs.String("env", "", "the environment's id or name inside that project")
+	if _, err := parseArgs(fs, args); err != nil {
 		return err
 	}
-	if len(rest) != 1 {
-		return usagef(fs.Usage, "app hook takes exactly one application id or name")
-	}
-	if *projectName == "" || *envName == "" {
-		return usagef(fs.Usage, "--project and --env are required")
-	}
-	return withSecrets(ctx, *dsn, key, *orgName, fs.Usage, func(ctx context.Context, w *orgWork) error {
-		app, err := w.applicationIn(ctx, *projectName, *envName, rest[0])
-		if err != nil {
-			return err
-		}
-		secret, err := w.org.SetHookSecret(ctx, app.ID)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(e.stdout, "deploy hook for %s: POST %s%s\n", app.Name, api.HookPath, app.ID)
-		fmt.Fprintf(e.stdout, "secret: %s\n", secret)
-		fmt.Fprintln(e.stdout, "sign the request body with it: X-Hub-Signature-256: sha256=<hex hmac-sha256>")
-		fmt.Fprintln(e.stdout, "this is the only time it is shown")
-		return nil
-	})
+	return refuseAct()
 }
 
 // applicationIn resolves the project, the environment and the application in

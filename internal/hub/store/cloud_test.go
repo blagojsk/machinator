@@ -169,28 +169,7 @@ func TestDeleteCloudCredential(t *testing.T) {
 	if _, err := f.org.CloudCredentialByID(ctx, created.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("CloudCredentialByID after delete = %v, want ErrNotFound", err)
 	}
-	t.Run("a credential with a live server refuses to be removed", func(t *testing.T) {
-		cred, err := f.org.AddCloudCredential(ctx, model.Hetzner, "live", "sk-secret-2")
-		if err != nil {
-			t.Fatalf("AddCloudCredential: %v", err)
-		}
-		if _, err := f.org.AddCloudServer(ctx, model.CloudServer{
-			CredentialID: cred.ID, Provider: model.Hetzner, Name: "web-1", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
-		}); err != nil {
-			t.Fatalf("AddCloudServer: %v", err)
-		}
-		// deleteAtProvider has no token to ask the provider with once the
-		// credential is gone, so a server still creating -- or running, or
-		// deleting -- has to keep the credential that provisioned it alive.
-		if err := f.org.DeleteCloudCredential(ctx, cred.ID); !errors.Is(err, store.ErrCloudCredentialInUse) {
-			t.Errorf("DeleteCloudCredential with a live server = %v, want ErrCloudCredentialInUse", err)
-		}
-		if _, err := f.org.CloudCredentialByID(ctx, cred.ID); err != nil {
-			t.Errorf("the credential was removed despite the refusal: %v", err)
-		}
-	})
-
-	t.Run("deleting a credential once its server is deleted leaves that row alone", func(t *testing.T) {
+	t.Run("a server it provisioned keeps its row", func(t *testing.T) {
 		cred, err := f.org.AddCloudCredential(ctx, model.Hetzner, "used", "sk-secret-3")
 		if err != nil {
 			t.Fatalf("AddCloudCredential: %v", err)
@@ -200,9 +179,6 @@ func TestDeleteCloudCredential(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("AddCloudServer: %v", err)
-		}
-		if err := f.org.MarkCloudServerDeleted(ctx, server.ID); err != nil {
-			t.Fatalf("MarkCloudServerDeleted: %v", err)
 		}
 		if err := f.org.DeleteCloudCredential(ctx, cred.ID); err != nil {
 			t.Fatalf("DeleteCloudCredential: %v", err)

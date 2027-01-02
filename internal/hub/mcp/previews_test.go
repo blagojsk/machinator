@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -31,7 +31,6 @@ func previewFixture(t *testing.T) (*fixture, model.Application, model.Host) {
 
 func TestPreviewTools(t *testing.T) {
 	f, app, host := previewFixture(t)
-	cs := f.actorServer(t)
 	reader := connect(t, mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil))
 	args := func(extra map[string]any) map[string]any {
 		out := deployArgs(app)
@@ -62,47 +61,15 @@ func TestPreviewTools(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a create before enabling is a tool error with the sentence", func(t *testing.T) {
-		res := callTool(t, cs, "create_preview", args(map[string]any{"branch": "feature", "label": "feature"}))
-		if !res.IsError || !strings.Contains(contentText(t, res), "previews") {
-			t.Errorf("IsError = %v, content = %v", res.IsError, res.Content)
-		}
+	created, _, err := f.org.CreatePreview(context.Background(), store.NewPreview{
+		Application: model.Application{ProjectID: app.ProjectID, EnvironmentID: app.EnvironmentID, Name: "web-feature",
+			Kind: app.Kind, Source: app.Source, Hosts: []string{host.ID}},
+		BaseApplicationID: app.ID, Kind: model.PreviewBranch, Label: "feature", Ref: "feature", MaxCount: 5,
 	})
-	t.Run("enabling is written under the token's name", func(t *testing.T) {
-		before := len(f.actionEvents(t))
-		res := callTool(t, cs, "set_preview_settings", args(map[string]any{"enabled": true, "host": host.Name, "max_count": 1}))
-		if res.IsError {
-			t.Fatalf("IsError: %v", res.Content)
-		}
-		var got model.PreviewSettings
-		decode(t, res, &got)
-		if !got.Enabled || got.HostID != host.ID || got.MaxCount != 1 {
-			t.Errorf("settings = %+v", got)
-		}
-		events := f.actionEvents(t)
-		if len(events) <= before {
-			t.Fatalf("no action event was written")
-		}
-		for _, e := range events {
-			if e.Actor != "actor" && e.Actor != "auditor" {
-				t.Errorf("an event names %q: %+v", e.Actor, e)
-			}
-		}
-	})
-	var created model.Preview
-	t.Run("create names the token and the list equals the route", func(t *testing.T) {
-		before := len(f.actionEvents(t))
-		res := callTool(t, cs, "create_preview", args(map[string]any{"branch": "feature", "label": "feature"}))
-		if res.IsError {
-			t.Fatalf("IsError: %v", res.Content)
-		}
-		decode(t, res, &created)
-		if created.Kind != model.PreviewBranch || created.Status != model.PreviewActive {
-			t.Errorf("preview = %+v", created)
-		}
-		if len(f.actionEvents(t)) <= before {
-			t.Errorf("create_preview wrote no action event")
-		}
+	if err != nil {
+		t.Fatalf("CreatePreview: %v", err)
+	}
+	t.Run("the list equals the route", func(t *testing.T) {
 		list := callTool(t, reader, "list_previews", map[string]any{})
 		f.sameAsRoute(t, list, "/api/previews")
 		if n := listLen(t, list); n != 1 {
@@ -131,12 +98,6 @@ func TestPreviewTools(t *testing.T) {
 			}
 		}
 	})
-	t.Run("the cap is a tool error", func(t *testing.T) {
-		res := callTool(t, cs, "create_preview", args(map[string]any{"branch": "other", "label": "other"}))
-		if !res.IsError || !strings.Contains(contentText(t, res), "maximum number of previews") {
-			t.Errorf("IsError = %v, content = %v", res.IsError, res.Content)
-		}
-	})
 	t.Run("a token restricted to another project finds nothing", func(t *testing.T) {
 		restricted := model.Principal{OrgID: f.orgID, Token: &model.Token{
 			Name: "restricted", Scopes: []model.Scope{model.ScopeRead, model.ScopeAct},
@@ -150,38 +111,5 @@ func TestPreviewTools(t *testing.T) {
 			t.Errorf("remove = %v, want not found", res.Content)
 		}
 	})
-	t.Run("remove marks the row removing and names the token", func(t *testing.T) {
-		before := len(f.actionEvents(t))
-		res := callTool(t, cs, "remove_preview", map[string]any{"preview": created.ID})
-		if res.IsError {
-			t.Fatalf("IsError: %v", res.Content)
-		}
-		var got model.Preview
-		decode(t, res, &got)
-		if got.Status != model.PreviewRemoving {
-			t.Errorf("preview = %+v", got)
-		}
-		if len(f.actionEvents(t)) <= before {
-			t.Errorf("remove_preview wrote no action event")
-		}
-	})
-}
 
-func TestPreviewDeployThatCannotBeQueuedIsAToolError(t *testing.T) {
-	f, app, host := previewFixture(t)
-	cs := f.actorServer(t)
-	in := deployArgs(app)
-	in["enabled"], in["host"], in["max_count"] = true, host.Name, 1
-	if res := callTool(t, cs, "set_preview_settings", in); res.IsError {
-		t.Fatalf("IsError: %v", res.Content)
-	}
-	storetest.Exec(t, f.st, `CREATE FUNCTION refuse_deploy() RETURNS trigger LANGUAGE plpgsql AS
-		$$ BEGIN RAISE EXCEPTION 'deploy refused'; END $$;
-		CREATE TRIGGER refuse_deploy BEFORE INSERT ON deployments FOR EACH ROW EXECUTE FUNCTION refuse_deploy()`)
-	in = deployArgs(app)
-	in["branch"], in["label"] = "feature", "feature"
-	res := callTool(t, cs, "create_preview", in)
-	if !res.IsError || !strings.Contains(contentText(t, res), "the preview's deploy could not be queued; try again") {
-		t.Errorf("IsError = %v, content = %v, want a tool error with the sentence", res.IsError, res.Content)
-	}
 }

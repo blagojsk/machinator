@@ -285,7 +285,7 @@ func monitorOnlyCollectors() (Collectors, *fakeSystemd, *fakeDocker, *catTermina
 	term := &catTerminal{prompt: "$ "}
 	return Collectors{
 		Host: fakeHost{}, Systemd: systemd, Docker: docker, Deploy: &fakeDeploy{},
-		Terminal: term, MonitorOnly: true,
+		Terminal: term,
 	}, systemd, docker, term
 }
 
@@ -363,15 +363,6 @@ func TestMonitorOnlyRefusesEveryKindButLogs(t *testing.T) {
 			}
 			check(t, kind, results[0], systemd, docker, term)
 		})
-	}
-}
-
-func TestMonitorOffRunsEverything(t *testing.T) {
-	c, systemd, _, _ := monitorOnlyCollectors()
-	c.MonitorOnly = false
-	res := Execute(context.Background(), c, monitorOnlyCommand(model.RestartUnit), nil)
-	if !res.OK || systemd.restartCount() != 1 {
-		t.Errorf("result = %+v after %d restarts, want a restart to have run", res, systemd.restartCount())
 	}
 }
 

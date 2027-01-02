@@ -1620,7 +1620,6 @@ func TestAgentFleetVariables(t *testing.T) {
 		{"bad maxage", "MACHINATOR_AGENT_TIMERS", "a.timer=1.5d", "a.timer=1.5d"},
 		{"certs with a bad name", "MACHINATOR_AGENT_CERTS", "not_a_name@127.0.0.1:443", "not_a_name"},
 		{"certs with a bad port", "MACHINATOR_AGENT_CERTS", "a.example.net@127.0.0.1:https", "a.example.net@127.0.0.1:https"},
-		{"monitor-only that is no bool", "MACHINATOR_AGENT_MONITOR_ONLY", "maybe", "MACHINATOR_AGENT_MONITOR_ONLY"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

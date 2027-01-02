@@ -128,31 +128,24 @@ func TestListTunnelsTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddHost: %v", err)
 	}
-	if _, err := f.svc.AttachTunnel(ctx, actor, cfHost, cred); err != nil {
-		t.Fatalf("AttachTunnel: %v", err)
+	if err := f.org.SetHostTunnel(ctx, cfHost.ID, cred.ID, "cf-host.example.test", "cf-1"); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
 	}
 
 	relay, _, err := f.org.AddHost(ctx, "relay-1")
 	if err != nil {
 		t.Fatalf("AddHost (relay): %v", err)
 	}
-	if _, err := f.svc.EnableProxy(ctx, actor, relay, "ops@example.com"); err != nil {
-		t.Fatalf("EnableProxy: %v", err)
-	}
-	// AttachRelay reads relay.ProxyEnabled off the value it is handed rather
-	// than re-resolving it, unlike attach_tunnel's own handler -- so the copy
-	// EnableProxy was called against, which still says false, has to be
-	// re-read before it is passed in.
-	relay, err = f.svc.ResolveHost(ctx, actor, "relay-1")
-	if err != nil {
-		t.Fatalf("ResolveHost (relay): %v", err)
-	}
 	relayed, _, err := f.org.AddHost(ctx, "behind-nat")
 	if err != nil {
 		t.Fatalf("AddHost (relayed): %v", err)
 	}
-	if _, err := f.svc.AttachRelay(ctx, actor, relayed, relay); err != nil {
-		t.Fatalf("AttachRelay: %v", err)
+	relayCred, err := f.org.AddTunnelCredential(ctx, model.RelayTunnel, "relay-1", model.TunnelCredentialConfig{}, "", relay.ID)
+	if err != nil {
+		t.Fatalf("AddTunnelCredential: %v", err)
+	}
+	if err := f.org.SetHostTunnel(ctx, relayed.ID, relayCred.ID, "behind-nat.example.test", ""); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
 	}
 
 	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
@@ -194,217 +187,6 @@ func TestListTunnelsTool(t *testing.T) {
 			t.Errorf("list_tunnels result contains %q: %s", secret, text)
 		}
 	}
-}
-
-// TestAttachTunnelTool drives attach_tunnel through both ways a host is
-// reached, its validation of exactly one of credential and relay, and the
-// not-found refusal for a host, a credential or a relay that does not exist.
-func TestAttachTunnelTool(t *testing.T) {
-	f, _ := newTunnelFixture(t)
-	ctx := context.Background()
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	cred := f.addCloudflareCredential(t, actor, "prod-cf")
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	t.Run("credential attaches a cloudflare tunnel", func(t *testing.T) {
-		host, _, err := f.org.AddHost(ctx, "cf-host")
-		if err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "cf-host", "credential": cred.ID})
-		if res.IsError {
-			t.Fatalf("IsError, content = %v", res.Content)
-		}
-		var state model.TunnelState
-		decode(t, res, &state)
-		if !state.Attached {
-			t.Errorf("attached = false, want true")
-		}
-		if state.Provider != model.CloudflareTunnel {
-			t.Errorf("provider = %q, want %q", state.Provider, model.CloudflareTunnel)
-		}
-		if state.CredentialID != cred.ID || state.CredentialName != cred.Name {
-			t.Errorf("credential = %q/%q, want %q/%q", state.CredentialID, state.CredentialName, cred.ID, cred.Name)
-		}
-		if state.HostID != host.ID {
-			t.Errorf("host_id = %q, want %q", state.HostID, host.ID)
-		}
-	})
-
-	t.Run("relay attaches a relay and names the relay host", func(t *testing.T) {
-		relay, _, err := f.org.AddHost(ctx, "relay-a")
-		if err != nil {
-			t.Fatalf("AddHost (relay): %v", err)
-		}
-		if _, err := f.svc.EnableProxy(ctx, actor, relay, "ops@example.com"); err != nil {
-			t.Fatalf("EnableProxy: %v", err)
-		}
-		if _, _, err := f.org.AddHost(ctx, "behind-nat-a"); err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "behind-nat-a", "relay": "relay-a"})
-		if res.IsError {
-			t.Fatalf("IsError, content = %v", res.Content)
-		}
-		var state model.TunnelState
-		decode(t, res, &state)
-		if !state.Attached {
-			t.Errorf("attached = false, want true")
-		}
-		if state.Provider != model.RelayTunnel {
-			t.Errorf("provider = %q, want %q", state.Provider, model.RelayTunnel)
-		}
-		if state.RelayHostID != relay.ID {
-			t.Errorf("relay_host_id = %q, want %q", state.RelayHostID, relay.ID)
-		}
-		if state.RelayHostName != relay.Name {
-			t.Errorf("relay_host_name = %q, want %q", state.RelayHostName, relay.Name)
-		}
-	})
-
-	const wantExactlyOne = "exactly one of credential and relay is required"
-
-	t.Run("a relay whose proxy is off is a tool error saying so", func(t *testing.T) {
-		// A caller's own mistake reads as a tool error naming what was wrong,
-		// never as the protocol error toolErr's default would make of it: this
-		// is the one refusal an AI operator can act on by turning the relay's
-		// proxy on.
-		if _, _, err := f.org.AddHost(ctx, "relay-off"); err != nil {
-			t.Fatalf("AddHost (relay): %v", err)
-		}
-		if _, _, err := f.org.AddHost(ctx, "nat-off"); err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "nat-off", "relay": "relay-off"})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want a tool error")
-		}
-		if text := contentText(t, res); !strings.Contains(text, "serves nothing until its proxy is on") {
-			t.Errorf("content = %q, want it to say the relay's proxy is off", text)
-		}
-	})
-
-	t.Run("both credential and relay is a tool error", func(t *testing.T) {
-		if _, _, err := f.org.AddHost(ctx, "both-host"); err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		res := callTool(t, cs, "attach_tunnel", map[string]any{
-			"host": "both-host", "credential": cred.ID, "relay": "some-other-host",
-		})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		if text := contentText(t, res); text != wantExactlyOne {
-			t.Errorf("content = %q, want %q", text, wantExactlyOne)
-		}
-	})
-
-	t.Run("neither credential nor relay is a tool error", func(t *testing.T) {
-		if _, _, err := f.org.AddHost(ctx, "neither-host"); err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "neither-host"})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		if text := contentText(t, res); text != wantExactlyOne {
-			t.Errorf("content = %q, want %q", text, wantExactlyOne)
-		}
-	})
-
-	t.Run("unknown host is a tool error naming it", func(t *testing.T) {
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "ghost-host", "credential": cred.ID})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		want := `not found: host "ghost-host"`
-		if text := contentText(t, res); text != want {
-			t.Errorf("content = %q, want %q", text, want)
-		}
-	})
-
-	t.Run("unknown credential is a tool error naming it", func(t *testing.T) {
-		if _, _, err := f.org.AddHost(ctx, "unknown-cred-host"); err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "unknown-cred-host", "credential": "ghost-cred"})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		want := `not found: tunnel credential "ghost-cred"`
-		if text := contentText(t, res); text != want {
-			t.Errorf("content = %q, want %q", text, want)
-		}
-	})
-
-	t.Run("unknown relay is a tool error naming it", func(t *testing.T) {
-		if _, _, err := f.org.AddHost(ctx, "unknown-relay-host"); err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		res := callTool(t, cs, "attach_tunnel", map[string]any{"host": "unknown-relay-host", "relay": "ghost-relay"})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		want := `not found: host "ghost-relay"`
-		if text := contentText(t, res); text != want {
-			t.Errorf("content = %q, want %q", text, want)
-		}
-	})
-}
-
-// TestDetachTunnelTool checks that detach_tunnel answers with the state as it
-// now reads -- not attached -- which only holds if the handler re-reads the
-// host after detaching rather than reusing the copy it resolved beforehand:
-// that copy still names the tunnel the call just removed.
-func TestDetachTunnelTool(t *testing.T) {
-	f, _ := newTunnelFixture(t)
-	ctx := context.Background()
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	cred := f.addCloudflareCredential(t, actor, "prod-cf")
-	host, _, err := f.org.AddHost(ctx, "cf-host")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	if _, err := f.svc.AttachTunnel(ctx, actor, host, cred); err != nil {
-		t.Fatalf("AttachTunnel: %v", err)
-	}
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	res := callTool(t, cs, "detach_tunnel", map[string]any{"host": "cf-host"})
-	if res.IsError {
-		t.Fatalf("IsError, content = %v", res.Content)
-	}
-	var state model.TunnelState
-	decode(t, res, &state)
-	if state.Attached {
-		t.Errorf("attached = true, want false after detach_tunnel")
-	}
-	if state.Provider != "" {
-		t.Errorf("provider = %q, want empty", state.Provider)
-	}
-	if state.CredentialID != "" || state.CredentialName != "" {
-		t.Errorf("credential = %q/%q, want empty", state.CredentialID, state.CredentialName)
-	}
-	if state.HostID != host.ID {
-		t.Errorf("host_id = %q, want %q", state.HostID, host.ID)
-	}
-
-	t.Run("unknown host is a tool error naming it", func(t *testing.T) {
-		res := callTool(t, cs, "detach_tunnel", map[string]any{"host": "ghost-host"})
-		if !res.IsError {
-			t.Fatalf("IsError = false, want true")
-		}
-		want := `not found: host "ghost-host"`
-		if text := contentText(t, res); text != want {
-			t.Errorf("content = %q, want %q", text, want)
-		}
-	})
 }
 
 // TestTunnelToolsScopes checks that a read-only token still sees all three

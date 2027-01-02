@@ -2,14 +2,9 @@ package mcpserver_test
 
 import (
 	"context"
-	"encoding/json"
-	"net/url"
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
-	"github.com/blagojsk/machinator/internal/hub"
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/model"
 )
@@ -33,16 +28,16 @@ func (f *fixture) databaseEnv(t *testing.T, actor model.Principal, name string) 
 	return model.Project{}, model.Environment{}
 }
 
-// addDatabase creates a managed database through Service -- the same path
-// create_database takes -- on host, in project's production environment.
+// addDatabase stores a managed database on host.
 func (f *fixture) addDatabase(t *testing.T, actor model.Principal, project model.Project,
 	env model.Environment, host model.Host, name string) model.Database {
 	t.Helper()
-	db, _, err := f.svc.CreateDatabase(context.Background(), actor, hub.NewDatabase{
-		Project: project, Environment: env, Host: host, Name: name, Engine: model.EnginePostgreSQL,
-	})
+	db, err := f.st.Org(actor.OrgID).AddDatabase(context.Background(), model.Database{
+		ProjectID: project.ID, EnvironmentID: env.ID, HostID: host.ID, Name: name,
+		Engine: model.EnginePostgreSQL, Version: "17",
+	}, "pw-of-the-fixture")
 	if err != nil {
-		t.Fatalf("CreateDatabase: %v", err)
+		t.Fatalf("AddDatabase: %v", err)
 	}
 	return db
 }
@@ -110,61 +105,6 @@ func TestDatabaseActToolsForbidden(t *testing.T) {
 	}
 }
 
-// TestCreateDatabaseTool checks that create_database creates the row still
-// `creating`, and that nothing in the whole marshalled result -- structured
-// content and text content alike -- carries the connection url or the
-// password inside it: no tool hands either back, unlike the API's own
-// create endpoint.
-func TestCreateDatabaseTool(t *testing.T) {
-	f := newFixture(t)
-	installSecretsKey(t, f.st)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	project, env := f.databaseEnv(t, actor, "shop")
-	host, _, err := f.org.AddHost(context.Background(), "web-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	res := callTool(t, cs, "create_database", map[string]any{
-		"project": project.ID, "environment": env.ID, "name": "appdb", "engine": "postgresql", "host": host.Name,
-	})
-	if res.IsError {
-		t.Fatalf("IsError, content = %v", res.Content)
-	}
-	var got model.Database
-	decode(t, res, &got)
-	if got.Name != "appdb" || got.Status != model.DatabaseCreating {
-		t.Errorf("create_database = %+v, want name %q and status %q", got, "appdb", model.DatabaseCreating)
-	}
-
-	raw, err := json.Marshal(res)
-	if err != nil {
-		t.Fatalf("marshal result: %v", err)
-	}
-	if strings.Contains(string(raw), "connection_url") {
-		t.Errorf("result carries connection_url: %s", raw)
-	}
-
-	connURL, err := f.svc.DatabaseURL(context.Background(), actor, got)
-	if err != nil {
-		t.Fatalf("DatabaseURL: %v", err)
-	}
-	u, err := url.Parse(connURL)
-	if err != nil {
-		t.Fatalf("parse connection url: %v", err)
-	}
-	password, _ := u.User.Password()
-	if password == "" {
-		t.Fatal("connection url carries no password to check the result against")
-	}
-	if strings.Contains(string(raw), password) {
-		t.Errorf("result leaked the generated password: %s", raw)
-	}
-}
-
 // TestListDatabasesTool checks list_databases' three answers: every database
 // in the organization with no argument, one project's with project, and one
 // environment's with both -- each of which must still find only the database
@@ -229,10 +169,10 @@ func TestListBackupsTool(t *testing.T) {
 	}
 	project, env := f.databaseEnv(t, actor, "shop")
 	db := f.addDatabase(t, actor, project, env, host, "appdb")
-	f.addStorageTarget(t, actor, "primary")
-	row, err := f.svc.BackupDatabase(context.Background(), actor, db, "", "")
+	target := f.addStorageTarget(t, actor, "primary")
+	row, err := f.org.AddBackup(context.Background(), model.Backup{DatabaseID: db.ID, TargetID: target.ID, Key: "k", Actor: "actor"})
 	if err != nil {
-		t.Fatalf("BackupDatabase: %v", err)
+		t.Fatalf("AddBackup: %v", err)
 	}
 
 	server := mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil)
@@ -259,39 +199,6 @@ func TestListBackupsTool(t *testing.T) {
 	}
 }
 
-// TestBackupDatabaseToolNoStorageTarget drives backup_database against a
-// database with no storage target configured anywhere in the organization.
-// It comes back as a tool result with IsError set and the reason in its
-// text: a model can read that and go and create a target, which is exactly
-// what a protocol-level failure would not let it do.
-func TestBackupDatabaseToolNoStorageTarget(t *testing.T) {
-	f := newFixture(t)
-	installSecretsKey(t, f.st)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	host, _, err := f.org.AddHost(context.Background(), "web-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	project, env := f.databaseEnv(t, actor, "shop")
-	db := f.addDatabase(t, actor, project, env, host, "appdb")
-
-	server := mcpserver.NewServer(f.svc, actor, "v-test", nil)
-	cs := connect(t, server)
-
-	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "backup_database", Arguments: dbArgs(project, env, db),
-	})
-	if err != nil {
-		t.Fatalf("CallTool: %v, want a tool result carrying the refusal", err)
-	}
-	if !res.IsError {
-		t.Fatal("IsError = false, want the refusal as a tool error")
-	}
-	if text := contentText(t, res); !strings.Contains(text, hub.ErrNoStorageTarget.Error()) {
-		t.Errorf("content = %q, want it to contain %q", text, hub.ErrNoStorageTarget.Error())
-	}
-}
-
 // TestVerifyAndRestoreBackupToolUnknown checks that verify_backup and
 // restore_backup both answer an unknown backup id with a "not found:" tool
 // error -- the lookup that fails first, before either ever reaches the
@@ -313,95 +220,4 @@ func TestVerifyAndRestoreBackupToolUnknown(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestRestoreBackupToolInFlight checks that a restore of a database that another restore holds is a tool error
-// carrying hub.ErrRestoreInFlight's words, and not a protocol failure.
-func TestRestoreBackupToolInFlight(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t)
-	installSecretsKey(t, f.st)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	host, _, err := f.org.AddHost(ctx, "web-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	if err := f.org.SetHostOnline(ctx, host.ID, true); err != nil {
-		t.Fatalf("SetHostOnline: %v", err)
-	}
-	project, env := f.databaseEnv(t, actor, "shop")
-	db := f.addDatabase(t, actor, project, env, host, "appdb")
-	f.addStorageTarget(t, actor, "primary")
-	row, err := f.svc.BackupDatabase(ctx, actor, db, "", "")
-	if err != nil {
-		t.Fatalf("BackupDatabase: %v", err)
-	}
-	row, err = f.org.FinishBackup(ctx, row.ID, model.BackupSucceeded, "", 1)
-	if err != nil {
-		t.Fatalf("FinishBackup: %v", err)
-	}
-	if _, _, err := f.svc.RestoreBackup(ctx, actor, row); err != nil {
-		t.Fatalf("the first RestoreBackup: %v", err)
-	}
-
-	cs := connect(t, mcpserver.NewServer(f.svc, actor, "v-test", nil))
-	res := callTool(t, cs, "restore_backup", map[string]any{"backup": row.ID})
-	if !res.IsError {
-		t.Fatal("IsError = false, want the refusal as a tool error")
-	}
-	if text := contentText(t, res); !strings.Contains(text, hub.ErrRestoreInFlight.Error()) {
-		t.Errorf("content = %q, want it to contain %q", text, hub.ErrRestoreInFlight.Error())
-	}
-}
-
-// TestMariaDBAndDestroyTools checks that create_database takes mariadb and never returns a URL, and that
-// destroy_database reads its refusals as tool errors, queues nothing for an offline host, and that delete_database
-// still queues nothing.
-func TestMariaDBAndDestroyTools(t *testing.T) {
-	f := newFixture(t)
-	installSecretsKey(t, f.st)
-	actor := f.principal("actor", model.ScopeRead, model.ScopeAct)
-	project, env := f.databaseEnv(t, actor, "shop")
-	host, _, err := f.org.AddHost(context.Background(), "web-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	cs := connect(t, mcpserver.NewServer(f.svc, actor, "v-test", nil))
-
-	res := callTool(t, cs, "create_database", map[string]any{
-		"project": project.ID, "environment": env.ID, "name": "maria", "engine": "mariadb", "host": host.Name,
-	})
-	if res.IsError {
-		t.Fatalf("create_database mariadb: %v", res.Content)
-	}
-	var db model.Database
-	decode(t, res, &db)
-	raw, _ := json.Marshal(res)
-	if db.Engine != model.EngineMariaDB || strings.Contains(string(raw), "mysql://") {
-		t.Errorf("created = %+v, raw = %s", db, raw)
-	}
-
-	t.Run("an offline host is a tool error", func(t *testing.T) {
-		res := callTool(t, cs, "destroy_database", dbArgs(project, env, db))
-		if !res.IsError || !strings.Contains(contentText(t, res), "host unreachable") {
-			t.Errorf("IsError = %v, content = %v", res.IsError, res.Content)
-		}
-	})
-
-	t.Run("another organization's database is not found", func(t *testing.T) {
-		res := callTool(t, cs, "destroy_database", map[string]any{
-			"project": project.ID, "environment": env.ID, "database": "ffffffff"})
-		if !res.IsError || !strings.Contains(contentText(t, res), "not found") {
-			t.Errorf("IsError = %v, content = %v", res.IsError, res.Content)
-		}
-	})
-
-	t.Run("the four refusals read as tool errors", func(t *testing.T) {
-		for _, err := range []error{hub.ErrDatabaseRemoving, hub.ErrDatabaseCreating, hub.ErrStackReapplying,
-			hub.ErrRestoreInFlight} {
-			if got := mcpserver.KnownErr(err, "database"); got == nil || !strings.Contains(got.Error(), err.Error()) {
-				t.Errorf("ToolError(%v) = %v, want the sentence kept", err, got)
-			}
-		}
-	})
 }

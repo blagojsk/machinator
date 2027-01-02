@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -576,5 +577,14 @@ func TestReportCertificatesJSON(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCommandKindReadOnly(t *testing.T) {
+	reads := []CommandKind{UnitLogs, ContainerLogs, StreamUnitLogs, StreamContainerLogs}
+	for _, kind := range append(slices.Clone(AllCommandKinds), "", "made_up") {
+		if got, want := kind.ReadOnly(), slices.Contains(reads, kind); got != want {
+			t.Errorf("%q.ReadOnly() = %v, want %v", kind, got, want)
+		}
 	}
 }

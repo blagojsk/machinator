@@ -138,10 +138,7 @@ func (s *server) handleSetEngine(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
-		return
-	}
+	_ = r.ParseForm() // Service refuses whatever was sent, after it has checked who sent it
 	_, _, err = s.svc.SetEngine(ctx, principal, host, hub.EngineInput{
 		Kind:     model.EngineKind(r.PostFormValue("kind")),
 		Name:     r.PostFormValue("name"),

@@ -33,10 +33,7 @@ func (a *api) listRunbooks(w http.ResponseWriter, r *http.Request) {
 // and 201.
 func (a *api) createRunbook(w http.ResponseWriter, r *http.Request) {
 	var req runbookRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	created, err := a.svc.CreateRunbook(r.Context(), principalFrom(r.Context()), model.Runbook{
 		Name:        req.Name,
 		Description: req.Description,
@@ -73,10 +70,7 @@ func (a *api) getRunbook(w http.ResponseWriter, r *http.Request) {
 // description and steps whole.
 func (a *api) updateRunbook(w http.ResponseWriter, r *http.Request) {
 	var req runbookRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	updated, err := a.svc.UpdateRunbook(r.Context(), principalFrom(r.Context()), r.PathValue("id"), model.Runbook{
 		Name:        req.Name,
 		Description: req.Description,

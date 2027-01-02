@@ -8,15 +8,19 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// runtimeTaskBody is the smallest well-formed body createApplicationTask
-// accepts, reused everywhere a test needs a task to exist and does not care
-// what it runs.
-func runtimeTaskBody(name string) map[string]any {
-	return map[string]any{"name": name, "argv": []string{"/bin/true"}, "schedule": "every 15m"}
+// addTask stores a task of app, scheduled every 15 minutes.
+func (h *testHub) addTask(t *testing.T, app model.Application, name string) model.ApplicationTask {
+	t.Helper()
+	task, err := h.org.AddApplicationTask(t.Context(), model.ApplicationTask{
+		ApplicationID: app.ID, Name: name, Argv: []string{"/bin/true"}, Schedule: "every 15m", Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("AddApplicationTask: %v", err)
+	}
+	return task
 }
 
 // TestApplicationSettingsRoundTrip checks that an application with no
@@ -126,18 +130,7 @@ func TestApplicationTasksLifecycle(t *testing.T) {
 		t.Fatalf("tasks before any are added = %s, want []", empty)
 	}
 
-	createResp := h.do("POST", appPath(app, "/tasks"), h.actToken, runtimeTaskBody("backup"))
-	if createResp.StatusCode != http.StatusCreated {
-		t.Fatalf("create: status = %d, want %d, body = %s", createResp.StatusCode, http.StatusCreated, body(t, createResp))
-	}
-	created := decode[model.ApplicationTask](t, createResp)
-	if created.ID == "" {
-		t.Fatal("created task has no id")
-	}
-	if created.Name != "backup" || created.ApplicationID != app.ID || !created.Enabled {
-		t.Fatalf("created = %+v", created)
-	}
-
+	created := h.addTask(t, app, "backup")
 	list := decode[[]model.ApplicationTask](t, h.do("GET", appPath(app, "/tasks"), h.actToken, nil))
 	if len(list) != 1 || list[0].ID != created.ID {
 		t.Fatalf("tasks = %+v, want one task with id %q", list, created.ID)
@@ -156,71 +149,6 @@ func TestApplicationTasksLifecycle(t *testing.T) {
 	delAgain.Body.Close()
 }
 
-// TestApplicationTasksInvalid checks that a schedule nothing can parse and an
-// argv with nothing to run are both refused with 400, before a row is ever
-// written.
-func TestApplicationTasksInvalid(t *testing.T) {
-	t.Parallel()
-	h := newTestHub(t)
-	_, _, app := h.createApp(t, "badruntimetasks", []string{h.host.Name})
-
-	tests := []struct {
-		name string
-		body map[string]any
-	}{
-		{"a schedule nothing can parse", map[string]any{"name": "job", "argv": []string{"/bin/true"}, "schedule": "whenever"}},
-		{"an empty argv", map[string]any{"name": "job", "argv": []string{}, "schedule": "every 15m"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resp := h.do("POST", appPath(app, "/tasks"), h.actToken, tt.body)
-			msg := errorMessage(t, resp)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-			}
-		})
-	}
-}
-
-// TestRunApplicationTaskNoHosts checks that running a task of an application
-// that names no hosts at all answers 400 with hub.ErrNoHosts' own sentence,
-// the same refusal a deploy gets from the same cause.
-func TestRunApplicationTaskNoHosts(t *testing.T) {
-	t.Parallel()
-	h := newTestHub(t)
-	_, _, app := h.createApp(t, "runtasknohosts", nil)
-	task := decode[model.ApplicationTask](t, h.do("POST", appPath(app, "/tasks"), h.actToken, runtimeTaskBody("job")))
-
-	resp := h.do("POST", appPath(app, "/tasks/"+task.ID+"/run"), h.actToken, nil)
-	msg := errorMessage(t, resp)
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-	}
-	if !strings.Contains(msg, hub.ErrNoHosts.Error()) {
-		t.Errorf("error = %q, want it to contain %q", msg, hub.ErrNoHosts.Error())
-	}
-}
-
-// TestRunApplicationTaskOfflineHost checks that running a task of an
-// application whose only host has never reported -- so it is not online --
-// answers 503 with hub.ErrNoOnlineHost's own sentence: the request named a
-// real application, and there is simply nowhere to run it yet.
-func TestRunApplicationTaskOfflineHost(t *testing.T) {
-	t.Parallel()
-	h := newTestHub(t)
-	_, _, app := h.createApp(t, "runtaskofflinehost", []string{h.host.Name})
-	task := decode[model.ApplicationTask](t, h.do("POST", appPath(app, "/tasks"), h.actToken, runtimeTaskBody("job")))
-
-	resp := h.do("POST", appPath(app, "/tasks/"+task.ID+"/run"), h.actToken, nil)
-	msg := errorMessage(t, resp)
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusServiceUnavailable, msg)
-	}
-	if !strings.Contains(msg, hub.ErrNoOnlineHost.Error()) {
-		t.Errorf("error = %q, want it to contain %q", msg, hub.ErrNoOnlineHost.Error())
-	}
-}
-
 // TestApplicationSettingsAndTasksScope checks that a read-only token is
 // refused the same way every other act endpoint refuses one -- 403 with
 // "forbidden: act scope required" -- on every write this file adds, and that
@@ -229,7 +157,7 @@ func TestApplicationSettingsAndTasksScope(t *testing.T) {
 	t.Parallel()
 	h := newTestHub(t)
 	_, _, app := h.createApp(t, "runtimescope", []string{h.host.Name})
-	task := decode[model.ApplicationTask](t, h.do("POST", appPath(app, "/tasks"), h.actToken, runtimeTaskBody("job")))
+	task := h.addTask(t, app, "job")
 
 	tests := []struct {
 		name          string
@@ -283,7 +211,7 @@ func TestApplicationSettingsAndTasksCrossOrganization(t *testing.T) {
 	}
 
 	_, _, app := h.createApp(t, "runtimecrossorg", []string{h.host.Name})
-	task := decode[model.ApplicationTask](t, h.do("POST", appPath(app, "/tasks"), h.actToken, runtimeTaskBody("job")))
+	task := h.addTask(t, app, "job")
 
 	tests := []struct {
 		name         string

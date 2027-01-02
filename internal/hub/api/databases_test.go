@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -45,96 +43,20 @@ func (h *testHub) createStorageTarget(t *testing.T, name string) model.StorageTa
 	return decode[model.StorageTarget](t, resp)
 }
 
-// createDatabase posts a valid database on h.host and returns the decoded
-// creation response, whose ConnectionURL is the one moment the API hands the
-// password over.
-func (h *testHub) createDatabase(t *testing.T, env model.Environment, name string) databaseResponse {
+// createDatabase stores a database on h.host whose password is databasePassword.
+func (h *testHub) createDatabase(t *testing.T, env model.Environment, name string) model.Database {
 	t.Helper()
-	resp := h.do("POST", dbPath(env, ""), h.actToken, map[string]any{
-		"name": name, "engine": "postgresql", "host": h.host.Name,
-	})
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create database: status = %d, want %d, body = %s", resp.StatusCode, http.StatusCreated, body(t, resp))
+	db, err := h.org.AddDatabase(t.Context(), model.Database{
+		ProjectID: env.ProjectID, EnvironmentID: env.ID, HostID: h.host.ID, Name: name,
+		Engine: model.EnginePostgreSQL, Version: "17",
+	}, databasePassword)
+	if err != nil {
+		t.Fatalf("AddDatabase: %v", err)
 	}
-	return decode[databaseResponse](t, resp)
+	return db
 }
 
-// TestCreateDatabase checks the 201 contract -- the row still `creating` and
-// a non-empty connection_url, the one moment it is handed over unasked -- and
-// the three ways the body or the host can be wrong.
-func TestCreateDatabase(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, env := h.createEnv(t, "shop")
-
-	created := h.createDatabase(t, env, "appdb")
-	if created.Status != model.DatabaseCreating {
-		t.Errorf("status = %q, want %q", created.Status, model.DatabaseCreating)
-	}
-	if created.ConnectionURL == "" {
-		t.Error("connection_url is empty on creation")
-	}
-	if created.Name != "appdb" || created.Engine != model.EnginePostgreSQL {
-		t.Errorf("created = %+v", created)
-	}
-
-	t.Run("unknown engine", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, ""), h.actToken, map[string]any{
-			"name": "other", "engine": "oracle", "host": h.host.Name,
-		})
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-		}
-	})
-
-	t.Run("mariadb is created with a mysql url", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, ""), h.actToken, map[string]any{
-			"name": "maria", "engine": "mariadb", "host": h.host.Name,
-		})
-		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusCreated, body(t, resp))
-		}
-		got := decode[databaseResponse](t, resp)
-		if got.Engine != model.EngineMariaDB || !strings.HasPrefix(got.ConnectionURL, "mysql://root:") {
-			t.Errorf("created = %+v", got)
-		}
-	})
-
-	t.Run("mongodb is refused and the four engines are listed", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, ""), h.actToken, map[string]any{
-			"name": "mongo", "engine": "mongodb", "host": h.host.Name,
-		})
-		msg := errorMessage(t, resp)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-		}
-		for _, engine := range []string{"postgresql", "mysql", "mariadb", "redis"} {
-			if !strings.Contains(msg, engine) {
-				t.Errorf("message %q does not name %s", msg, engine)
-			}
-		}
-	})
-
-	t.Run("invalid name", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, ""), h.actToken, map[string]any{
-			"name": "Not-Valid", "engine": "postgresql", "host": h.host.Name,
-		})
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-		}
-	})
-
-	t.Run("unknown host", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, ""), h.actToken, map[string]any{
-			"name": "other", "engine": "postgresql", "host": "no-such-host",
-		})
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusNotFound, body(t, resp))
-		}
-	})
-}
+const databasePassword = "pw-of-the-fixture"
 
 // TestListDatabases checks that an environment with nothing lists as []
 // rather than null, that a created database shows up in the same list, and
@@ -150,20 +72,11 @@ func TestListDatabases(t *testing.T) {
 	}
 
 	created := h.createDatabase(t, env, "appdb")
-	u, err := url.Parse(created.ConnectionURL)
-	if err != nil {
-		t.Fatalf("parse connection url: %v", err)
-	}
-	password, _ := u.User.Password()
-	if password == "" {
-		t.Fatal("connection url carries no password to check the list against")
-	}
-
 	raw := body(t, h.do("GET", dbPath(env, ""), h.readToken, nil))
 	if strings.Contains(raw, "connection_url") {
 		t.Errorf("database list carries connection_url: %s", raw)
 	}
-	if strings.Contains(raw, password) {
+	if strings.Contains(raw, databasePassword) {
 		t.Errorf("database list leaked the generated password: %s", raw)
 	}
 	var rows []model.Database
@@ -208,8 +121,8 @@ func TestGetDatabaseReveal(t *testing.T) {
 	}
 
 	revealed := decode[databaseResponse](t, h.do("GET", dbPath(env, "/"+created.ID)+"?reveal=true", h.actToken, nil))
-	if revealed.ConnectionURL != created.ConnectionURL {
-		t.Errorf("revealed connection_url = %q, want %q", revealed.ConnectionURL, created.ConnectionURL)
+	if !strings.Contains(revealed.ConnectionURL, ":"+databasePassword+"@") {
+		t.Errorf("revealed connection_url = %q, want the stored password in it", revealed.ConnectionURL)
 	}
 
 	afterEvents := decode[[]model.Event](t, h.do("GET", "/api/events?kind=action", h.readToken, nil))
@@ -322,276 +235,6 @@ func TestDeleteDatabaseSendsNoCommand(t *testing.T) {
 	}
 }
 
-// TestDestroyDatabase checks the destroy route: 202 with the row and no connection url, the act scope, other
-// organizations' rows as 404, the 409 of a second destroy and the offline host.
-func TestDestroyDatabase(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, env := h.createEnv(t, "shop")
-	created := h.createDatabase(t, env, "appdb")
-	path := dbPath(env, "/"+created.ID+"/destroy")
-
-	t.Run("an offline host is 503 and nothing is queued", func(t *testing.T) {
-		resp := h.do("POST", path, h.actToken, nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusServiceUnavailable)
-		}
-	})
-
-	h.report(t)
-	t.Run("a read token is refused", func(t *testing.T) {
-		resp := h.do("POST", path, h.readToken, nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusForbidden {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusForbidden)
-		}
-	})
-
-	t.Run("an unknown database is 404", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, "/nope/destroy"), h.actToken, nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusNotFound)
-		}
-	})
-
-	t.Run("a settled database is accepted with 202 and no connection url", func(t *testing.T) {
-		if err := h.org.SetDatabaseStatus(context.Background(), created.ID, model.DatabaseRunning); err != nil {
-			t.Fatal(err)
-		}
-		resp := h.do("POST", path, h.actToken, nil)
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, body(t, resp))
-		}
-		got := decode[databaseResponse](t, resp)
-		if got.ID != created.ID || got.ConnectionURL != "" {
-			t.Errorf("got = %+v", got)
-		}
-		again := h.do("POST", path, h.actToken, nil)
-		msg := errorMessage(t, again)
-		if again.StatusCode != http.StatusConflict || !strings.Contains(msg, hub.ErrDatabaseRemoving.Error()) {
-			t.Errorf("a second destroy: status = %d, message = %q", again.StatusCode, msg)
-		}
-	})
-}
-
-// TestBackupDatabase checks the storage target a backup is queued against:
-// none configured is 400 with hub.ErrNoStorageTarget's own words, and
-// exactly one configured is enough to answer 202 with the row still running
-// -- a dump is minutes of work this request never waits for. list_backups is
-// checked alongside it: [] before, the queued row after.
-func TestBackupDatabase(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, env := h.createEnv(t, "shop")
-	created := h.createDatabase(t, env, "appdb")
-
-	noTarget := h.do("POST", dbPath(env, "/"+created.ID+"/backup"), h.actToken, nil)
-	msg := errorMessage(t, noTarget)
-	if noTarget.StatusCode != http.StatusBadRequest {
-		t.Fatalf("no storage target: status = %d, want %d, message = %q", noTarget.StatusCode, http.StatusBadRequest, msg)
-	}
-	if !strings.Contains(msg, hub.ErrNoStorageTarget.Error()) {
-		t.Errorf("message = %q, want it to contain %q", msg, hub.ErrNoStorageTarget.Error())
-	}
-
-	empty := body(t, h.do("GET", dbPath(env, "/"+created.ID+"/backups"), h.readToken, nil))
-	if strings.TrimSpace(empty) != "[]" {
-		t.Fatalf("backups before one is taken = %s, want []", empty)
-	}
-
-	h.createStorageTarget(t, "primary")
-
-	resp := h.do("POST", dbPath(env, "/"+created.ID+"/backup"), h.actToken, nil)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("backup: status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, body(t, resp))
-	}
-	row := decode[model.Backup](t, resp)
-	if row.Status != model.BackupRunning {
-		t.Errorf("status = %q, want %q", row.Status, model.BackupRunning)
-	}
-	if row.DatabaseID != created.ID {
-		t.Errorf("database_id = %q, want %q", row.DatabaseID, created.ID)
-	}
-
-	raw := body(t, h.do("GET", dbPath(env, "/"+created.ID+"/backups"), h.readToken, nil))
-	var rows []model.Backup
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if len(rows) != 1 || rows[0].ID != row.ID {
-		t.Fatalf("backups = %+v, want the one that was queued", rows)
-	}
-}
-
-// TestBackupSchedule drives a database's schedule through every verb: create,
-// read back, replace rather than add a second one, delete, and the two
-// values a schedule refuses -- every_hours and keep both need at least one.
-func TestBackupSchedule(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, env := h.createEnv(t, "shop")
-	created := h.createDatabase(t, env, "appdb")
-	target := h.createStorageTarget(t, "primary")
-
-	setResp := h.do("POST", dbPath(env, "/"+created.ID+"/schedule"), h.actToken, map[string]any{
-		"every_hours": 24, "at_minute": 0, "keep": 7, "target": target.Name,
-	})
-	if setResp.StatusCode != http.StatusCreated {
-		t.Fatalf("set schedule: status = %d, want %d, body = %s", setResp.StatusCode, http.StatusCreated, body(t, setResp))
-	}
-	sched := decode[model.BackupSchedule](t, setResp)
-	if sched.EveryHours != 24 || sched.Keep != 7 || sched.TargetID != target.ID {
-		t.Fatalf("schedule = %+v, want every_hours 24, keep 7, target %q", sched, target.ID)
-	}
-
-	got := decode[model.BackupSchedule](t, h.do("GET", dbPath(env, "/"+created.ID+"/schedule"), h.readToken, nil))
-	if got.ID != sched.ID {
-		t.Fatalf("get schedule = %+v, want id %q", got, sched.ID)
-	}
-
-	replaceResp := h.do("POST", dbPath(env, "/"+created.ID+"/schedule"), h.actToken, map[string]any{
-		"every_hours": 12, "at_minute": 30, "keep": 3, "target": target.Name,
-	})
-	if replaceResp.StatusCode != http.StatusCreated {
-		t.Fatalf("replace schedule: status = %d, want %d, body = %s",
-			replaceResp.StatusCode, http.StatusCreated, body(t, replaceResp))
-	}
-	replaced := decode[model.BackupSchedule](t, replaceResp)
-
-	afterReplace := decode[model.BackupSchedule](t, h.do("GET", dbPath(env, "/"+created.ID+"/schedule"), h.readToken, nil))
-	if afterReplace.EveryHours != 12 || afterReplace.Keep != 3 {
-		t.Fatalf("schedule after replace = %+v, want every_hours 12, keep 3 -- one row replaced, not a second added",
-			afterReplace)
-	}
-	if afterReplace.ID != replaced.ID {
-		t.Errorf("replaced schedule id = %q, get returned %q, want the same one row", replaced.ID, afterReplace.ID)
-	}
-
-	delResp := h.do("DELETE", dbPath(env, "/"+created.ID+"/schedule"), h.actToken, nil)
-	if delResp.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete schedule: status = %d, want %d", delResp.StatusCode, http.StatusNoContent)
-	}
-	delResp.Body.Close()
-
-	gone := h.do("GET", dbPath(env, "/"+created.ID+"/schedule"), h.readToken, nil)
-	defer gone.Body.Close()
-	if gone.StatusCode != http.StatusNotFound {
-		t.Errorf("get schedule after delete: status = %d, want %d", gone.StatusCode, http.StatusNotFound)
-	}
-
-	t.Run("every_hours 0", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, "/"+created.ID+"/schedule"), h.actToken, map[string]any{
-			"every_hours": 0, "keep": 7, "target": target.Name,
-		})
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-		}
-	})
-
-	t.Run("keep 0", func(t *testing.T) {
-		resp := h.do("POST", dbPath(env, "/"+created.ID+"/schedule"), h.actToken, map[string]any{
-			"every_hours": 24, "keep": 0, "target": target.Name,
-		})
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-		}
-	})
-}
-
-// TestVerifyAndRestoreBackup checks that a backup still `running` -- the
-// status BackupDatabase always answers with, since no agent completes one in
-// this fixture -- refuses both verify and restore with hub.ErrNotRestorable,
-// and that an unknown backup id is 404 for both before that check is ever
-// reached.
-func TestVerifyAndRestoreBackup(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, env := h.createEnv(t, "shop")
-	created := h.createDatabase(t, env, "appdb")
-	h.createStorageTarget(t, "primary")
-
-	backupResp := h.do("POST", dbPath(env, "/"+created.ID+"/backup"), h.actToken, nil)
-	if backupResp.StatusCode != http.StatusAccepted {
-		t.Fatalf("backup: status = %d, want %d, body = %s", backupResp.StatusCode, http.StatusAccepted, body(t, backupResp))
-	}
-	row := decode[model.Backup](t, backupResp)
-	if row.Status != model.BackupRunning {
-		t.Fatalf("backup status = %q, want %q for this check to mean anything", row.Status, model.BackupRunning)
-	}
-
-	for _, tt := range []struct {
-		name, verb string
-	}{{"verify", "verify"}, {"restore", "restore"}} {
-		t.Run(tt.name+" a running backup", func(t *testing.T) {
-			resp := h.do("POST", "/api/backups/"+row.ID+"/"+tt.verb, h.actToken, nil)
-			msg := errorMessage(t, resp)
-			if resp.StatusCode != http.StatusBadRequest {
-				t.Fatalf("status = %d, want %d, message = %q", resp.StatusCode, http.StatusBadRequest, msg)
-			}
-			if !strings.Contains(msg, hub.ErrNotRestorable.Error()) {
-				t.Errorf("message = %q, want it to contain %q", msg, hub.ErrNotRestorable.Error())
-			}
-		})
-
-		t.Run(tt.name+" an unknown backup", func(t *testing.T) {
-			resp := h.do("POST", "/api/backups/00000000/"+tt.verb, h.actToken, nil)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusNotFound {
-				t.Errorf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusNotFound, body(t, resp))
-			}
-		})
-	}
-}
-
-// TestRestoreBackupInFlight checks that a restore of a database answers 409 with hub.ErrRestoreInFlight's text while
-// another restore of it has not ended, and that a verification of it is not refused.
-func TestRestoreBackupInFlight(t *testing.T) {
-	h := newDeployTestHub(t)
-	if err := h.org.SetHostOnline(context.Background(), h.host.ID, true); err != nil {
-		t.Fatalf("SetHostOnline: %v", err)
-	}
-	_, env := h.createEnv(t, "shop")
-	created := h.createDatabase(t, env, "appdb")
-	h.createStorageTarget(t, "primary")
-
-	var backups []model.Backup
-	for range 2 {
-		resp := h.do("POST", dbPath(env, "/"+created.ID+"/backup"), h.actToken, nil)
-		row := decode[model.Backup](t, resp)
-		row, err := h.org.FinishBackup(context.Background(), row.ID, model.BackupSucceeded, "", 1)
-		if err != nil {
-			t.Fatalf("FinishBackup: %v", err)
-		}
-		backups = append(backups, row)
-	}
-
-	first := h.do("POST", "/api/backups/"+backups[0].ID+"/restore", h.actToken, nil)
-	if first.StatusCode != http.StatusAccepted {
-		t.Fatalf("first restore: status = %d, want %d, body = %s", first.StatusCode, http.StatusAccepted, body(t, first))
-	}
-
-	for _, tt := range []struct {
-		name, verb, backup string
-		want               int
-	}{
-		{"the same backup restored again", "restore", backups[0].ID, http.StatusConflict},
-		{"another backup of the database restored", "restore", backups[1].ID, http.StatusConflict},
-		{"a verification of the database", "verify", backups[1].ID, http.StatusAccepted},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			resp := h.do("POST", "/api/backups/"+tt.backup+"/"+tt.verb, h.actToken, nil)
-			if resp.StatusCode != tt.want {
-				t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, tt.want, body(t, resp))
-			}
-			if tt.want == http.StatusConflict {
-				if msg := errorMessage(t, resp); !strings.Contains(msg, hub.ErrRestoreInFlight.Error()) {
-					t.Errorf("message = %q, want it to contain %q", msg, hub.ErrRestoreInFlight.Error())
-				}
-			}
-		})
-	}
-}
-
 // TestStorageTargets checks that neither creating nor listing a storage
 // target ever answers with the secret access key it was given, that an
 // endpoint which is not http or https is refused, and that deleting is
@@ -641,14 +284,11 @@ func TestStorageTargets(t *testing.T) {
 
 	_, env := h.createEnv(t, "shop")
 	created := h.createDatabase(t, env, "appdb")
-	schedResp := h.do("POST", dbPath(env, "/"+created.ID+"/schedule"), h.actToken, map[string]any{
-		"every_hours": 24, "keep": 7, "target": target.Name,
-	})
-	if schedResp.StatusCode != http.StatusCreated {
-		t.Fatalf("set schedule: status = %d, want %d, body = %s",
-			schedResp.StatusCode, http.StatusCreated, body(t, schedResp))
+	if _, err := h.org.SetBackupSchedule(t.Context(), model.BackupSchedule{
+		DatabaseID: created.ID, EveryHours: 24, Keep: 7, TargetID: target.ID,
+	}); err != nil {
+		t.Fatalf("SetBackupSchedule: %v", err)
 	}
-	schedResp.Body.Close()
 
 	inUse := h.do("DELETE", "/api/storage-targets/"+target.ID, h.actToken, nil)
 	defer inUse.Body.Close()

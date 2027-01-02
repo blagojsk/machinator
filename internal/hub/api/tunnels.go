@@ -82,50 +82,15 @@ func (a *api) getTunnel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
-// setTunnel handles POST /api/hosts/{host}/tunnel. It answers with the state
-// as it now reads, not with an outcome: the host is being sent its tunnel as
-// this returns, and how that went arrives as a tunnel_configured or
-// tunnel_failed event. What the provider was asked for, on the other hand,
-// has already happened -- a wrong account id is a 400 here and not an event.
+// setTunnel handles POST /api/hosts/{host}/tunnel, which is refused to everyone. It reads no body: a relay or a
+// credential named there would be looked up before the refusal.
 func (a *api) setTunnel(w http.ResponseWriter, r *http.Request) {
 	host, ok := a.resolveHost(w, r)
 	if !ok {
 		return
 	}
-	var req tunnelRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
-	if (req.Credential == "") == (req.Relay == "") {
-		writeError(w, http.StatusBadRequest, "body: exactly one of credential and relay is required")
-		return
-	}
-	principal := principalFrom(r.Context())
-	var state model.TunnelState
-	var err error
-	if req.Relay != "" {
-		var relay model.Host
-		relay, err = a.svc.ResolveHost(r.Context(), principal, req.Relay)
-		if err != nil {
-			a.writeServiceError(w, err)
-			return
-		}
-		state, err = a.svc.AttachRelay(r.Context(), principal, host, relay)
-	} else {
-		var cred model.TunnelCredential
-		cred, err = a.svc.ResolveTunnelCredential(r.Context(), principal, req.Credential)
-		if err != nil {
-			a.writeServiceError(w, err)
-			return
-		}
-		state, err = a.svc.AttachTunnel(r.Context(), principal, host, cred)
-	}
-	if err != nil {
-		a.writeRequestError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, state)
+	_, err := a.svc.AttachTunnel(r.Context(), principalFrom(r.Context()), host, model.TunnelCredential{})
+	a.writeServiceError(w, err)
 }
 
 // deleteTunnel handles DELETE /api/hosts/{host}/tunnel.

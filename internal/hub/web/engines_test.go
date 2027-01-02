@@ -28,6 +28,19 @@ func (f *fixture) useSecretsKey(t *testing.T) {
 	}
 }
 
+// addEngine stores an engine target on the fixture's host.
+func (f *fixture) addEngine(t *testing.T, in store.EngineTargetInput) {
+	t.Helper()
+	host, err := f.org.HostByName(t.Context(), f.hostName)
+	if err != nil {
+		t.Fatalf("HostByName: %v", err)
+	}
+	in.HostID = host.ID
+	if _, _, err := f.org.SetEngineTarget(t.Context(), in); err != nil {
+		t.Fatalf("SetEngineTarget: %v", err)
+	}
+}
+
 func TestEnginesOnTheHostPage(t *testing.T) {
 	f := newFixture(t)
 	f.useSecretsKey(t)
@@ -36,10 +49,7 @@ func TestEnginesOnTheHostPage(t *testing.T) {
 	page := "/hosts/" + f.hostName
 
 	t.Run("an operator sees the form and a viewer sees neither the form nor a remove button", func(t *testing.T) {
-		rec := f.post(t, page+"/engines", url.Values{"kind": {"nginx"}, "name": {"web"}}, operator)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("set = %d, body: %s", rec.Code, rec.Body)
-		}
+		f.addEngine(t, store.EngineTargetInput{Kind: model.EngineKindNginx, Name: "web"})
 		op := f.get(t, page, operator).Body.String()
 		if !strings.Contains(op, `class="engine-form"`) || !strings.Contains(op, `type="password"`) ||
 			!strings.Contains(op, "/engines/web/remove") || !strings.Contains(op, "web") {
@@ -68,43 +78,12 @@ func TestEnginesOnTheHostPage(t *testing.T) {
 		}
 	})
 
-	t.Run("a URL is accepted, never echoed, and the field is never filled from a stored value", func(t *testing.T) {
-		form := url.Values{"kind": {"postgresql"}, "name": {"external"},
-			"url": {"postgres://monitor:" + engineSecret + "@db.internal/app"}}
-		rec := f.post(t, page+"/engines", form, operator)
-		if rec.Code != http.StatusSeeOther || strings.Contains(rec.Body.String(), engineSecret) {
-			t.Fatalf("set = %d, body: %s", rec.Code, rec.Body)
-		}
+	t.Run("the page never carries a stored URL", func(t *testing.T) {
+		f.addEngine(t, store.EngineTargetInput{Kind: model.EngineKindPostgreSQL, Name: "external",
+			URL: "postgres://monitor:" + engineSecret + "@db.internal/app"})
 		body := f.get(t, page, operator).Body.String()
 		if strings.Contains(body, engineSecret) || strings.Contains(body, "db.internal") {
 			t.Errorf("the page carries the URL")
-		}
-	})
-
-	t.Run("a refusal is a 400 with its sentence", func(t *testing.T) {
-		rec := f.post(t, page+"/engines", url.Values{"kind": {"postgresql"}, "name": {"p"}}, operator)
-		if rec.Code != http.StatusBadRequest ||
-			!strings.Contains(rec.Body.String(), "a postgresql engine takes exactly one of database and url") {
-			t.Errorf("set = %d, body: %s", rec.Code, rec.Body)
-		}
-	})
-
-	t.Run("each write leaves an action event naming the actor and not the URL", func(t *testing.T) {
-		events, err := f.org.Events(context.Background(), store.EventFilter{Kind: model.EventAction})
-		if err != nil {
-			t.Fatalf("Events: %v", err)
-		}
-		var named int
-		for _, e := range events {
-			if strings.Contains(e.Message, "engine ") {
-				named++
-				if e.Actor == "" || strings.Contains(e.Message, engineSecret) {
-					t.Errorf("event = %+v", e)
-				}
-			}
-		}
-		if named != 2 {
-			t.Errorf("%d engine events, want 2", named)
 		}
 	})
 
@@ -127,27 +106,6 @@ func TestEnginesOnTheHostPage(t *testing.T) {
 	})
 }
 
-func TestEnginesNoticed(t *testing.T) {
-	f := newFixture(t)
-	owner := f.signIn(t, f.owner)
-	host, err := f.org.HostByName(context.Background(), f.hostName)
-	if err != nil {
-		t.Fatalf("HostByName: %v", err)
-	}
-	if strings.Contains(f.get(t, "/hosts/"+f.hostName, owner).Body.String(), "looks like it runs PostgreSQL") {
-		t.Fatal("the hint appears with nothing running")
-	}
-	if _, err := f.svc.Ingest(context.Background(), host, model.Report{
-		Host: model.HostInfo{Hostname: "web-1.example.com"}, Docker: true,
-		Containers: []model.Container{{ID: "pg", Name: "pg", Image: "postgres:16", State: "running"}},
-	}); err != nil {
-		t.Fatalf("Ingest: %v", err)
-	}
-	if !strings.Contains(f.get(t, "/hosts/"+f.hostName, owner).Body.String(), "looks like it runs PostgreSQL") {
-		t.Error("a running postgres image is not noticed")
-	}
-}
-
 func TestEngineMetricsJSON(t *testing.T) {
 	f := newFixture(t)
 	owner := f.signIn(t, f.owner)
@@ -156,9 +114,7 @@ func TestEngineMetricsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HostByName: %v", err)
 	}
-	if rec := f.post(t, "/hosts/"+f.hostName+"/engines", url.Values{"kind": {"nginx"}, "name": {"web"}}, owner); rec.Code != http.StatusSeeOther {
-		t.Fatalf("set = %d", rec.Code)
-	}
+	f.addEngine(t, store.EngineTargetInput{Kind: model.EngineKindNginx, Name: "web"})
 	target, err := f.org.EngineTargetByName(ctx, host.ID, "web")
 	if err != nil {
 		t.Fatalf("EngineTargetByName: %v", err)

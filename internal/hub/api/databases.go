@@ -1,8 +1,6 @@
 package api
 
 import (
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/blagojsk/machinator/internal/hub"
@@ -77,39 +75,17 @@ func (a *api) listDatabases(w http.ResponseWriter, r *http.Request) {
 	writeList(w, http.StatusOK, databases)
 }
 
-// createDatabase handles POST
-// /api/projects/{project}/environments/{env}/databases. It answers 201 with
-// the row still `creating` and the connection URL, which is the one moment
-// the URL is handed over without being asked for again.
+// createDatabase handles POST /api/projects/{project}/environments/{env}/databases, which is refused to everyone. It
+// reads no body: a host named there would be looked up before the refusal.
 func (a *api) createDatabase(w http.ResponseWriter, r *http.Request) {
 	project, env, ok := a.resolveEnvironment(w, r)
 	if !ok {
 		return
 	}
-	var req databaseRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
-	host, err := a.svc.ResolveHost(r.Context(), principalFrom(r.Context()), req.Host)
-	if err != nil {
-		a.writeServiceError(w, err)
-		return
-	}
-	db, url, err := a.svc.CreateDatabase(r.Context(), principalFrom(r.Context()), hub.NewDatabase{
-		Project:     project,
-		Environment: env,
-		Host:        host,
-		Name:        req.Name,
-		Engine:      model.DatabaseEngine(req.Engine),
-		Version:     req.Version,
-		PublicPort:  req.PublicPort,
+	_, _, err := a.svc.CreateDatabase(r.Context(), principalFrom(r.Context()), hub.NewDatabase{
+		Project: project, Environment: env,
 	})
-	if err != nil {
-		a.writeRequestError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, databaseResponse{Database: db, ConnectionURL: url})
+	a.writeServiceError(w, err)
 }
 
 // getDatabase handles GET
@@ -182,12 +158,7 @@ func (a *api) backupDatabase(w http.ResponseWriter, r *http.Request) {
 	var req backupRequest
 	// The body is optional: none at all means the target the database is
 	// already backed up to, which is what asking for a backup usually means.
-	if r.ContentLength != 0 {
-		if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, "body: "+err.Error())
-			return
-		}
-	}
+	decodeAct(w, r, &req)
 	row, err := a.svc.BackupDatabase(r.Context(), principalFrom(r.Context()), db, req.Target, "")
 	if err != nil {
 		a.writeRequestError(w, err)
@@ -240,10 +211,7 @@ func (a *api) setSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req scheduleRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	stored, err := a.svc.SetBackupSchedule(r.Context(), principalFrom(r.Context()), db, model.BackupSchedule{
 		EveryHours: req.EveryHours,
 		AtMinute:   req.AtMinute,

@@ -148,7 +148,8 @@ check "journal shows the agent starting" bash -c \
 check "default unit keeps the default paths" bash -c \
 	'grep -qx "ExecStart=/usr/local/bin/machinator agent" /etc/systemd/system/machinator-agent.service &&
 		grep -qx "EnvironmentFile=/etc/machinator/agent.env" /etc/systemd/system/machinator-agent.service &&
-		grep -q "^ReadWritePaths=.* /usr/local/bin$" /etc/systemd/system/machinator-agent.service'
+		grep -qx "ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket" \
+			/etc/systemd/system/machinator-agent.service'
 
 undo_install
 
@@ -254,7 +255,7 @@ check "env-file with the GitHub token alone keeps the agent token" bash -c "
 undo_install
 
 log "asserting a --user install..."
-watch="--token t --monitor-only --user $WATCHER"
+watch="--token t --user $WATCHER"
 refused 2 "--user takes --docker none or --docker-proxy" "$watch --docker /var/run/docker.sock"
 refused 2 "--user needs --docker none or --docker-proxy" "$watch"
 check "user: installs, not started" bash -c "$base $watch --docker none --no-start"
@@ -307,25 +308,12 @@ else
 	log "SKIP: $MACHINE has no Docker, so the --docker-proxy install cases did not run"
 fi
 
-# A machine without pkaction is one of the cases, not a failure of this script.
-polkit=$(orb run -m "$MACHINE" pkaction --version 2>/dev/null | awk '{ print $NF }' || true)
-acting="$watch --docker none --act-units cron.service"
+log "asserting the flags of earlier versions are ignored..."
 rule=/etc/polkit-1/rules.d/49-$WATCHER.rules
-case $polkit in
-'' | 0.[0-9] | 0.[0-9][0-9] | 0.10[0-5])
-	log "asserting --act-units is refused on polkit '$polkit'..."
-	refused 1 "--act-units needs polkit 0.106 or later" "$acting"
-	;;
-*)
-	log "asserting --act-units on polkit $polkit..."
-	check "act-units: installs" bash -c "$base $acting --no-start"
-	check "act-units: the rule is 0644 root and names the unit" bash -c \
-		"[ \"\$(stat -c '%U:%G %a' $rule)\" = 'root:root 644' ] && grep -qF '[\"cron.service\"]' $rule"
-	check "act-units: the agent gets the same list" grep -qx MACHINATOR_AGENT_ACT_UNITS=cron.service $env_file
-	check "act-units: an install without the flag removes the rule" bash -c \
-		"$base $watch --docker none --no-start && ! test -e $rule"
-	;;
-esac
+check "ignored: installs, writes no list and removes an earlier rule" bash -c "
+	mkdir -p /etc/polkit-1/rules.d && echo '// Written by machinator install.sh: an earlier version' >$rule &&
+	$base $watch --docker none --act-units cron.service --relay --no-start && ! test -e $rule &&
+	! grep -q ACT_UNITS $env_file && ! id machinator-relay"
 
 log ""
 log "$pass passed, $fail failed"

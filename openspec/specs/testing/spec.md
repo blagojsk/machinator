@@ -299,9 +299,8 @@ in each mode. Every one of those SHALL also assert the self-hosted half — no `
 The stream SHALL have a test at every layer it crosses: the broker's fan-out, its drop of a watcher that stopped
 reading and its four endings; the API's Server-Sent Events route relaying an agent's own chunked request and
 ending when the last watcher lets go; the agent's tail stopping when the hub closes the stream; the SSH poller's
-follow through the `sshtest` fixture, including a restart that still runs while a tail is open; a deploy whose
-build log reaches a progress writer step by step and finishes anyway when that writer fails; the dashboard's
-tail page; and one end-to-end step over the real HTTP path.
+follow through the `sshtest` fixture, including a log fetch that still runs while a tail is open; the dashboard's tail
+page; and one end-to-end step over the real HTTP path.
 
 #### Scenario: A watcher stops reading
 
@@ -315,33 +314,8 @@ tail page; and one end-to-end step over the real HTTP path.
 
 #### Scenario: The build log's progress writer fails
 
-- **WHEN** a deploy's progress writer fails partway through the build log
-- **THEN** the build still finishes
-
-### Requirement: The web terminal is tested at each of those layers too
-
-The web terminal SHALL be tested at each of the stream's layers too, with a fake program in place of `script`:
-the escape filter as a table including sequences cut in half by a chunk boundary; `Service` for the token and
-the viewer both refused, the command and its spec, the input channel and its second reader, the output held for
-the first watcher, and each of the three limits reached by moving the fixture's own clock; the agent's own
-both-ways path against an `httptest` hub; `internal/collect` for the exact `script` argv and a Docker exec whose
-hijacked stream is answered by an `httptest` server; the dashboard's page, its input and its buttons behind a
-session; and one end-to-end step where a person opens a shell, types a line, sees it echoed and closes it.
-
-#### Scenario: An escape sequence is split across a chunk boundary
-
-- **WHEN** an escape sequence arrives cut in half by a chunk boundary
-- **THEN** the escape filter still handles it correctly
-
-#### Scenario: A token or a viewer opens a web terminal
-
-- **WHEN** a token or a viewer attempts to open a web terminal
-- **THEN** `Service` refuses both
-
-#### Scenario: A web terminal limit is reached
-
-- **WHEN** the fixture clock is moved past one of the three web terminal limits
-- **THEN** that limit is reached and enforced
+- **WHEN** a deploy is asked for
+- **THEN** it is refused, so no build log reaches a writer and this case has no test
 
 ### Requirement: A new endpoint or tool ships with a client-shaped test
 

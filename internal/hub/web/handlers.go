@@ -102,7 +102,7 @@ func (s *server) serverError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w, "page")
 		return
-	case errors.Is(err, hub.ErrForbidden):
+	case errors.Is(err, hub.ErrForbidden), errors.Is(err, hub.ErrMonitorOnly):
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
@@ -207,11 +207,9 @@ type hostPage struct {
 	Proxy        proxyRow
 	Tunnel       tunnelRow
 	Engines      []engineRow
-	// NoticedPostgreSQL says the host looks like it runs PostgreSQL and has no target for it.
-	NoticedPostgreSQL bool
-	Uptime            time.Duration
-	HostParam         string // the path segment this page was reached by, escaped for reuse in a URL
-	MetricsBase       string
+	Uptime       time.Duration
+	HostParam    string // the path segment this page was reached by, escaped for reuse in a URL
+	MetricsBase  string
 	// CanOperate is what the viewer's role allows: the Terminal buttons, the
 	// one write this page carries. A viewer sees none of them, and posting
 	// anyway meets requireOperator.
@@ -363,11 +361,6 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	noticed, err := s.svc.NoticedEngines(ctx, viewer.Principal(), host)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
 	var uptime time.Duration
 	if !host.Info.BootTime.IsZero() {
 		uptime = time.Since(host.Info.BootTime)
@@ -393,8 +386,6 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 		CanOperate:   canOperate(viewer.Role),
 		HostShell:    hub.HostShell(viewer.Principal()),
 		Access:       access,
-
-		NoticedPostgreSQL: len(noticed) > 0,
 	})
 }
 

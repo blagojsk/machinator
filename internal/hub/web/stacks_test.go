@@ -85,19 +85,6 @@ func TestStacksPage(t *testing.T) {
 		}
 	})
 
-	t.Run("a refused press", func(t *testing.T) {
-		session := admin
-		for _, path := range []string{
-			"/admin/stacks/databases/" + pg.ID + "/reapply",
-			"/admin/stacks/databases/00000000/reapply",
-			"/admin/stacks/tunnels/00000000/reapply",
-		} {
-			if rec := f.post(t, path, url.Values{}, session); rec.Code != http.StatusNotFound {
-				t.Errorf("POST %s = %d, want 404", path, rec.Code)
-			}
-		}
-	})
-
 	t.Run("an offline host has no button", func(t *testing.T) {
 		host, _ := f.org.HostByName(context.Background(), f.hostName)
 		if err := f.org.SetHostOnline(context.Background(), host.ID, false); err != nil {
@@ -108,44 +95,8 @@ func TestStacksPage(t *testing.T) {
 		if strings.Contains(body, action) || !strings.Contains(body, "offline") {
 			t.Errorf("the offline row offers a button or does not say offline: %s", body)
 		}
-		rec := f.post(t, "/admin/stacks/databases/"+redis.ID+"/reapply", url.Values{}, admin)
-		if rec.Code != http.StatusConflict {
-			t.Errorf("POST for an offline host = %d, want 409", rec.Code)
-		}
 	})
 
-	t.Run("a press answers at once and the row shows re-applying with no button", func(t *testing.T) {
-		session := admin
-		rec := f.post(t, "/admin/stacks/databases/"+redis.ID+"/reapply", url.Values{}, session)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/admin/stacks" {
-			t.Fatalf("POST = %d to %q, want 303 to /admin/stacks", rec.Code, rec.Header().Get("Location"))
-		}
-		body := f.get(t, "/admin/stacks", session).Body.String()
-		if !strings.Contains(body, "re-applying") || strings.Contains(body, action) {
-			t.Errorf("the row does not show re-applying without a button: %s", body)
-		}
-		if rec := f.post(t, "/admin/stacks/databases/"+redis.ID+"/reapply", url.Values{}, session); rec.Code != http.StatusConflict {
-			t.Errorf("a second press = %d, want 409", rec.Code)
-		}
-	})
-}
-
-func TestStacksReapplyOfADatabaseBeingDestroyedIs409(t *testing.T) {
-	f := newFixture(t)
-	_, env, _ := f.seededProject(t)
-	redis := f.seededRedisAt1(t, env, "cache")
-	if err := f.org.SetDatabaseStatus(context.Background(), redis.ID, model.DatabaseRunning); err != nil {
-		t.Fatal(err)
-	}
-	actor := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "t", Scopes: []model.Scope{
-		model.ScopeRead, model.ScopeAct}}, Reach: model.ReachAll()}
-	if err := f.svc.DestroyDatabase(context.Background(), actor, redis); err != nil {
-		t.Fatalf("DestroyDatabase: %v", err)
-	}
-	rec := f.post(t, "/admin/stacks/databases/"+redis.ID+"/reapply", url.Values{}, f.signIn(t, f.admin))
-	if rec.Code != http.StatusConflict {
-		t.Errorf("POST = %d, want 409; body: %s", rec.Code, rec.Body)
-	}
 }
 
 func TestStacksPageListsATunnel(t *testing.T) {
