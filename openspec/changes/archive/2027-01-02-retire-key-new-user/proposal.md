@@ -7,8 +7,8 @@ key refused until the command ran again (#37, F114).
 ## What Changes
 
 The retirement locks the data keys before it counts anything, and in wrapped mode beginning or confirming a second
-factor locks the active one in place of the user: one of the two waits for the other, whoever the user is. A retirement that
-still changes another number of values than it counted, or finds one left, says to stop the hub.
+factor locks the active one in place of the user: one of the two waits for the other, whoever the user is. A
+retirement that still changes another number of values than it counted, or finds one left, says to stop the hub.
 
 ## Impact
 
