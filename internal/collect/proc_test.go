@@ -208,6 +208,9 @@ func TestListenersMissingRoot(t *testing.T) {
 // absence of the listener -- just with PID 0 and no command, and the read
 // overall must not fail.
 func TestListenersPermissionDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
 	procDir := filepath.Join(t.TempDir(), "proc")
 	if err := copyDir(t, "testdata/proc", procDir); err != nil {
 		t.Fatalf("copyDir: %v", err)

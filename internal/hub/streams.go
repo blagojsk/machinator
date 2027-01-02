@@ -223,8 +223,9 @@ func (s *Service) endStreamLocked(id, reason string) {
 		return
 	}
 	delete(s.streams, id)
-	close(st.ended)
+	// The reason first: a watcher that sees ended reads what is queued, and then goes.
 	s.publish(st.orgID, Update{Stream: &StreamChunk{ID: id, End: true, Reason: reason}})
+	close(st.ended)
 	s.log.Debug("hub: stream ended", "stream", id, "host", st.hostID, "reason", reason)
 }
 

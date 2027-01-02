@@ -66,7 +66,7 @@ test-all:
 	docker rm -fv $(TEST_PG) > /dev/null 2>&1 || true
 	docker run -d --name $(TEST_PG) --tmpfs /var/lib/postgresql -e POSTGRES_PASSWORD=postgres \
 		-p 127.0.0.1:$(TEST_PG_PORT):5432 postgres:19-alpine > /dev/null
-	set -o pipefail; trap 'docker rm -fv $(TEST_PG) > /dev/null' EXIT; \
+	trap 'docker rm -fv $(TEST_PG) > /dev/null' EXIT; \
 	for _ in $$(seq 60); do docker exec $(TEST_PG) pg_isready -h 127.0.0.1 -U postgres > /dev/null 2>&1 && break; sleep 0.5; done; \
 	MACHINATOR_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:$(TEST_PG_PORT)/postgres?sslmode=disable' \
 		go test -race -count=1 -timeout 25m ./...

@@ -350,3 +350,27 @@ func TestStreamsEndWhenTheHubStops(t *testing.T) {
 		break
 	}
 }
+
+// TestStreamEndIsQueuedBeforeItIsSignalled covers a watcher that sees Ended first: it reads the reason from what is
+// queued, so the reason has to be there by then.
+func TestStreamEndIsQueuedBeforeItIsSignalled(t *testing.T) {
+	f := newFixture(t)
+	for i := range 2000 {
+		id := f.newStream(f.orgID, "host-1", "")
+		w, err := f.WatchStream(f.principal("actor"), id)
+		if err != nil {
+			t.Fatalf("WatchStream: %v", err)
+		}
+		go f.EndStream(id, "stopping")
+		<-w.Ended()
+		select {
+		case u := <-w.Updates():
+			if u.Stream == nil || !u.Stream.End || u.Stream.Reason != "stopping" {
+				t.Fatalf("round %d: got %+v, want the end and its reason", i, u.Stream)
+			}
+		default:
+			t.Fatalf("round %d: the stream was over and its reason was not there", i)
+		}
+		w.Close()
+	}
+}
