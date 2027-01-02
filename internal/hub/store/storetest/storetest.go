@@ -128,6 +128,48 @@ func Exec(t *testing.T, st *store.Store, statement string, args ...any) {
 	}
 }
 
+// Rows is a digest of every table of the database st was opened on, by table name, for a test that says a call wrote
+// nothing at all.
+func Rows(t *testing.T, st *store.Store) map[string]string {
+	t.Helper()
+	dsn, ok := opened.Load(st)
+	if !ok {
+		t.Fatal("storetest: Rows on a store that Open did not return")
+	}
+	return RowsAt(t, dsn.(string))
+}
+
+// RowsAt is Rows for a database that DSN made.
+func RowsAt(t *testing.T, dsn string) map[string]string {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("storetest: connect: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+	rows, err := conn.Query(ctx, `SELECT relname FROM pg_class
+		WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')`)
+	if err != nil {
+		t.Fatalf("storetest: list tables: %v", err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("storetest: list tables: %v", err)
+	}
+	digests := make(map[string]string, len(tables))
+	for _, table := range tables {
+		var digest string
+		query := `SELECT count(*) || ' ' || coalesce(md5(string_agg(r::text, chr(10) ORDER BY r::text)), '') FROM ` +
+			pgx.Identifier{table}.Sanitize() + ` r`
+		if err := conn.QueryRow(ctx, query).Scan(&digest); err != nil {
+			t.Fatalf("storetest: read %s: %v", table, err)
+		}
+		digests[table] = digest
+	}
+	return digests
+}
+
 // OrgFixture is [Open] plus the one organization a test that only needs a
 // tenant would otherwise create for itself: it returns the store, the
 // organization's id, and the handle scoped to it.

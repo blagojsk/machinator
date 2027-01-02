@@ -561,8 +561,8 @@ func TestHostPage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveHost: %v", err)
 	}
-	if _, err := f.svc.AddCleanupSchedule(context.Background(), principal, host, model.CleanupSchedule{
-		Kinds: []model.PruneKind{model.PruneImages, model.PruneVolumes}, EveryHours: 24, WhenDiskOver: 85, Enabled: true,
+	if _, err := f.org.AddCleanupSchedule(context.Background(), model.CleanupSchedule{
+		HostID: host.ID, Kinds: []model.PruneKind{model.PruneImages, model.PruneVolumes}, EveryHours: 24, WhenDiskOver: 85, Enabled: true,
 	}); err != nil {
 		t.Fatalf("AddCleanupSchedule: %v", err)
 	}
@@ -1484,8 +1484,8 @@ func TestHostPageStacks(t *testing.T) {
 		}
 	})
 	t.Run("a cleanup schedule is named in the section", func(t *testing.T) {
-		if _, err := f.svc.AddCleanupSchedule(ctx, principal, host, model.CleanupSchedule{
-			Kinds: []model.PruneKind{model.PruneContainers}, EveryHours: 24, Enabled: true,
+		if _, err := f.org.AddCleanupSchedule(ctx, model.CleanupSchedule{
+			HostID: host.ID, Kinds: []model.PruneKind{model.PruneContainers}, EveryHours: 24, Enabled: true,
 		}); err != nil {
 			t.Fatalf("AddCleanupSchedule: %v", err)
 		}

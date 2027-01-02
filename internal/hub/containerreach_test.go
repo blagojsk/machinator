@@ -105,17 +105,18 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 		{"restricted token", c.restricted}, {"unrestricted token", c.free}}
 	const role = "forbidden: your role in this project does not allow it"
 	const project, every = "forbidden: this needs access to the container's project", "forbidden: this needs access to every project"
-	// want: "" is allowed, otherwise the sentence or "persons" for ErrTerminalIsAPersons
+	// want: "" is allowed, "refused" is the product's refusal, which comes after everything about who is asking,
+	// "persons" is ErrTerminalIsAPersons, and anything else is the sentence.
 	terminal := func(container string) map[string]string {
 		switch container {
 		case c.a:
-			return map[string]string{"owner": "", "operator": "", "viewer grant": role, "consented token": "persons",
+			return map[string]string{"owner": "refused", "operator": "refused", "viewer grant": role, "consented token": "persons",
 				"restricted token": "persons", "unrestricted token": "persons"}
 		case "":
-			return map[string]string{"owner": "", "operator": every, "viewer grant": every, "consented token": "persons",
+			return map[string]string{"owner": "refused", "operator": every, "viewer grant": every, "consented token": "persons",
 				"restricted token": "persons", "unrestricted token": "persons"}
 		}
-		w := map[string]string{"owner": "", "operator": project, "viewer grant": project, "consented token": "persons",
+		w := map[string]string{"owner": "refused", "operator": project, "viewer grant": project, "consented token": "persons",
 			"restricted token": "persons", "unrestricted token": "persons"}
 		if container == c.loose {
 			w["operator"], w["viewer grant"] = every, every
@@ -135,11 +136,13 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 	check := func(t *testing.T, err error, want string) {
 		t.Helper()
 		switch {
+		case want == "refused" && !errors.Is(err, ErrMonitorOnly):
+			t.Errorf("err = %v, want ErrMonitorOnly", err)
 		case want == "" && err != nil:
 			t.Errorf("refused: %v", err)
 		case want == "persons" && !errors.Is(err, ErrTerminalIsAPersons):
 			t.Errorf("err = %v, want ErrTerminalIsAPersons", err)
-		case want != "" && want != "persons" && (err == nil || err.Error() != want):
+		case want != "" && want != "persons" && want != "refused" && (err == nil || err.Error() != want):
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
@@ -173,16 +176,9 @@ func TestContainerDoorsFollowTheContainersProject(t *testing.T) {
 	})
 }
 
-func TestStreamsAndTerminalsAreAskedForTheirReachByID(t *testing.T) {
+func TestStreamsAreAskedForTheirReachByID(t *testing.T) {
 	ctx := context.Background()
 	c := newContainerHost(t, false)
-	open := func(container string) Terminal {
-		term, err := c.OpenTerminal(ctx, c.owner, c.host, container)
-		if err != nil {
-			t.Fatalf("OpenTerminal(%q): %v", container, err)
-		}
-		return term
-	}
 	tail := func(container string) string {
 		id, err := c.TailContainerLogs(ctx, c.owner, c.host, container, LogQuery{})
 		if err != nil {
@@ -190,7 +186,6 @@ func TestStreamsAndTerminalsAreAskedForTheirReachByID(t *testing.T) {
 		}
 		return id
 	}
-	hostTerm, bTerm, aTerm := open(""), open(c.b), open(c.a)
 	bTail, looseTail, aTail := tail(c.b), tail(c.loose), tail(c.a)
 	unitTail, err := c.TailUnitLogs(ctx, c.owner, c.host, "nginx.service", LogQuery{})
 	if err != nil {
@@ -200,8 +195,7 @@ func TestStreamsAndTerminalsAreAskedForTheirReachByID(t *testing.T) {
 		c.streamMu.Lock()
 		defer c.streamMu.Unlock()
 		for id, want := range map[string]string{
-			bTerm.StreamID: c.two.ID, bTail: c.two.ID, looseTail: everyProject, hostTerm.StreamID: everyProject,
-			aTail: c.one.ID, unitTail: "",
+			bTail: c.two.ID, looseTail: everyProject, aTail: c.one.ID, unitTail: "",
 		} {
 			if got := c.streams[id].scope; got != want {
 				t.Errorf("stream %s scope = %q, want %q", id, got, want)
@@ -211,7 +205,7 @@ func TestStreamsAndTerminalsAreAskedForTheirReachByID(t *testing.T) {
 	denied := []struct {
 		name string
 		id   string
-	}{{"b tail", bTail}, {"loose tail", looseTail}, {"host terminal", hostTerm.StreamID}, {"b terminal", bTerm.StreamID}}
+	}{{"b tail", bTail}, {"loose tail", looseTail}}
 	for _, who := range []struct {
 		name string
 		p    model.Principal
@@ -233,42 +227,16 @@ func TestStreamsAndTerminalsAreAskedForTheirReachByID(t *testing.T) {
 		})
 	}
 	t.Run("the owner watches all of them", func(t *testing.T) {
-		for _, id := range []string{bTail, looseTail, hostTerm.StreamID, bTerm.StreamID, aTail, unitTail} {
+		for _, id := range []string{bTail, looseTail, aTail, unitTail} {
 			_, err := c.WatchStream(c.owner, id)
 			if err != nil {
 				t.Fatalf("WatchStream(%s) = %v", id, err)
 			}
 		}
 	})
-	t.Run("input and close by id", func(t *testing.T) {
-		for _, term := range []Terminal{hostTerm, bTerm} {
-			if err := c.SendTerminalInput(ctx, c.operator, term.ID, "ls\n"); !errors.Is(err, store.ErrNotFound) {
-				t.Errorf("input to %s = %v, want ErrNotFound", term.ID, err)
-			}
-			if err := c.CloseTerminal(ctx, c.operator, term.ID); err != nil {
-				t.Errorf("close of %s = %v, want nil", term.ID, err)
-			}
-			c.terminalMu.Lock()
-			_, live := c.terminals[term.ID]
-			c.terminalMu.Unlock()
-			if !live {
-				t.Errorf("terminal %s was ended by a principal that may not touch it", term.ID)
-			}
-		}
-		if err := c.CloseTerminal(ctx, c.operator, "never-existed"); err != nil {
-			t.Errorf("close of an unknown id = %v, want nil", err)
-		}
-		if err := c.SendTerminalInput(ctx, c.operator, aTerm.ID, "ls\n"); err != nil && !errors.Is(err, ErrTerminalNotReading) {
-			t.Errorf("input to the operator's own project terminal = %v", err)
-		}
-		if err := c.SendTerminalInput(ctx, c.viewerGrt, aTerm.ID, "ls\n"); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("input by the viewer grant = %v, want ErrNotFound", err)
-		}
-		if _, err := c.WatchStream(c.viewerGrt, aTerm.StreamID); !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("a viewer grant watching a terminal = %v, want ErrNotFound", err)
-		}
+	t.Run("a viewer grant watches a tail of its project", func(t *testing.T) {
 		if _, err := c.WatchStream(c.viewerGrt, aTail); err != nil {
-			t.Errorf("a viewer grant watching a tail = %v", err)
+			t.Errorf("WatchStream = %v", err)
 		}
 	})
 }

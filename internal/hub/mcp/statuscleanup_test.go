@@ -23,8 +23,8 @@ func TestStatusPageAndCleanupTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddStatusPage (other org): %v", err)
 	}
-	otherSched, err := f.svc.AddCleanupSchedule(ctx, neighbour, otherHost, model.CleanupSchedule{
-		Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 24, Enabled: true,
+	otherSched, err := f.st.Org(neighbour.OrgID).AddCleanupSchedule(ctx, model.CleanupSchedule{
+		HostID: otherHost.ID, Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 24, Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("AddCleanupSchedule (other org): %v", err)
@@ -35,7 +35,13 @@ func TestStatusPageAndCleanupTools(t *testing.T) {
 	}
 	cs := f.actorServer(t)
 
-	var pageID, schedID any
+	sched, err := f.org.AddCleanupSchedule(ctx, model.CleanupSchedule{
+		HostID: host.ID, Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 24, Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("AddCleanupSchedule: %v", err)
+	}
+	var pageID any
 	f.runToolCases(t, cs, "actor", []toolCase{
 		{
 			name: "create_status_page", tool: "create_status_page", events: 1,
@@ -103,37 +109,13 @@ func TestStatusPageAndCleanupTools(t *testing.T) {
 			argsFn: func() map[string]any { return map[string]any{"id": pageID} },
 		},
 		{
-			name: "create_cleanup_schedule", tool: "create_cleanup_schedule", events: 1,
-			args: map[string]any{"host": host.Name, "kinds": []string{"images", "build-cache"}, "every_hours": 24,
-				"when_disk_over": 90},
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				var got model.CleanupSchedule
-				decode(t, res, &got)
-				if got.EveryHours != 24 || got.WhenDiskOver != 90 || !got.Enabled || len(got.Kinds) != 2 {
-					t.Errorf("schedule = %+v", got)
-				}
-				schedID = idOf(t, res)
-				f.rowIn(t, res, "/api/hosts/web1/cleanup")
-			},
-		},
-		{
-			name: "create_cleanup_schedule refuses a kind outside the four", tool: "create_cleanup_schedule",
-			args:    map[string]any{"host": host.Name, "kinds": []string{"everything"}, "every_hours": 24},
-			wantErr: "everything",
-		},
-		{
-			name: "create_cleanup_schedule on another organization's host", tool: "create_cleanup_schedule",
-			args:    map[string]any{"host": otherHost.ID, "kinds": []string{"images"}, "every_hours": 24},
-			wantErr: "not found: host",
-		},
-		{
 			name: "delete_cleanup_schedule of another organization's schedule", tool: "delete_cleanup_schedule",
 			args:    map[string]any{"host": host.Name, "id": otherSched.ID},
 			wantErr: "not found",
 		},
 		{
 			name: "delete_cleanup_schedule", tool: "delete_cleanup_schedule", events: 1,
-			argsFn: func() map[string]any { return map[string]any{"host": host.Name, "id": schedID} },
+			argsFn: func() map[string]any { return map[string]any{"host": host.Name, "id": sched.ID} },
 			check: func(t *testing.T, res *mcp.CallToolResult) {
 				left, err := f.svc.ListCleanupSchedules(ctx, f.principal("actor", model.ScopeRead), host.ID)
 				if err != nil || len(left) != 0 {

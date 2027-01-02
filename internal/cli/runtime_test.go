@@ -285,133 +285,6 @@ func TestAppSettingsSetRefusals(t *testing.T) {
 	}
 }
 
-// TestAppTaskAddStoresArgv covers `app task add`: the argv after -- lands on
-// the stored task exactly, in order, and every other field is stored too.
-func TestAppTaskAddStoresArgv(t *testing.T) {
-	dsn := storetest.DSN(t)
-	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-	_, org := openOrgStore(t, dsn, "default")
-	app := oneApplication(t, org)
-
-	code, stdout, stderr := runCLI(t, "app", "task", "add", "backup",
-		"--app", "storefront", "--project", "shop", "--env", "production",
-		"--service", "web", "--schedule", "every 15m", "--database-url", dsn,
-		"--", "pg_dump", "-U", "postgres")
-	if code != exitOK {
-		t.Fatalf("app task add: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "task backup added to storefront (id ") {
-		t.Errorf("app task add printed:\n%s", stdout)
-	}
-	id := parenID(t, stdout)
-
-	task, err := org.ApplicationTaskByID(context.Background(), id)
-	if err != nil {
-		t.Fatalf("ApplicationTaskByID: %v", err)
-	}
-	if task.ApplicationID != app.ID {
-		t.Errorf("application_id = %q, want %q", task.ApplicationID, app.ID)
-	}
-	if task.Name != "backup" {
-		t.Errorf("name = %q, want %q", task.Name, "backup")
-	}
-	if task.Service != "web" {
-		t.Errorf("service = %q, want %q", task.Service, "web")
-	}
-	if want := []string{"pg_dump", "-U", "postgres"}; !reflect.DeepEqual(task.Argv, want) {
-		t.Errorf("argv = %v, want %v", task.Argv, want)
-	}
-	if task.Schedule != "every 15m" {
-		t.Errorf("schedule = %q, want %q", task.Schedule, "every 15m")
-	}
-	if !task.Enabled {
-		t.Error("enabled = false, want true")
-	}
-}
-
-// TestAppTaskAddDisabled covers `--disabled`: the task is stored with
-// Enabled false.
-func TestAppTaskAddDisabled(t *testing.T) {
-	dsn := storetest.DSN(t)
-	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-	_, org := openOrgStore(t, dsn, "default")
-
-	code, stdout, stderr := runCLI(t, "app", "task", "add", "backup",
-		"--app", "storefront", "--project", "shop", "--env", "production",
-		"--schedule", "every 15m", "--disabled", "--database-url", dsn,
-		"--", "pg_dump")
-	if code != exitOK {
-		t.Fatalf("app task add --disabled: exit %d, stderr: %s", code, stderr)
-	}
-	id := parenID(t, stdout)
-
-	task, err := org.ApplicationTaskByID(context.Background(), id)
-	if err != nil {
-		t.Fatalf("ApplicationTaskByID: %v", err)
-	}
-	if task.Enabled {
-		t.Error("enabled = true, want false")
-	}
-}
-
-// TestAppTaskAddRefusals covers what `app task add` refuses: a missing
-// --schedule, a schedule nothing can parse, and no argv after --. None of
-// them store a task.
-func TestAppTaskAddRefusals(t *testing.T) {
-	tests := []struct {
-		name     string
-		args     []string
-		wantCode int
-		wantErr  string
-	}{
-		{
-			name:     "missing schedule",
-			args:     []string{"--", "pg_dump"},
-			wantCode: exitUsage,
-			wantErr:  "--schedule is required",
-		},
-		{
-			name:     "unparseable schedule",
-			args:     []string{"--schedule", "sometimes", "--", "pg_dump"},
-			wantCode: exitError,
-			wantErr:  "schedule",
-		},
-		{
-			name:     "no argv after --",
-			args:     []string{"--schedule", "every 15m", "--"},
-			wantCode: exitUsage,
-			wantErr:  "after --",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			dsn := storetest.DSN(t)
-			setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-			_, org := openOrgStore(t, dsn, "default")
-			app := oneApplication(t, org)
-
-			args := append([]string{"app", "task", "add", "backup",
-				"--app", "storefront", "--project", "shop", "--env", "production",
-				"--database-url", dsn}, tc.args...)
-			code, _, stderr := runCLI(t, args...)
-			if code != tc.wantCode {
-				t.Fatalf("exit %d, want %d; stderr: %s", code, tc.wantCode, stderr)
-			}
-			if !strings.Contains(stderr, tc.wantErr) {
-				t.Errorf("stderr %q does not contain %q", stderr, tc.wantErr)
-			}
-
-			tasks, err := org.ListApplicationTasks(context.Background(), app.ID)
-			if err != nil {
-				t.Fatalf("ListApplicationTasks: %v", err)
-			}
-			if len(tasks) != 0 {
-				t.Errorf("tasks = %+v, want none stored", tasks)
-			}
-		})
-	}
-}
-
 // TestAppTaskList covers `app task list`: no tasks prints a line saying so,
 // and once one exists its id, name, schedule and command are all printed.
 func TestAppTaskList(t *testing.T) {
@@ -427,20 +300,21 @@ func TestAppTaskList(t *testing.T) {
 		t.Errorf("app task list with nothing added printed:\n%s", stdout)
 	}
 
-	code, stdout, stderr = runCLI(t, "app", "task", "add", "backup",
-		"--app", "storefront", "--project", "shop", "--env", "production",
-		"--schedule", "every 15m", "--database-url", dsn, "--", "pg_dump", "-U", "postgres")
-	if code != exitOK {
-		t.Fatalf("app task add: exit %d, stderr: %s", code, stderr)
+	_, org := openOrgStore(t, dsn, "default")
+	app := oneApplication(t, org)
+	task, err := org.AddApplicationTask(context.Background(), model.ApplicationTask{
+		ApplicationID: app.ID, Name: "backup", Argv: []string{"pg_dump", "-U", "postgres"}, Schedule: "every 15m", Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("AddApplicationTask: %v", err)
 	}
-	id := parenID(t, stdout)
 
 	code, stdout, stderr = runCLI(t, "app", "task", "list", "storefront",
 		"--project", "shop", "--env", "production", "--database-url", dsn)
 	if code != exitOK {
 		t.Fatalf("app task list: exit %d, stderr: %s", code, stderr)
 	}
-	for _, want := range []string{id, "backup", "every 15m", "pg_dump -U postgres"} {
+	for _, want := range []string{task.ID, "backup", "every 15m", "pg_dump -U postgres"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("app task list did not mention %q:\n%s", want, stdout)
 		}
@@ -455,20 +329,18 @@ func TestAppTaskRemove(t *testing.T) {
 	_, org := openOrgStore(t, dsn, "default")
 	app := oneApplication(t, org)
 
-	if code, _, stderr := runCLI(t, "app", "task", "add", "backup",
-		"--app", "storefront", "--project", "shop", "--env", "production",
-		"--schedule", "every 15m", "--database-url", dsn, "--", "pg_dump"); code != exitOK {
-		t.Fatalf("app task add backup: exit %d, stderr: %s", code, stderr)
+	var cleanupID string
+	for _, name := range []string{"backup", "cleanup"} {
+		task, err := org.AddApplicationTask(context.Background(), model.ApplicationTask{
+			ApplicationID: app.ID, Name: name, Argv: []string{"true"}, Schedule: "every 15m", Enabled: true,
+		})
+		if err != nil {
+			t.Fatalf("AddApplicationTask: %v", err)
+		}
+		cleanupID = task.ID
 	}
-	code, stdout, stderr := runCLI(t, "app", "task", "add", "cleanup",
-		"--app", "storefront", "--project", "shop", "--env", "production",
-		"--schedule", "every 15m", "--database-url", dsn, "--", "rm", "-rf", "/tmp/cache")
-	if code != exitOK {
-		t.Fatalf("app task add cleanup: exit %d, stderr: %s", code, stderr)
-	}
-	cleanupID := parenID(t, stdout)
 
-	code, stdout, stderr = runCLI(t, "app", "task", "remove", "backup",
+	code, stdout, stderr := runCLI(t, "app", "task", "remove", "backup",
 		"--app", "storefront", "--project", "shop", "--env", "production", "--database-url", dsn)
 	if code != exitOK {
 		t.Fatalf("app task remove by name: exit %d, stderr: %s", code, stderr)

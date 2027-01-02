@@ -236,44 +236,6 @@ func TestRelayTunnelReopensADroppedConnection(t *testing.T) {
 	}
 }
 
-func TestRestoreReopensTheRelayTunnel(t *testing.T) {
-	ctx := context.Background()
-	f := newRelayFixture(t)
-	if _, err := f.Configure(ctx, f.spec(f.relay.hostKeyLine())); err != nil {
-		t.Fatalf("Configure: %v", err)
-	}
-	// The agent stops: the connection it held is gone and the file it wrote is
-	// not.
-	f.stopRelay()
-
-	restarted := New(f.run, f.root, nil)
-	restarted.localProxy = f.localProxy
-	t.Cleanup(restarted.stopRelay)
-	if err := restarted.Restore(ctx); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	f.relay.waitForForwards(2)
-	response := f.relay.get("/restored")
-	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		t.Fatalf("read the body: %v", err)
-	}
-	if want := "served relayed.example.com/restored"; string(body) != want {
-		t.Errorf("body = %q, want %q", body, want)
-	}
-}
-
-func TestRestoreWithNothingToRestore(t *testing.T) {
-	c := newTestConfigurer(t, newFakeRunner())
-	if err := c.Restore(context.Background()); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if c.runningRelay() != nil {
-		t.Error("a host that was never relayed is holding a tunnel")
-	}
-}
-
 func TestDisabledClosesTheRelayAndForgetsIt(t *testing.T) {
 	ctx := context.Background()
 	f := newRelayFixture(t)
@@ -292,15 +254,7 @@ func TestDisabledClosesTheRelayAndForgetsIt(t *testing.T) {
 		t.Error("a tunnel that was taken down is still running")
 	}
 	if _, err := os.Stat(f.statePath()); err == nil {
-		t.Error("the spec is still on disk; a restart would open the tunnel again")
-	}
-	// And a restarted agent opens nothing.
-	restarted := New(f.run, f.root, nil)
-	if err := restarted.Restore(ctx); err != nil {
-		t.Fatalf("Restore: %v", err)
-	}
-	if restarted.runningRelay() != nil {
-		t.Error("a restarted agent reopened a tunnel that was taken down")
+		t.Error("the spec is still on disk")
 	}
 }
 

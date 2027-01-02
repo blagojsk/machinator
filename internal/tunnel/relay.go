@@ -25,9 +25,7 @@ import (
 // The connection is held by the agent process rather than by a container
 // running an ssh client: a reverse forward is a connection and not a
 // configuration, so the thing that owns it is the thing that can tell it has
-// dropped and open it again. What that costs is a process restart -- nothing
-// on the host holds the tunnel while the agent is down -- which is why the
-// spec is written to disk and [Configurer.Restore] opens it again at startup.
+// dropped and open it again.
 
 // Dialer opens an SSH connection to a relay. It is the one seam this package
 // reaches the network through, so a test serves a relay of its own and
@@ -108,32 +106,6 @@ func (c *Configurer) configureRelayTunnel(ctx context.Context, log *buildLog, sp
 	return Result{Log: log.String()}, nil
 }
 
-// Restore opens the relay tunnel this host was last told to hold, if there is
-// one, and keeps it open for as long as ctx lives. It is what the agent calls
-// at startup: the hub sends a configure_tunnel when something changes, not
-// every time an agent comes back, so a tunnel that only ever lived in a
-// process would be gone after an update.
-//
-// Unlike a command, this does not wait for the first connection: an agent
-// starts whether its relay is reachable or not, and the same loop that
-// reopens a dropped tunnel is what opens this one.
-func (c *Configurer) Restore(ctx context.Context) error {
-	state, err := c.loadRelay()
-	if err != nil {
-		return err
-	}
-	if state == nil {
-		return nil
-	}
-	if err := checkRelay(state.Spec); err != nil {
-		return fmt.Errorf("%s: %w", c.statePath(), err)
-	}
-	c.log.Info("tunnel: reopening the relay tunnel", "relay", relayDestination(state.Spec),
-		"socket", state.Spec.RelaySocket)
-	c.superviseRelay(ctx, state.Spec, state.HostKey, nil, nil)
-	return nil
-}
-
 // startRelay connects, asks the relay to listen, and leaves a goroutine
 // holding both. The old tunnel is stopped only once the new connection is up,
 // and before the new forward is requested: two connections asking one relay
@@ -178,7 +150,7 @@ func (c *Configurer) superviseRelay(ctx context.Context, spec model.TunnelSpec, 
 
 // supervise holds one relay tunnel open for as long as ctx lives, reopening
 // it whenever it drops. client and listener are the ones startRelay already
-// established, and nil when Restore is what started this.
+// established.
 func (c *Configurer) supervise(ctx context.Context, t *relayTunnel, client *ssh.Client, listener net.Listener) {
 	defer close(t.done)
 	wait := relayBackoff
@@ -440,8 +412,7 @@ func (c *Configurer) loadRelay() (*relayState, error) {
 	return &state, nil
 }
 
-// forgetRelay removes that file, so a host whose tunnel was taken down does
-// not open it again the next time the agent starts.
+// forgetRelay removes that file, so a host keeps no key of a tunnel that was taken down.
 func (c *Configurer) forgetRelay() error {
 	if err := os.Remove(c.statePath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove %s: %w", c.statePath(), err)

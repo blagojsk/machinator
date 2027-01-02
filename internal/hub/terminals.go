@@ -56,19 +56,12 @@ var (
 // configuration: a shell nobody is typing into is a shell nobody should still
 // have, and that is not a number a deployment should be able to raise.
 const (
-	// terminalIdle is how long a session may go without a keystroke before
-	// the hub ends it.
-	terminalIdle = 15 * time.Minute
 	// terminalMax is how long one may last however busy it is.
 	terminalMax = 2 * time.Hour
 	// terminalStreamMax is the maximum on the stream carrying the output. It
-	// is deliberately past terminalMax, so the two limits above are what end
-	// a session and the reason recorded is theirs rather than the stream's.
+	// is deliberately past terminalMax, so the limit above is what ends
+	// a session and the reason recorded is its own rather than the stream's.
 	terminalStreamMax = terminalMax + time.Minute
-	// terminalSweep is how often the limits are checked. A session is ended
-	// within this of reaching one, the same relationship offline detection's
-	// own ticker has to its threshold.
-	terminalSweep = 30 * time.Second
 	// terminalInputQueue is how many keystrokes may wait for a host that has
 	// not read them yet. A person types lines; this is generous for that and
 	// still bounded.
@@ -159,6 +152,13 @@ func (s *Service) OpenTerminal(ctx context.Context, p model.Principal, host mode
 	if err := terminalOpenerOf(p); err != nil {
 		return Terminal{}, err
 	}
+	scope, err := s.containerReach(ctx, p, host, container, true)
+	if err != nil {
+		return Terminal{}, err
+	}
+	if err := refuseAct(); err != nil {
+		return Terminal{}, err
+	}
 	if host.Mode == model.ModeSSH {
 		return Terminal{}, fmt.Errorf("%w: %s is reached over SSH", ErrTerminalUnavailable, host.Name)
 	}
@@ -169,10 +169,6 @@ func (s *Service) OpenTerminal(ctx context.Context, p model.Principal, host mode
 	// container name reaches a Docker socket on the other end.
 	if container != "" && !model.ValidName(container) {
 		return Terminal{}, fmt.Errorf("%w: %q", model.ErrInvalidName, container)
-	}
-	scope, err := s.containerReach(ctx, p, host, container, true)
-	if err != nil {
-		return Terminal{}, err
 	}
 
 	cmd, err := s.newCommand(model.OpenTerminal, model.TerminalTarget, 0, "", "")
@@ -208,7 +204,9 @@ func (s *Service) OpenTerminal(ctx context.Context, p model.Principal, host mode
 	s.terminalMu.Lock()
 	s.terminals[t.id] = t
 	s.terminalMu.Unlock()
-	s.queueOnly(host.ID, cmd)
+	if err := s.queueOnly(host.ID, cmd); err != nil {
+		return Terminal{}, err
+	}
 
 	// The page watching the output is what holds the stream open, so the
 	// stream ending is the page going away -- there is nobody left to type.
@@ -500,49 +498,4 @@ func (s *Service) endRefusedTerminal(ctx context.Context, res model.CommandResul
 		reason += ": " + refusal
 	}
 	s.endTerminal(ctx, id, reason)
-}
-
-// expireTerminals ends every session that has reached one of its limits: no
-// keystroke for terminalIdle, terminalMax since it opened, or a host that has
-// stopped reporting. It runs from the service's own ticker and measures with
-// the clock the service was given, so a test reaches a limit by moving that
-// clock rather than by waiting.
-func (s *Service) expireTerminals(ctx context.Context) {
-	now := s.now()
-	type expiring struct {
-		id     string
-		orgID  string
-		hostID string
-		reason string
-	}
-	var due []expiring
-	s.terminalMu.Lock()
-	for id, t := range s.terminals {
-		switch {
-		case now.Sub(t.openedAt) >= terminalMax:
-			due = append(due, expiring{id: id, reason: terminalClosedMax})
-		case now.Sub(t.lastInput) >= terminalIdle:
-			due = append(due, expiring{id: id, reason: terminalClosedIdle})
-		default:
-			due = append(due, expiring{id: id, orgID: t.orgID, hostID: t.hostID})
-		}
-	}
-	s.terminalMu.Unlock()
-
-	for _, e := range due {
-		if e.reason == "" {
-			// Not out of time. The host is the remaining question, and it is
-			// a store read, which is why it happens outside the lock.
-			host, err := s.st.Org(e.orgID).HostByID(ctx, e.hostID)
-			if err != nil {
-				s.log.Error("hub: terminal host", "terminal", e.id, "error", err)
-				continue
-			}
-			if host.Online {
-				continue
-			}
-			e.reason = terminalClosedOffline
-		}
-		s.endTerminal(ctx, e.id, e.reason)
-	}
 }

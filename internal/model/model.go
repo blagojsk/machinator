@@ -382,6 +382,15 @@ func (k CommandKind) Valid() bool {
 	return slices.Contains(AllCommandKinds, k)
 }
 
+// ReadOnly reports whether k only reads a host. The agent runs, and the hub queues, no other kind.
+func (k CommandKind) ReadOnly() bool {
+	switch k {
+	case UnitLogs, ContainerLogs, StreamUnitLogs, StreamContainerLogs:
+		return true
+	}
+	return false
+}
+
 // Streams reports whether k writes its output to a stream as it runs rather
 // than returning it whole in its result. Such a command still produces
 // exactly one result — how much it sent and why it ended — but produces it
@@ -602,8 +611,8 @@ const (
 	StackRevisionEnvFile     = 2
 )
 
-// ErrTextMonitorOnly is the error of the result a monitor-only agent answers a command it refuses with. The agent
-// writes it and the hub matches it, so it is spelled here and nowhere else.
+// ErrTextMonitorOnly is the error of the result an agent answers a command it refuses with. Hubs of earlier releases
+// match it, so it never changes.
 const ErrTextMonitorOnly = "refused: this agent is monitor-only"
 
 // ErrDockerUnavailable is what a collector answers when it will not use the socket it has; a command's result then

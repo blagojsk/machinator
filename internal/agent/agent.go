@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -234,10 +233,6 @@ type Collectors struct {
 	// Engines reads the engine targets the hub configured; nil means this build collects none, which a
 	// configure_engines command answers with a result saying so.
 	Engines EnginesCollector
-	// MonitorOnly makes Execute and the streaming path refuse every command kind except the four log kinds.
-	MonitorOnly bool
-	// ActUnits are the exact units a monitor-only agent may still start, stop and restart.
-	ActUnits []string
 }
 
 // Tunables below are overridden by tests through package variables rather
@@ -947,7 +942,7 @@ func runExecutor(ctx context.Context, hub *hubClient, c Collectors, in <-chan mo
 // caller waiting on the stream that will now never carry anything.
 func startStream(ctx context.Context, hub *hubClient, c Collectors, cmd model.Command,
 	streaming *sync.WaitGroup, slots chan struct{}) {
-	if refused := refuseMonitorOnly(c, cmd); refused != nil {
+	if refused := refuseAct(cmd); refused != nil {
 		hub.postResult(ctx, *refused)
 		return
 	}
@@ -989,7 +984,7 @@ func Execute(ctx context.Context, c Collectors, cmd model.Command, updater *self
 	// on whichever path was taken, instead of being repeated at each return.
 	defer func() { result.FinishedAt = time.Now() }()
 
-	if refused := refuseMonitorOnly(c, cmd); refused != nil {
+	if refused := refuseAct(cmd); refused != nil {
 		return *refused
 	}
 
@@ -1160,7 +1155,7 @@ func Execute(ctx context.Context, c Collectors, cmd model.Command, updater *self
 // errUnitNotAllowed is the result's error for a unit's logs asked of an agent whose allowlist leaves the unit out.
 const errUnitNotAllowed = "unit not in this agent's allowlist"
 
-// errMonitorOnly is the result's error for any command a monitor-only agent refuses.
+// errMonitorOnly is the result's error for any command the agent refuses.
 const errMonitorOnly = model.ErrTextMonitorOnly
 
 func unitAllowed(c Collectors, unit string) bool {
@@ -1168,19 +1163,11 @@ func unitAllowed(c Collectors, unit string) bool {
 	return !ok || allower.Allowed(unit)
 }
 
-// refuseMonitorOnly returns the one result a monitor-only agent answers cmd with, or nil when cmd may run. Both
-// Execute and startStream call it, since a stream starts beside the queue and never passes through it.
-func refuseMonitorOnly(c Collectors, cmd model.Command) *model.CommandResult {
-	if !c.MonitorOnly {
+// refuseAct returns the one result the agent answers cmd with when cmd is more than a read, or nil when it may run.
+// Both Execute and startStream call it, since a stream starts beside the queue and never passes through it.
+func refuseAct(cmd model.Command) *model.CommandResult {
+	if cmd.Kind.ReadOnly() {
 		return nil
-	}
-	switch cmd.Kind {
-	case model.UnitLogs, model.ContainerLogs, model.StreamUnitLogs, model.StreamContainerLogs:
-		return nil
-	case model.RestartUnit, model.StartUnit, model.StopUnit:
-		if slices.Contains(c.ActUnits, cmd.Target) {
-			return nil
-		}
 	}
 	return &model.CommandResult{ID: cmd.ID, Error: errMonitorOnly, FinishedAt: time.Now()}
 }

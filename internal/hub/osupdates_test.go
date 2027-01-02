@@ -380,6 +380,32 @@ func TestOSUpdatesSSHHostRaisesNothing(t *testing.T) {
 	}
 }
 
+// A comparison that fails ends the report early; what it said about updates is kept all the same.
+func TestOSUpdatesAreKeptWhenAComparisonFails(t *testing.T) {
+	f := newFixture(t)
+	f.Service = osNotifying(t, f, nil)
+	host := f.addHost(t, "web-1")
+	f.ingest(t, host, report())
+
+	storetest.Exec(t, f.st, `ALTER TABLE units RENAME TO units_gone`)
+	r := osReport(f.clock.Now(), dur(time.Hour), nil)
+	r.Systemd = true
+	r.Units = []model.Unit{unit("nginx.service", "active", "running")}
+	if _, err := f.Ingest(context.Background(), host, r); err == nil {
+		t.Fatal("Ingest succeeded, want the units' comparison to fail")
+	}
+	storetest.Exec(t, f.st, `ALTER TABLE units_gone RENAME TO units`)
+
+	p := model.Principal{OrgID: f.orgID, Reach: model.ReachAll()}
+	h, err := f.ResolveHost(context.Background(), p, "web-1")
+	if err != nil {
+		t.Fatalf("ResolveHost: %v", err)
+	}
+	if h.OSUpdates == nil || *h.OSUpdates.Security != 3 {
+		t.Errorf("os_updates = %+v, want the failed report's", h.OSUpdates)
+	}
+}
+
 func TestHostCarriesItsLastOSUpdates(t *testing.T) {
 	f := newFixture(t)
 	f.Service = osNotifying(t, f, nil)

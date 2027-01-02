@@ -388,13 +388,11 @@ exit — restarted again by systemd, this time into the binary that was running 
 
 ### Requirement: The agent runs with least privilege and a narrow writable set
 
-The agent SHALL be expected to run as root, or as a user in the `docker` group with polkit permission to
-restart units; `deploy/machinator-agent.service` SHALL run it as root with `ProtectSystem=strict`, and the
-Docker socket, the systemd bus socket, `/usr/local/bin` (where a self-update writes and swaps in the new
-binary) and `StateDirectory=machinator` (the deploy root) SHALL be all it can write to. A host that deploys
-SHALL need `git` and `docker compose` installed. `deploy/machinator-hub.service`, the by-hand systemd path for
+`deploy/machinator-agent.service` SHALL run the agent as root with `ProtectSystem=strict`, and the Docker socket, the
+systemd bus socket and `StateDirectory=machinator` SHALL be all it can write to: not its own binary, since it updates
+nothing. `deploy/machinator-hub.service`, the by-hand systemd path for
 the hub, SHALL harden the same way under its own unprivileged user; its header comment is where that user is
-given write access to `/usr/local/bin` too, since `hub update` and the marker handling above need it.
+given write access to `/usr/local/bin` too, since `hub update` needs it.
 
 A host that is only watched SHALL run the agent as a dedicated user instead: `install.sh agent --user NAME` (see
 "install.sh agent takes its paths, its lists, the monitor-only switch and a token on standard input"). That agent SHALL
@@ -413,12 +411,15 @@ never be in the `docker` group nor open Docker's own socket, with `NoNewPrivileg
 | the process that owns a listener | its own processes only; every other listener is reported with `PID` 0 |
 | containers, their metrics, stacks, container logs | through the read-only proxy only, on a host installed with `--docker-proxy` (see "machinator docker-proxy serves a fixed read-only part of the Docker API"); not collected on any other host. Docker's own socket is root-equivalent and is never given |
 | start, stop and restart of a container or a stack, prune, a terminal in a container | never: the agent is monitor-only and refuses them, and the proxy refuses them again |
-| `start`, `stop` and `restart` of a unit | only the units a polkit rule names (see "A monitor-only agent may act on named units") |
-| `enable` and `disable` of a unit | never: systemd authorizes them for all unit files or none |
+| any act on a unit | never: the agent refuses it, and systemd authorizes nothing for its user |
 
 #### Scenario: A host deploys an application
-- **WHEN** a host runs a `deploy_application` command
-- **THEN** that host has `git` and `docker compose` installed, since the agent needs both
+- **WHEN** a host's agent receives `deploy_application`
+- **THEN** it refuses, so the host needs neither `git` nor `docker compose` for machinator
+
+#### Scenario: The agent cannot replace its own binary
+- **WHEN** the agent runs under `deploy/machinator-agent.service`
+- **THEN** `/usr/local/bin` is read-only to it
 
 #### Scenario: A watched host's agent holds no root
 - **WHEN** an agent installed with `--user machinator-agent` is running
@@ -491,42 +492,58 @@ open unit alerts as they are.
 - **THEN** the report carries that service as a unit in `failed`, whatever `MACHINATOR_AGENT_UNITS` says
 - **AND** the timer's own row stays `active` with `sub_state` `waiting`
 
-### Requirement: A monitor-only agent runs no command but the log kinds
+### Requirement: The agent runs no command but the log kinds
 
-When `MACHINATOR_AGENT_MONITOR_ONLY` is `true`, the agent SHALL answer every command kind other than `unit_logs`,
-`container_logs`, `stream_unit_logs` and `stream_container_logs` with exactly one result whose error is
-`refused: this agent is monitor-only`, and SHALL run nothing for it. The refusal SHALL apply on the queued path and on
-the streaming path alike, so `open_terminal` and `self_update` are refused. The one exception is a unit named in
-`MACHINATOR_AGENT_ACT_UNITS` (see "A monitor-only agent may act on named units"). Reading Docker through the read-only
-proxy changes none of this: `restart_container`, `start_container`, `stop_container`, the stack kinds, `prune` and every
-other container action SHALL be refused with the same error before Docker is asked.
+The agent SHALL answer every command kind other than `unit_logs`, `container_logs`, `stream_unit_logs` and
+`stream_container_logs` with exactly one result whose error is `refused: this agent is monitor-only`, and SHALL run
+nothing for it. The refusal SHALL apply on the queued path and on the streaming path alike, and in SSH mode, where the
+hub runs the agent's own code. No setting SHALL change it: `MACHINATOR_AGENT_MONITOR_ONLY` and
+`MACHINATOR_AGENT_ACT_UNITS` are accepted and ignored (see the `configuration` spec). The error text SHALL NOT change,
+since a hub of an earlier release reads it to tell this refusal from a failure. The sections of this spec that say how
+another kind runs describe code that no command reaches any more.
+
+When it starts, the agent SHALL reopen no relay tunnel an earlier release left recorded. It SHALL still confirm or undo
+an update that an earlier release carried out, as "Self-update downloads, verifies and swaps in its own binary, then
+confirms itself after restart" says for a start that finds the marker.
 
 #### Scenario: A restart reaches a monitor-only agent
-- **WHEN** a monitor-only agent receives `restart_unit`
+- **WHEN** an agent receives `restart_unit`, whatever its settings
 - **THEN** it runs nothing and posts one result with the error `refused: this agent is monitor-only`
 
+#### Scenario: A unit an earlier release could restart
+- **WHEN** an agent with `MACHINATOR_AGENT_ACT_UNITS=shop.service` receives `restart_unit` for `shop.service`
+- **THEN** it runs nothing and posts one result with the same error
+
 #### Scenario: A container restart reaches a monitor-only agent that reads Docker
-- **WHEN** a monitor-only agent whose Docker is the read-only proxy receives `restart_container`
-- **THEN** it sends nothing to the proxy and posts one result with the error `refused: this agent is monitor-only`
+- **WHEN** an agent receives `restart_container`
+- **THEN** it sends nothing to Docker and posts one result with the same error
 
 #### Scenario: A terminal is asked of a monitor-only agent
-- **WHEN** a monitor-only agent receives `open_terminal`
+- **WHEN** an agent receives `open_terminal`
 - **THEN** no terminal is opened and one result with the same error is posted
+
+#### Scenario: A relay tunnel was recorded
+- **WHEN** an agent starts on a host where an earlier release recorded a relay tunnel
+- **THEN** it opens no connection but the one to its hub
+
+#### Scenario: An older agent was told to update to this release
+- **WHEN** the agent starts, finds `update.pending` and reports successfully within two minutes
+- **THEN** the marker is removed
 
 ### Requirement: install.sh agent takes its paths, its lists, the monitor-only switch and a token on standard input
 
 `deploy/install.sh agent` SHALL accept `--bin-dir DIR` (default `/usr/local/bin`), `--config-dir DIR` (default
 `/etc/machinator`), `--units LIST`, `--timers LIST`, `--certs LIST`, `--monitor-only`, `--no-start`, `--user NAME`,
 `--act-units LIST` and `--docker-proxy`, and SHALL write the unit with `ExecStart=<bin-dir>/machinator agent`,
-`EnvironmentFile=<config-dir>/agent.env`, and a `ReadWritePaths` that leaves out the bin directory when `--monitor-only`
-is given. It SHALL write `MACHINATOR_AGENT_UNITS`, `MACHINATOR_AGENT_TIMERS`, `MACHINATOR_AGENT_CERTS`,
-`MACHINATOR_AGENT_ACT_UNITS` and `MACHINATOR_AGENT_MONITOR_ONLY=true` into `agent.env`, refusing a value that holds
-whitespace, a quote, a backslash or `$`. `--token -` SHALL read the token from the first line of standard input, and
-`--env-file PATH` SHALL read `MACHINATOR_AGENT_TOKEN` and `MACHINATOR_GITHUB_TOKEN` from the `NAME=value` lines of a
-file, the two being exclusive with `--token`, so that no token is on any command line, `/proc` included. Its own
-downloads SHALL carry the GitHub token to `curl` on standard input (`curl -K -`) and to `wget` in a configuration file
-of mode 0600 (`wget --config`) that it removes afterwards, and SHALL refuse the token when the only downloader is a
-`wget` that cannot read one.
+`EnvironmentFile=<config-dir>/agent.env`, and a `ReadWritePaths` that leaves out the bin directory. Every install SHALL
+be a monitoring one: `--monitor-only` is accepted and changes nothing. It SHALL write `MACHINATOR_AGENT_UNITS`,
+`MACHINATOR_AGENT_TIMERS`, `MACHINATOR_AGENT_CERTS` and `MACHINATOR_AGENT_MONITOR_ONLY=true` into `agent.env`, the last
+for an older binary put back in place, refusing a value that holds whitespace, a quote, a backslash or `$`. `--token -`
+SHALL read the token from the first line of standard input, and `--env-file PATH` SHALL read `MACHINATOR_AGENT_TOKEN`
+and `MACHINATOR_GITHUB_TOKEN` from the `NAME=value` lines of a file, the two being exclusive with `--token`, so that no
+token is on any command line, `/proc` included. Its own downloads SHALL carry the GitHub token to `curl` on standard
+input (`curl -K -`) and to `wget` in a configuration file of mode 0600 (`wget --config`) that it removes afterwards, and
+SHALL refuse the token when the only downloader is a `wget` that cannot read one.
 
 When neither `--token` nor the `--env-file` file gives `MACHINATOR_AGENT_TOKEN`, the installer SHALL write the value the
 existing `<config-dir>/agent.env` holds, and SHALL print it nowhere. When that file is missing or holds an empty value,
@@ -539,7 +556,7 @@ With `--no-start`, the installer SHALL install the binary, write `agent.env` and
 `machinator-agent is installed and was not started`. Without `--no-start` it SHALL restart an active unit and
 enable and start an inactive one, as before.
 
-`--user NAME` SHALL require `--monitor-only` and exactly one of `--docker none` and `--docker-proxy`, and SHALL exit 2
+`--user NAME` SHALL require exactly one of `--docker none` and `--docker-proxy`, and SHALL exit 2
 without them, naming what is missing; `--docker` with any other value, Docker's own socket among them, SHALL exit 2 with
 `--user takes --docker none or --docker-proxy`. It SHALL create `NAME` when it does not exist, as a system user with its
 own group, no home and the shell `/usr/sbin/nologin` (or `/sbin/nologin`), and SHALL add it to no other group. It SHALL
@@ -550,7 +567,7 @@ the unit with `User=NAME`, `Group=NAME` and `SupplementaryGroups=systemd-journal
 unit runs as root, SHALL leave out the `After=docker.service` line in every `--user` install, with `--docker none` and
 with `--docker-proxy` alike, `ReadWritePaths=/run/dbus/system_bus_socket` and `StateDirectory=NAME`; it SHALL write
 `MACHINATOR_AGENT_STATE_DIR=/var/lib/NAME` into `agent.env`, and SHALL leave `agent.env` `0640 root:NAME` and the binary
-`0755 root:root`. Without `--user` the unit and `agent.env` SHALL be exactly as before, `0600 root:root`.
+`0755 root:root`. Without `--user` the unit SHALL run as root and `agent.env` SHALL be `0600 root:root`.
 
 `--docker-proxy` SHALL require `--user NAME` and SHALL NOT be given with `--docker`. It SHALL exit 1, before anything is
 written, with `--docker-proxy needs Docker: no group docker` or
@@ -569,14 +586,14 @@ service, since the socket otherwise keeps the group it was opened for; it SHALL 
 restarted. Any other install, one without `--user` among them, SHALL stop and disable both proxy units when they exist
 and remove their two files, and SHALL leave the user `machinator-docker-proxy`.
 
-`--act-units LIST` SHALL require `--user`, and SHALL take comma-separated unit names, each one `model.ValidName`
-accepts, ending in `.service`, with no glob. It SHALL write `/etc/polkit-1/rules.d/49-NAME.rules`, `0644 root:root`,
-holding one rule: `polkit.Result.YES` when `action.id` is `org.freedesktop.systemd1.manage-units`, `subject.user` is
-`NAME`, `action.lookup("unit")` is one of the listed names and `action.lookup("verb")` is `start`, `stop` or
-`restart`, and no answer otherwise. It SHALL exit 1, before anything is written, on a host whose polkit is older
-than 0.106 or has no `/etc/polkit-1/rules.d`, with `--act-units needs polkit 0.106 or later`. Every install, one
-without `--user` among them, SHALL remove each `49-*.rules` file there that this script wrote and this install did not,
-so that no user of an earlier install keeps a right, and SHALL touch no other rule.
+`--act-units LIST` SHALL print `--act-units is ignored: machinator only monitors` on standard error and change nothing
+else: no list is written into `agent.env` and no polkit rule is written. Every install, one without `--user` among them,
+SHALL remove each `49-*.rules` file in `/etc/polkit-1/rules.d` that an earlier version of this script wrote, so that no
+user of an earlier install keeps a right, and SHALL touch no other rule.
+
+`--relay` SHALL print `--relay is ignored: machinator only monitors` on standard error and prepare no relay: no user, no
+directory and no sshd block. What an earlier install prepared SHALL be left for a person to remove, and the message
+SHALL say so when the `machinator-relay` user exists.
 
 #### Scenario: A monitor-only install beside a hub
 - **WHEN** `install.sh agent --hub URL --token - --bin-dir /opt/machinator-agent --config-dir /etc/machinator-agent
@@ -623,8 +640,8 @@ so that no user of an earlier install keeps a right, and SHALL touch no other ru
 - **THEN** it exits 1 naming the groups, and writes nothing
 
 #### Scenario: Another user than last time
-- **WHEN** a host installed with `--user a --docker-proxy --act-units shop.service`, its proxy switched on, is installed
-  again with `--user b --docker-proxy`
+- **WHEN** a host an earlier version installed with `--user a --docker-proxy --act-units shop.service`, its proxy
+  switched on, is installed again with `--user b --docker-proxy`
 - **THEN** no polkit rule names `a`, and `/run/machinator-docker-proxy.sock` belongs to the group `b`
 
 #### Scenario: A state directory that is someone else's
@@ -749,38 +766,6 @@ An entry SHALL report `error` only after two consecutive failed lookups; after o
 #### Scenario: A dead origin does not delay the report
 - **WHEN** every listed origin times out
 - **THEN** reports go out on their interval, carrying the last results
-
-### Requirement: A monitor-only agent may act on named units
-
-`MACHINATOR_AGENT_ACT_UNITS` (`--act-units`) SHALL be a comma-separated list of exact unit names, each one
-`model.ValidName` accepts, ending in `.service`; a glob, another suffix or an invalid name SHALL refuse to start the
-agent, naming the value, and so SHALL the variable set while `MACHINATOR_AGENT_MONITOR_ONLY` is not `true`. A
-monitor-only agent SHALL run `restart_unit`, `start_unit` and `stop_unit` for a unit the list names, as
-`systemctl <verb> <unit>` exactly as before, and SHALL answer those three kinds for any other unit, and
-`enable_unit` and `disable_unit` for every unit, with one result whose error is
-`refused: this agent is monitor-only`. Every other command kind SHALL be refused as before. Empty, the default,
-SHALL change nothing.
-
-The list is the agent's own refusal; the host's is the polkit rule `install.sh agent --act-units` writes, which
-lets the agent's user start, stop and restart those units and nothing else. A unit in the list that the rule does
-not name SHALL fail as systemd refuses it, and the result SHALL carry systemctl's output.
-
-#### Scenario: A named unit is restarted
-- **WHEN** a monitor-only agent with `MACHINATOR_AGENT_ACT_UNITS=shop.service` receives `restart_unit` for
-  `shop.service`
-- **THEN** it runs `systemctl restart shop.service` and posts its output
-
-#### Scenario: Another unit is asked for
-- **WHEN** the same agent receives `restart_unit` for `nginx.service`
-- **THEN** it runs nothing and posts one result with the error `refused: this agent is monitor-only`
-
-#### Scenario: A terminal is still refused
-- **WHEN** the same agent receives `open_terminal`, `self_update` or `deploy_application`
-- **THEN** it runs nothing and posts one result with the same error
-
-#### Scenario: The list without the switch
-- **WHEN** the agent starts with `MACHINATOR_AGENT_ACT_UNITS` set and `MACHINATOR_AGENT_MONITOR_ONLY` unset
-- **THEN** it exits with a usage error naming `MACHINATOR_AGENT_ACT_UNITS`
 
 ### Requirement: machinator docker-proxy serves a fixed read-only part of the Docker API
 

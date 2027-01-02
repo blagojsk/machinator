@@ -7,14 +7,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// previewSetup enables previews on the seeded shop application and creates one branch preview, as an operator would
-// through Service, and returns them with the settings and remove paths the dashboard posts to.
+// previewSetup stores preview settings and one branch preview of the seeded shop application.
 func previewSetup(t *testing.T, f *fixture) (model.Application, model.Preview) {
 	t.Helper()
 	ctx := context.Background()
@@ -29,13 +26,17 @@ func previewSetup(t *testing.T, f *fixture) (model.Application, model.Preview) {
 	if err := f.org.SetHostProxy(ctx, host.ID, true, "ops@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	setup := model.Principal{OrgID: f.orgID, Reach: model.ReachAll(), Token: &model.Token{
-		Name: "setup", Scopes: []model.Scope{model.ScopeRead, model.ScopeAct}}}
-	yes := true
-	if _, err := f.svc.SetPreviewSettings(ctx, setup, app.ID, previewEnable(&yes, &host.ID)); err != nil {
+	if _, err := f.org.SetPreviewSettings(ctx, model.PreviewSettings{
+		ApplicationID: app.ID, Enabled: true, HostID: host.ID, MaxCount: 1, MaxAgeDays: 14,
+		CPUs: 1, Memory: 512 << 20,
+	}); err != nil {
 		t.Fatalf("SetPreviewSettings: %v", err)
 	}
-	pv, err := f.svc.CreatePreview(ctx, setup, previewBranch(app.ID, "feature", "feature"))
+	pv, _, err := f.org.CreatePreview(ctx, store.NewPreview{
+		Application: model.Application{ProjectID: app.ProjectID, EnvironmentID: app.EnvironmentID, Name: app.Name + "-feature",
+			Kind: app.Kind, Source: app.Source, Hosts: app.Hosts},
+		BaseApplicationID: app.ID, Kind: model.PreviewBranch, Label: "feature", Ref: "feature", MaxCount: 1,
+	})
 	if err != nil {
 		t.Fatalf("CreatePreview: %v", err)
 	}
@@ -43,7 +44,7 @@ func previewSetup(t *testing.T, f *fixture) (model.Application, model.Preview) {
 }
 
 func TestPreviewsOnTheProjectsPage(t *testing.T) {
-	f := newFixture(t, queueOnly)
+	f := newFixture(t)
 	app, pv := previewSetup(t, f)
 	stranger := f.newAccount(t, "stranger@example.com", false, map[string]model.Role{f.orgID: model.RoleViewer})
 	settingsPath := "/applications/" + app.ID + "/previews/settings"
@@ -105,59 +106,10 @@ func TestPreviewsOnTheProjectsPage(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a refusal answers its sentence", func(t *testing.T) {
-		op := f.signIn(t, f.operator)
-		rec := f.post(t, createPath, url.Values{"branch": {"second"}, "label": {"second"}}, op)
-		want := "the application already has its maximum number of previews"
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), want) {
-			t.Errorf("create at the cap = %d %q", rec.Code, rec.Body.String())
-		}
-	})
-	t.Run("a create writes its row and an event naming the viewer", func(t *testing.T) {
-		owner := f.signIn(t, f.owner)
-		// Raise the cap through the form, then create.
-		rec := f.post(t, settingsPath, url.Values{
-			"enabled": {"on"}, "host": {previewHostID(t, f)}, "max_count": {"5"}, "max_age_days": {"14"},
-		}, owner)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("settings = %d %s", rec.Code, rec.Body)
-		}
-		rec = f.post(t, createPath, url.Values{"branch": {"second"}, "label": {"second"}}, owner)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("create = %d %s", rec.Code, rec.Body)
-		}
-		rows, err := f.org.Previews(context.Background(), store.PreviewFilter{})
-		if err != nil || len(rows) != 2 {
-			t.Fatalf("previews = %+v, %v", rows, err)
-		}
-		events, err := f.org.Events(context.Background(), store.EventFilter{Kind: model.EventAction})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var named bool
-		for _, e := range events {
-			if strings.Contains(e.Message, "second") && e.Actor == f.owner.user.Email {
-				named = true
-			}
-		}
-		if !named {
-			t.Errorf("no event names %s: %+v", f.owner.user.Email, events)
-		}
-	})
-	t.Run("remove marks the row removing", func(t *testing.T) {
-		rec := f.post(t, removePath, url.Values{}, f.signIn(t, f.operator))
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("remove = %d %s", rec.Code, rec.Body)
-		}
-		got, err := f.org.PreviewByID(context.Background(), pv.ID)
-		if err != nil || got.Status != model.PreviewRemoving {
-			t.Errorf("preview = %+v, %v", got, err)
-		}
-	})
 }
 
 func TestPreviewTextIsEscaped(t *testing.T) {
-	f := newFixture(t, queueOnly)
+	f := newFixture(t)
 	app, pv := previewSetup(t, f)
 	ctx := context.Background()
 	if err := f.org.SetPreviewError(ctx, pv.ApplicationID, "<script>alert(1)</script>"); err != nil {
@@ -167,45 +119,5 @@ func TestPreviewTextIsEscaped(t *testing.T) {
 	body := f.get(t, "/projects", f.signIn(t, f.owner)).Body.String()
 	if strings.Contains(body, "<script>alert(1)</script>") || !strings.Contains(body, "&lt;script&gt;alert(1)") {
 		t.Errorf("the error text is not escaped:\n%s", body)
-	}
-}
-
-func previewHostID(t *testing.T, f *fixture) string {
-	t.Helper()
-	host, err := f.org.HostByName(context.Background(), f.hostName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return host.ID
-}
-
-func queueOnly(c *hub.Config) { c.QueueOnly = true }
-
-func previewEnable(on *bool, host *string) hub.PreviewSettingsUpdate {
-	return hub.PreviewSettingsUpdate{Enabled: on, Host: host, MaxCount: intPtr(1)}
-}
-
-func previewBranch(appID, branch, label string) hub.PreviewRequest {
-	return hub.PreviewRequest{ApplicationID: appID, Branch: branch, Label: label}
-}
-
-func intPtr(n int) *int { return &n }
-
-func TestPreviewDeployThatCannotBeQueuedIs503(t *testing.T) {
-	f := newFixture(t, queueOnly)
-	app, _ := previewSetup(t, f)
-	owner := f.signIn(t, f.owner)
-	rec := f.post(t, "/applications/"+app.ID+"/previews/settings", url.Values{
-		"enabled": {"on"}, "host": {previewHostID(t, f)}, "max_count": {"5"}, "max_age_days": {"14"},
-	}, owner)
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("settings = %d %s", rec.Code, rec.Body)
-	}
-	storetest.Exec(t, f.st, `CREATE FUNCTION refuse_deploy() RETURNS trigger LANGUAGE plpgsql AS
-		$$ BEGIN RAISE EXCEPTION 'deploy refused'; END $$;
-		CREATE TRIGGER refuse_deploy BEFORE INSERT ON deployments FOR EACH ROW EXECUTE FUNCTION refuse_deploy()`)
-	rec = f.post(t, "/applications/"+app.ID+"/previews", url.Values{"branch": {"second"}, "label": {"second"}}, owner)
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "the preview's deploy could not be queued; try again") {
-		t.Errorf("create = %d %q, want 503 with the sentence", rec.Code, rec.Body.String())
 	}
 }

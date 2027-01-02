@@ -161,10 +161,7 @@ func placementLabel(srv model.CloudServer, names placementNames) string {
 func (s *server) handleCreateCloudServer(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	viewer := viewerFrom(ctx)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
-		return
-	}
+	_ = r.ParseForm() // Service refuses whatever was sent, after it has checked who sent it
 	req := hub.ProvisionRequest{
 		Credential: r.PostFormValue("credential"), Name: r.PostFormValue("name"), Region: r.PostFormValue("region"),
 		Size: r.PostFormValue("size"), Image: r.PostFormValue("image"),
@@ -197,6 +194,8 @@ func provisionRefusal(err error) (int, string, bool) {
 		return http.StatusBadRequest, "the credential, project or environment was not found", true
 	case errors.Is(err, hub.ErrForbidden):
 		return http.StatusBadRequest, "you may not place a server there", true
+	case errors.Is(err, hub.ErrMonitorOnly):
+		return http.StatusForbidden, err.Error(), true
 	case hub.IsProviderOutage(err):
 		return http.StatusBadGateway, err.Error(), true
 	case hub.IsRefusal(err):

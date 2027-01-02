@@ -416,7 +416,7 @@ func TestTheCollectorThroughTheProxy(t *testing.T) {
 		}
 	})
 	docker := collect.NewDocker(dialTo(proxy)).RequireReadOnlyProxy("s", slog.New(slog.DiscardHandler))
-	c := agent.Collectors{Host: host{}, Docker: narrowed{docker}, MonitorOnly: true}
+	c := agent.Collectors{Host: host{}, Docker: narrowed{docker}}
 	ctx := context.Background()
 
 	report := agent.BuildReport(ctx, "v", c, slog.New(slog.DiscardHandler))

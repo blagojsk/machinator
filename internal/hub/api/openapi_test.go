@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -322,32 +321,12 @@ func TestOpenAPIReleaseIsBinaryWithChecksumHeader(t *testing.T) {
 	}
 }
 
-// TestOpenAPIDeployHookDescribesSignatureAndBody checks the deploy webhook
-// operation names its signature header as a required parameter and its
-// free-form JSON body, beside the door: none it already carries.
-func TestOpenAPIDeployHookDescribesSignatureAndBody(t *testing.T) {
+// TestOpenAPIDeployHookDescribesBody checks the deploy webhook operation names its free-form JSON body.
+func TestOpenAPIDeployHookDescribesBody(t *testing.T) {
 	h := newTestHub(t)
 	doc := decodeDocument(t, h)
 
 	op := pathOperation(t, doc, HookPath+"{application_id}", "post")
-	params, _ := op["parameters"].([]any)
-	var sawSignature bool
-	for _, p := range params {
-		param, _ := p.(map[string]any)
-		if param["name"] == hub.HookSignatureHeader() {
-			sawSignature = true
-			if param["in"] != "header" {
-				t.Errorf("signature parameter in = %v, want header", param["in"])
-			}
-			if required, _ := param["required"].(bool); !required {
-				t.Error("signature parameter is not required")
-			}
-		}
-	}
-	if !sawSignature {
-		t.Errorf("deploy hook parameters = %v, want %q among them", params, hub.HookSignatureHeader())
-	}
-
 	reqBody, ok := op["requestBody"].(map[string]any)
 	if !ok {
 		t.Fatal("deploy hook operation has no requestBody")

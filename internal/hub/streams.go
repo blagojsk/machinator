@@ -518,7 +518,9 @@ func (s *Service) tail(ctx context.Context, p model.Principal, host model.Host,
 	// The organization is the principal's, never the path's -- the host was
 	// resolved through the same principal, so the two agree by construction.
 	cmd.StreamID = s.newStream(p.OrgID, host.ID, streamOptions{scope: scope})
-	s.queueOnly(host.ID, cmd)
+	if err := s.queueOnly(host.ID, cmd); err != nil {
+		return "", err
+	}
 	return cmd.StreamID, nil
 }
 

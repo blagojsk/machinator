@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs the parts of install.sh a --user, --docker-proxy or --act-units install is made of: the files it writes, into
+# Runs the parts of install.sh a --user or --docker-proxy install is made of: the files it writes, into
 # a scratch directory, its refusals, through the real script and with stubbed host tools, and what it never calls.
 set -eu
 
@@ -12,7 +12,7 @@ fail() {
 	exit 1
 }
 
-# tools links the programs the functions need, and nothing else, so no host useradd or pkaction is ever reached.
+# tools links the programs the functions need, and nothing else, so no host useradd is ever reached.
 tools="$work/tools"
 stubs="$work/stubs"
 mkdir -p "$tools" "$stubs"
@@ -37,9 +37,9 @@ done
 {
 	echo 'set -eu'
 	echo 'PROG=install.sh'
-	for f in die have polkit_at_least_106 check_service_user preflight_watched create_service_user write_agent_env \
-		write_polkit_rule write_proxy_units remove_proxy_units remove_polkit_rules write_watched_files settle_proxy \
-		warn_deploy_tools start_agent write_agent_unit; do
+	for f in die have check_service_user preflight_watched create_service_user write_agent_env \
+		write_proxy_units remove_proxy_units remove_polkit_rules write_watched_files settle_proxy \
+		warn_ignored start_agent write_agent_unit; do
 		sed -n "/^$f() {/,/^}/p" "$here/install.sh"
 	done
 	echo '"$@"'
@@ -57,8 +57,10 @@ unit_dir="$work/unit"
 unit="$unit_dir/machinator-agent.service"
 mkdir "$unit_dir"
 
-fn write_agent_unit /usr/local/bin /etc/machinator "" "" "" "$unit_dir"
+fn write_agent_unit /usr/local/bin /etc/machinator "" "" "$unit_dir"
 cmp -s "$shipped" "$unit" || fail "without --user the unit is not deploy/machinator-agent.service byte for byte"
+[ "$(grep '^ReadWritePaths=' "$shipped")" = "ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket" ] ||
+	fail "the agent can write to more than the two sockets"
 
 for choice in none proxy; do
 	proxy=""
@@ -67,7 +69,7 @@ for choice in none proxy; do
 		proxy=1
 		paths="$paths -/run/machinator-docker-proxy.sock"
 	fi
-	fn write_agent_unit /usr/local/bin /etc/machinator 1 watcher "$proxy" "$unit_dir"
+	fn write_agent_unit /usr/local/bin /etc/machinator watcher "$proxy" "$unit_dir"
 	for want in User=watcher Group=watcher SupplementaryGroups=systemd-journal "ReadWritePaths=$paths" \
 		StateDirectory=watcher NoNewPrivileges=true ProtectSystem=strict ProtectHome=true PrivateTmp=true; do
 		[ "$(grep -cxF -- "$want" "$unit")" -eq 1 ] || fail "--docker $choice: the unit lacks $want"
@@ -83,7 +85,7 @@ for choice in none proxy; do
 	[ "$after" = "$want_after" ] || fail "--docker $choice: the unit is ordered $after"
 done
 
-fn write_agent_unit /opt/m /etc/m 1 watcher "" "$unit_dir"
+fn write_agent_unit /opt/m /etc/m watcher "" "$unit_dir"
 grep -qx 'ExecStart=/opt/m/machinator agent' "$unit" || fail "--user drops --bin-dir"
 grep -qx 'EnvironmentFile=/etc/m/agent.env' "$unit" || fail "--user drops --config-dir"
 grep -qx '# Put MACHINATOR_HUB_URL and MACHINATOR_AGENT_TOKEN in /etc/m/agent.env, mode 0640.' "$unit" ||
@@ -91,7 +93,7 @@ grep -qx '# Put MACHINATOR_HUB_URL and MACHINATOR_AGENT_TOKEN in /etc/m/agent.en
 
 # --------------------------------------------------------------- agent.env --
 
-# write_env USER PROXY DOCKER UNITS TIMERS CERTS MONITOR ACT runs write_agent_env, over the settings cmd_agent
+# write_env USER PROXY DOCKER UNITS TIMERS CERTS runs write_agent_env, over the settings cmd_agent
 # holds, into a directory of its own, env_dir.
 envs=0
 write_env() {
@@ -99,7 +101,7 @@ write_env() {
 		echo 'set -eu'
 		sed -n '/^write_agent_env() {/,/^}/p' "$here/install.sh"
 		echo 'hub_url=https://hub.example.com; token=tkn; interval=10s'
-		echo 'docker_proxy=$3; docker_sock=$4; units=$5; timers=$6; certs=$7; monitor_only=$8; act_units=$9'
+		echo 'docker_proxy=$3; docker_sock=$4; units=$5; timers=$6; certs=$7'
 		echo 'write_agent_env "$1" "$2"'
 	} >"$work/env.sh"
 	envs=$((envs + 1))
@@ -120,11 +122,12 @@ check_env() {
 	[ "$(cat "$calls")" = "chown $2 $env_dir/agent.env" ] || fail "agent.env was not given to $2"
 }
 
-write_env "" "" /var/run/docker.sock "" "" "" "" ""
+write_env "" "" /var/run/docker.sock "" "" ""
 check_env 600 root:root "$common
-MACHINATOR_AGENT_DOCKER=/var/run/docker.sock"
+MACHINATOR_AGENT_DOCKER=/var/run/docker.sock
+MACHINATOR_AGENT_MONITOR_ONLY=true"
 
-write_env "" "" "" "shop*.service" shop-backup.timer=26h shop.example.com 1 ""
+write_env "" "" "" "shop*.service" shop-backup.timer=26h shop.example.com
 check_env 600 root:root "$common
 MACHINATOR_AGENT_DOCKER=
 MACHINATOR_AGENT_UNITS=shop*.service
@@ -132,42 +135,27 @@ MACHINATOR_AGENT_TIMERS=shop-backup.timer=26h
 MACHINATOR_AGENT_CERTS=shop.example.com
 MACHINATOR_AGENT_MONITOR_ONLY=true"
 
-write_env watcher "" "" "" "" "" 1 shop.service
+write_env watcher "" "" "" "" ""
 check_env 640 root:watcher "$common
 MACHINATOR_AGENT_DOCKER=
 MACHINATOR_AGENT_MONITOR_ONLY=true
-MACHINATOR_AGENT_ACT_UNITS=shop.service
 MACHINATOR_AGENT_STATE_DIR=/var/lib/watcher"
 
-write_env watcher 1 /var/run/docker.sock "" "" "" 1 ""
+write_env watcher 1 /var/run/docker.sock "" "" ""
 check_env 640 root:watcher "$common
 MACHINATOR_AGENT_DOCKER=/run/machinator-docker-proxy.sock
 MACHINATOR_AGENT_DOCKER_READ_ONLY=true
 MACHINATOR_AGENT_MONITOR_ONLY=true
 MACHINATOR_AGENT_STATE_DIR=/var/lib/watcher"
 
-# ------------------------------------- the polkit rule and the proxy units --
+# ------------------------------------- polkit rules of old and the proxy units --
 
 units_dir="$work/systemd"
 rules_dir="$work/rules.d"
 mkdir "$units_dir" "$rules_dir"
-rule="$rules_dir/49-watcher.rules"
 
 : >"$calls"
-fn write_watched_files /opt/m watcher 1 shop.service,shop-worker@1.service "$units_dir" "$rules_dir"
-
-cat >"$work/rule.want" <<'RULE'
-// Written by machinator install.sh: watcher may start, stop and restart these units.
-polkit.addRule(function(action, subject) {
-	if (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "watcher" &&
-		["shop.service", "shop-worker@1.service"].indexOf(action.lookup("unit")) >= 0 &&
-		["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {
-		return polkit.Result.YES;
-	}
-});
-RULE
-[ "$(cat "$rule")" = "$(cat "$work/rule.want")" ] || fail "the polkit rule is: $(cat "$rule")"
-[ "$(mode "$rule")" = 644 ] || fail "the polkit rule is not mode 644"
+fn write_watched_files /opt/m watcher 1 "$units_dir" "$rules_dir"
 
 # The proxy units are the text of the agent spec, NAME and BIN filled in.
 spec="$here/../openspec/specs/agent/spec.md"
@@ -187,28 +175,27 @@ for kind in socket service; do
 done
 ! grep -q '^systemctl' "$calls" || fail "writing the proxy called: $(grep '^systemctl' "$calls")"
 
-# An install without the flags removes the rule and both units, stopped and disabled first, socket before service.
+# An install without the flags removes both units, stopped and disabled first, socket before service.
 : >"$calls"
-fn write_watched_files /opt/m watcher "" "" "$units_dir" "$rules_dir"
-[ ! -e "$rule" ] || fail "an install without --act-units left the polkit rule"
+fn write_watched_files /opt/m watcher "" "$units_dir" "$rules_dir"
 [ ! -e "$units_dir/machinator-docker-proxy.socket" ] && [ ! -e "$units_dir/machinator-docker-proxy.service" ] ||
 	fail "an install without --docker-proxy left a proxy unit"
 [ "$(cat "$calls")" = "systemctl disable --now machinator-docker-proxy.socket
 systemctl disable --now machinator-docker-proxy.service" ] || fail "the proxy was removed with: $(cat "$calls")"
 
 : >"$calls"
-fn write_watched_files /opt/m watcher "" "" "$units_dir" "$rules_dir"
+fn write_watched_files /opt/m watcher "" "$units_dir" "$rules_dir"
 [ ! -s "$calls" ] || fail "with no proxy units there was still a call: $(cat "$calls")"
 
-# A rule of another user goes with every later install, one without --user among them; a rule somebody else wrote stays.
-for now in "watcher:shop.service" "watcher:" ":"; do
-	fn write_polkit_rule former shop.service "$rules_dir"
+# A rule an earlier version wrote goes with every install; a rule somebody else wrote stays.
+for now in watcher ""; do
+	for who in watcher former; do
+		echo "// Written by machinator install.sh: $who may start these units." >"$rules_dir/49-$who.rules"
+	done
 	echo '// ours' >"$rules_dir/49-ours.rules"
-	fn write_watched_files /opt/m "${now%%:*}" "" "${now#*:}" "$units_dir" "$rules_dir"
+	fn write_watched_files /opt/m "$now" "" "$units_dir" "$rules_dir"
 	left=$(cd "$rules_dir" && echo *)
-	want="49-ours.rules"
-	[ -z "${now#*:}" ] || want="49-ours.rules 49-watcher.rules"
-	[ "$left" = "$want" ] || fail "an install as '$now' left the rules $left, want $want"
+	[ "$left" = 49-ours.rules ] || fail "an install as '$now' left the rules $left"
 done
 rm -f "$rules_dir/49-ours.rules"
 
@@ -224,12 +211,6 @@ settle() {
 }
 settle 3 "" 'was not enabled or started'
 settle 0 "systemctl restart machinator-docker-proxy.socket" 'was on and was restarted'
-
-# This host has neither git nor docker: a deploying agent is told, one that only monitors is not.
-[ "$(fn warn_deploy_tools "" | grep -c '^warning: .*deploys will fail')" -eq 2 ] ||
-	fail "missing deploy tools went unsaid"
-[ -z "$(fn warn_deploy_tools 1)" ] || fail "a monitor-only install warned about deploy tools"
-grep -q '^	warn_deploy_tools "\$monitor_only"$' "$here/install.sh" || fail "cmd_agent must pass --monitor-only on"
 
 # ------------------------------------------------------------ --no-start --
 
@@ -267,12 +248,8 @@ refuse() {
 }
 
 socket_refusal='--user takes --docker none or --docker-proxy'
-glob_refusal='--act-units takes comma-separated unit names ending in .service, with no glob'
 name_refusal='--user must be a user name of a-z, 0-9, _ and -, at most 32 characters'
-refuse '--user needs --monitor-only' --user watcher --docker none
-refuse '--user needs --monitor-only' --user watcher --docker-proxy
-refuse '--user needs --docker none or --docker-proxy' --user watcher --monitor-only
-refuse '--user needs --monitor-only and --docker none or --docker-proxy' --user watcher
+refuse '--user needs --docker none or --docker-proxy' --user watcher
 refuse "$socket_refusal" --user watcher --monitor-only --docker /var/run/docker.sock
 refuse "$socket_refusal" --user watcher --monitor-only --docker /run/machinator-docker-proxy.sock
 refuse "$socket_refusal" --user watcher --monitor-only --docker ""
@@ -281,7 +258,6 @@ refuse '--docker-proxy cannot be given with --docker' --user watcher --monitor-o
 refuse '--docker-proxy needs --user' --docker-proxy --monitor-only
 refuse '--docker-proxy needs --user' --docker-proxy --docker none
 refuse '--docker-proxy needs --user' --docker-proxy --docker /var/run/docker.sock
-refuse '--act-units needs --user' --act-units shop.service --monitor-only
 refuse '--user requires a value' --user "" --monitor-only --docker none
 refuse '--user must not be root' --user root --monitor-only --docker none
 refuse '--user must not be docker' --user docker --monitor-only --docker none
@@ -289,35 +265,27 @@ refuse '--user must not be machinator-docker-proxy' --user machinator-docker-pro
 for bad in 'a b' 'A' '-x' '1x' 'a|b' 'a"b' "a'b" '../x' 'abcdefghijklmnopqrstuvwxyz0123456'; do
 	refuse "$name_refusal" --user "$bad" --monitor-only --docker none
 done
-for bad in 'shop*.service' 'shop?.service' 'shop[1].service' shop.timer shop .service '-shop.service' \
-	'a.service,,b.service' 'a.service,' ',a.service' 'a.service,b.timer'; do
-	refuse "$glob_refusal" --user watcher --monitor-only --docker none --act-units "$bad"
-done
-# The values are literal: each holds a character systemd or the unit's substitution would read otherwise.
-# shellcheck disable=SC2016
-for bad in 'a b.service' 'a"b.service' 'a$b.service' 'a\b.service'; do
-	refuse '--act-units must not hold whitespace, a quote, a backslash or $' \
-		--user watcher --monitor-only --docker none --act-units "$bad"
-done
-
 # Good flags get past every one of those refusals, to the next one: this is not a root shell.
 if [ "$(id -u)" -ne 0 ]; then
-	for good in "--docker none" "--docker-proxy" "--docker-proxy --act-units a.service,b@1.service"; do
+	for good in "--docker none" "--docker-proxy" "--docker-proxy --monitor-only"; do
 		# shellcheck disable=SC2086
-		run_script --user machinator-agent --monitor-only $good
+		run_script --user machinator-agent $good
 		[ "$status" -eq 1 ] && grep -qx 'install.sh: must be run as root' "$work/err" ||
 			fail "$good: exit $status: $(head -n 1 "$work/err")"
 	done
+	# The flags of earlier versions stop nothing, whatever their value and with or without --user.
+	run_script --relay --act-units 'shop*.service'
+	[ "$(sed -n 1,2p "$work/err")" = "--act-units is ignored: machinator only monitors
+--relay is ignored: machinator only monitors" ] && tail -n 1 "$work/err" | grep -qx 'install.sh: must be run as root' ||
+		fail "the ignored flags: exit $status: $(cat "$work/err")"
 fi
 
 # ------------------------------------------- the host's refusals, with 1 --
 
 root="$work/root"
-mkdir -p "$root/var/run" "$root/etc/polkit-1/rules.d" "$work/nosock/etc/polkit-1/rules.d" "$work/norules/var/run"
-# A unix socket's path is short, so each is bound from inside its directory.
-for d in "$root/var/run" "$work/norules/var/run"; do
-	(cd "$d" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => "docker.sock", Listen => 1) or die')
-done
+mkdir -p "$root/var/run" "$work/nosock"
+# A unix socket's path is short, so it is bound from inside its directory.
+(cd "$root/var/run" && perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => "docker.sock", Listen => 1) or die')
 
 # A host with the users STUB_USERS and the groups STUB_GROUPS, root's uid for STUB_ROOT_USER, and STUB_MEMBERSHIP
 # for id -nG.
@@ -328,9 +296,8 @@ stub id 'case $1 in
 esac'
 stub getent 'case " ${STUB_GROUPS-docker} " in *" $2 "*) echo "$2:x:998:" ;; *) exit 2 ;; esac'
 stub useradd ''
-stub pkaction 'echo "pkaction version ${STUB_POLKIT:-124}"'
 
-# preflight WANT USER PROXY ACT_UNITS ROOT expects WANT on stderr and exit 1, or success when WANT is empty.
+# preflight WANT USER PROXY ROOT expects WANT on stderr and exit 1, or success when WANT is empty.
 preflight() {
 	want=$1
 	shift
@@ -344,54 +311,42 @@ preflight() {
 		[ "$(cat "$work/err")" = "install.sh: $want" ] || fail "preflight $*: said $(cat "$work/err")"
 	fi
 	! grep -qE '^(useradd|systemctl|chown) ' "$calls" || fail "preflight $* changed the host"
-	unset STUB_USERS STUB_GROUPS STUB_ROOT_USER STUB_MEMBERSHIP STUB_POLKIT
+	unset STUB_USERS STUB_GROUPS STUB_ROOT_USER STUB_MEMBERSHIP
 }
 
-old='--act-units needs polkit 0.106 or later'
-preflight "" watcher 1 shop.service "$root"
-STUB_GROUPS="" preflight "" watcher "" "" "$work/nosock"
-STUB_GROUPS="" preflight '--docker-proxy needs Docker: no group docker' watcher 1 "" "$root"
-preflight '--docker-proxy needs Docker: no socket /var/run/docker.sock' watcher 1 "" "$work/nosock"
-preflight "$old" watcher "" shop.service "$work/norules"
-for v in 0.105 0.99 0.9 none unknown 0.x; do
-	STUB_POLKIT=$v preflight "$old" watcher "" shop.service "$root"
-done
-for v in 0.106 0.120 1.0 121 126; do
-	STUB_POLKIT=$v preflight "" watcher "" shop.service "$root"
-done
-mv "$stubs/pkaction" "$work/pkaction"
-preflight "$old" watcher "" shop.service "$root"
-mv "$work/pkaction" "$stubs/pkaction"
-
-STUB_USERS=watcher STUB_GROUPS="docker watcher" preflight "" watcher 1 "" "$root"
+preflight "" watcher 1 "$root"
+STUB_GROUPS="" preflight "" watcher "" "$work/nosock"
+STUB_GROUPS="" preflight '--docker-proxy needs Docker: no group docker' watcher 1 "$root"
+preflight '--docker-proxy needs Docker: no socket /var/run/docker.sock' watcher 1 "$work/nosock"
+STUB_USERS=watcher STUB_GROUPS="docker watcher" preflight "" watcher 1 "$root"
 for g in docker sudo "lxd adm"; do
 	STUB_USERS=watcher STUB_GROUPS="docker watcher" STUB_MEMBERSHIP=$g \
-		preflight "user watcher must be in its own group only, and is in: watcher $g" watcher "" "" "$root"
+		preflight "user watcher must be in its own group only, and is in: watcher $g" watcher "" "$root"
 done
 STUB_USERS=machinator-docker-proxy STUB_GROUPS="docker machinator-docker-proxy" STUB_MEMBERSHIP=docker preflight \
 	'user machinator-docker-proxy must be in its own group only, and is in: machinator-docker-proxy docker' \
-	watcher 1 "" "$root"
+	watcher 1 "$root"
 STUB_USERS=toor STUB_ROOT_USER=toor STUB_GROUPS=toor \
-	preflight 'user toor has uid 0; give a user that is not root' toor "" "" "$root"
-STUB_USERS=watcher preflight 'user watcher exists without a group watcher' watcher "" "" "$root"
-STUB_GROUPS="docker watcher" preflight 'a group watcher exists without a user watcher' watcher "" "" "$root"
+	preflight 'user toor has uid 0; give a user that is not root' toor "" "$root"
+STUB_USERS=watcher preflight 'user watcher exists without a group watcher' watcher "" "$root"
+STUB_GROUPS="docker watcher" preflight 'a group watcher exists without a user watcher' watcher "" "$root"
 STUB_GROUPS="docker machinator-docker-proxy" \
-	preflight 'a group machinator-docker-proxy exists without a user machinator-docker-proxy' watcher 1 "" "$root"
+	preflight 'a group machinator-docker-proxy exists without a user machinator-docker-proxy' watcher 1 "$root"
 # An existing state directory is the unit's own, or refused: systemd would hand it over with all that is in it.
 owner=$(id -un)
 mkdir -p "$work/state/var/lib/$owner" "$work/state/var/lib/watcher"
 ln -s /nonexistent "$work/state/var/lib/linked"
-STUB_USERS=$owner STUB_GROUPS=$owner preflight "" "$owner" "" "" "$work/state"
+STUB_USERS=$owner STUB_GROUPS=$owner preflight "" "$owner" "" "$work/state"
 for n in watcher linked; do
-	preflight "/var/lib/$n exists and is not $n's; give another user or remove it" "$n" "" "" "$work/state"
+	preflight "/var/lib/$n exists and is not $n's; give another user or remove it" "$n" "" "$work/state"
 done
 mv "$stubs/useradd" "$work/useradd"
-preflight 'useradd is needed to create the user watcher' watcher "" "" "$root"
+preflight 'useradd is needed to create the user watcher' watcher "" "$root"
 mv "$work/useradd" "$stubs/useradd"
 
 # cmd_agent makes those refusals before the first thing it installs.
 line() { grep -n "$1" "$here/install.sh" | head -n 1 | cut -d: -f1; }
-checked=$(line '^	\[ -z "\$run_user" \] || preflight_watched "\$run_user" "\$docker_proxy" "\$act_units" ""$')
+checked=$(line '^	\[ -z "\$run_user" \] || preflight_watched "\$run_user" "\$docker_proxy" ""$')
 installed=$(line '^	install_binary "\$version" ')
 [ -n "$checked" ] && [ -n "$installed" ] && [ "$checked" -lt "$installed" ] ||
 	fail "cmd_agent must run preflight_watched before it installs anything"
@@ -402,9 +357,8 @@ after=$checked
 for call in '^		create_service_user "\$run_user"$' \
 	'^		\[ -z "\$docker_proxy" \] || create_service_user machinator-docker-proxy$' \
 	'^	write_agent_env "\$config_dir" "\$run_user"$' \
-	'^	write_agent_unit "\$bin_dir" "\$config_dir" "\$monitor_only" "\$run_user" "\$docker_proxy" /etc/systemd/system$' \
-	'^	write_watched_files "\$bin_dir" "\$run_user" "\$docker_proxy" "\$act_units" \\$' \
-	'^		/etc/systemd/system /etc/polkit-1/rules\.d$' \
+	'^	write_agent_unit "\$bin_dir" "\$config_dir" "\$run_user" "\$docker_proxy" /etc/systemd/system$' \
+	'^	write_watched_files "\$bin_dir" "\$run_user" "\$docker_proxy" /etc/systemd/system /etc/polkit-1/rules\.d$' \
 	'^	systemctl daemon-reload$' \
 	'^	\[ -z "\$docker_proxy" \] || settle_proxy$' \
 	'^	start_agent "\$no_start"$'; do
@@ -412,6 +366,18 @@ for call in '^		create_service_user "\$run_user"$' \
 	[ -n "$at" ] || fail "cmd_agent lacks, or has out of order: $call"
 	after=$at
 done
+
+# ------------------------------------------------- what is ignored now --
+
+ignored="--act-units is ignored: machinator only monitors
+--relay is ignored: machinator only monitors"
+[ "$(fn warn_ignored 1 yes 2>&1)" = "$ignored" ] || fail "the ignored flags were not named"
+[ -z "$(fn warn_ignored "" "" 2>&1)" ] || fail "an install without them was warned"
+STUB_USERS=machinator-relay
+export STUB_USERS
+fn warn_ignored "" yes 2>&1 | grep -q '^the user machinator-relay, .* remove them by hand$' ||
+	fail "an earlier install's relay user went unsaid"
+unset STUB_USERS
 
 # ------------------------------------------ the users, never in docker --
 

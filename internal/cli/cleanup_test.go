@@ -93,13 +93,12 @@ func answerOneCommand(t *testing.T, base, hostSecret string, result model.Comman
 func TestCleanupCommands(t *testing.T) {
 	dsn := storetest.DSN(t)
 
-	code, stdout, stderr := runCLI(t, "host", "add", "web-1", "--database-url", dsn)
+	code, _, stderr := runCLI(t, "host", "add", "web-1", "--database-url", dsn)
 	if code != exitOK {
 		t.Fatalf("host add: exit %d, stderr: %s", code, stderr)
 	}
-	hostSecret := secretOf(t, stdout)
 
-	code, stdout, stderr = runCLI(t, "token", "create", "--name", "operator", "--scopes", "read,act", "--database-url", dsn)
+	code, stdout, stderr := runCLI(t, "token", "create", "--name", "operator", "--scopes", "read,act", "--database-url", dsn)
 	if code != exitOK {
 		t.Fatalf("token create: exit %d, stderr: %s", code, stderr)
 	}
@@ -111,26 +110,17 @@ func TestCleanupCommands(t *testing.T) {
 	base := "http://" + addr
 	t.Cleanup(func() { cancel(); waitExit(t, done) })
 
-	reportOnline(t, base, hostSecret)
-
-	code, stdout, stderr = runCLI(t, "cleanup", "add",
-		"--hub", base, "--token", apiToken, "--host", "web-1", "--kinds", "images,volumes", "--every", "24h", "--when-disk-over", "85")
-	if code != exitOK {
-		t.Fatalf("cleanup add: exit %d, stderr: %s", code, stderr)
+	_, org := openOrgStore(t, dsn, "default")
+	host, err := org.HostByName(ctx, "web-1")
+	if err != nil {
+		t.Fatalf("HostByName: %v", err)
 	}
-	if !strings.Contains(stdout, "cleanup schedule") || !strings.Contains(stdout, "images,volumes") ||
-		!strings.Contains(stdout, "every 24h") || !strings.Contains(stdout, "over 85%") {
-		t.Errorf("cleanup add printed:\n%s", stdout)
+	sched, err := org.AddCleanupSchedule(ctx, model.CleanupSchedule{HostID: host.ID,
+		Kinds: []model.PruneKind{model.PruneImages, model.PruneVolumes}, EveryHours: 24, WhenDiskOver: 85, Enabled: true})
+	if err != nil {
+		t.Fatalf("AddCleanupSchedule: %v", err)
 	}
-	// The id is the first number after "cleanup schedule ".
-	fields := strings.Fields(stdout)
-	if len(fields) < 3 {
-		t.Fatalf("cleanup add printed too little:\n%s", stdout)
-	}
-	id := fields[2]
-	if _, err := strconv.ParseInt(id, 10, 64); err != nil {
-		t.Fatalf("cleanup add did not print a schedule id:\n%s", stdout)
-	}
+	id := strconv.FormatInt(sched.ID, 10)
 
 	code, stdout, stderr = runCLI(t, "cleanup", "list", "--hub", base, "--token", apiToken)
 	if code != exitOK {
@@ -138,21 +128,6 @@ func TestCleanupCommands(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "web-1") || !strings.Contains(stdout, "images,volumes") || !strings.Contains(stdout, "85%") {
 		t.Errorf("cleanup list printed:\n%s", stdout)
-	}
-
-	seen := answerOneCommand(t, base, hostSecret, model.CommandResult{
-		OK: true, Output: "images: 100 bytes reclaimed\nvolumes: 0 bytes reclaimed",
-	})
-	code, stdout, stderr = runCLI(t, "cleanup", "run", "--hub", base, "--token", apiToken, "--host", "web-1", "--kinds", "images,volumes")
-	if code != exitOK {
-		t.Fatalf("cleanup run: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "images: 100 bytes reclaimed") {
-		t.Errorf("cleanup run printed:\n%s", stdout)
-	}
-	cmd := <-seen
-	if cmd.Kind != model.DockerPrune || cmd.Target != "images:volumes" {
-		t.Errorf("the agent was handed %+v, want a docker_prune of images:volumes", cmd)
 	}
 
 	// Removed without --host: cleanup remove has to find which host holds it.

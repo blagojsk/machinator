@@ -1,14 +1,12 @@
 package api
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -22,33 +20,6 @@ func githubAppKeyPEM(t *testing.T) string {
 		t.Fatalf("read the app key: %v", err)
 	}
 	return string(body)
-}
-
-// doGithubHook posts rawBody to the GitHub push webhook with signature in
-// X-Hub-Signature-256, and no Authorization header at all -- like the
-// application hook, the credential is the signature over the body.
-func doGithubHook(h *testHub, sourceID, signature string, rawBody []byte) *http.Response {
-	h.t.Helper()
-	req, err := http.NewRequest(http.MethodPost, h.server.URL+GitHubHookPath+sourceID, bytes.NewReader(rawBody))
-	if err != nil {
-		h.t.Fatalf("NewRequest: %v", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if signature != "" {
-		req.Header.Set("X-Hub-Signature-256", signature)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		h.t.Fatalf("POST github hook: %v", err)
-	}
-	return resp
-}
-
-// pushBody is GitHub's push payload with only the keys the hub reads, always
-// against acme/shop -- the repository every test below points its
-// application's source url at.
-func pushBody(ref, after, commits string) string {
-	return `{"ref":"` + ref + `","after":"` + after + `","repository":{"full_name":"acme/shop"},"commits":` + commits + `}`
 }
 
 // applicationsPath is where an environment's applications are created, given
@@ -313,114 +284,4 @@ func TestApplicationGitSourceFields(t *testing.T) {
 	if len(updated.WatchPaths) != 1 || updated.WatchPaths[0] != "services/web" {
 		t.Errorf("updated watch_paths = %+v, want [services/web]", updated.WatchPaths)
 	}
-}
-
-// TestGitHubPushWebhook drives POST /api/hooks/github/{source}: a correctly
-// signed push is queued and carries the pushed commit as its ref, and every
-// way the credential can fail to hold -- the wrong secret, none at all, or
-// a source nobody holds -- answers 404, never revealing which of those it
-// was.
-func TestGitHubPushWebhook(t *testing.T) {
-	h := newDeployTestHub(t)
-	const secret = "whs3cret"
-	key := githubAppKeyPEM(t)
-
-	src := decode[model.GitSource](t, h.do("POST", "/api/git-sources", h.actToken, map[string]string{
-		"name": "forge", "kind": "github_app",
-		"app_id": "123456", "installation_id": "789",
-		"private_key": key, "webhook_secret": secret,
-	}))
-
-	project := decode[model.Project](t, h.do("POST", "/api/projects", h.actToken, map[string]string{"name": "acme"}))
-	env := decode[model.Environment](t,
-		h.do("GET", "/api/projects/"+project.ID+"/environments/production", h.actToken, nil))
-	appResp := h.do("POST", applicationsPath(project.ID, env.ID), h.actToken, map[string]any{
-		"name": "web", "kind": "compose",
-		"source":    map[string]string{"kind": "compose", "url": "https://github.com/acme/shop.git", "ref": "main"},
-		"hosts":     []string{h.host.Name},
-		"source_id": src.ID,
-	})
-	if appResp.StatusCode != http.StatusCreated {
-		appBody := body(t, appResp)
-		t.Fatalf("create application: status = %d, want %d, body = %s", appResp.StatusCode, http.StatusCreated, appBody)
-	}
-	appResp.Body.Close()
-
-	head := strings.Repeat("d", 40)
-	rawBody := []byte(pushBody("refs/heads/main", head, `[]`))
-
-	t.Run("a correctly signed push is queued", func(t *testing.T) {
-		resp := doGithubHook(h, src.ID, hookSign(secret, rawBody), rawBody)
-		raw := body(t, resp)
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, raw)
-		}
-		var rows []model.Deployment
-		if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-			t.Fatalf("unmarshal: %v", err)
-		}
-		if len(rows) != 1 {
-			t.Fatalf("rows = %+v, want one queued deployment", rows)
-		}
-		if rows[0].Ref != head {
-			t.Errorf("ref = %q, want the pushed commit %q", rows[0].Ref, head)
-		}
-		if rows[0].Actor != hub.HookActor {
-			t.Errorf("actor = %q, want %q", rows[0].Actor, hub.HookActor)
-		}
-	})
-
-	tests := []struct {
-		name      string
-		sourceID  string
-		signature string
-	}{
-		{"a signature under the wrong secret", src.ID, hookSign("another secret", rawBody)},
-		{"no signature header at all", src.ID, ""},
-		{"a source nobody holds", "deadbeef", hookSign(secret, rawBody)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			resp := doGithubHook(h, tt.sourceID, tt.signature, rawBody)
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusNotFound {
-				t.Errorf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusNotFound, body(t, resp))
-			}
-		})
-	}
-}
-
-// TestDeployApplicationRefBody checks that a deploy's optional body can
-// name a commit to bring up -- the queued rows carry it -- and that leaving
-// the body out entirely still answers 202, exactly as it always has.
-func TestDeployApplicationRefBody(t *testing.T) {
-	h := newDeployTestHub(t)
-	_, _, app := h.createApp(t, "shop", []string{h.host.Name})
-
-	commit := strings.Repeat("f", 40)
-	resp := h.do("POST", appPath(app, "/deploy"), h.actToken, map[string]string{"ref": commit})
-	raw := body(t, resp)
-	if resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, raw)
-	}
-	var rows []model.Deployment
-	if err := json.Unmarshal([]byte(raw), &rows); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if len(rows) == 0 {
-		t.Fatal("no rows queued")
-	}
-	for _, row := range rows {
-		if row.Ref != commit {
-			t.Errorf("ref = %q, want %q", row.Ref, commit)
-		}
-	}
-
-	t.Run("no body at all still answers 202", func(t *testing.T) {
-		resp := h.do("POST", appPath(app, "/deploy"), h.actToken, nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusAccepted {
-			t.Errorf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusAccepted, body(t, resp))
-		}
-	})
 }

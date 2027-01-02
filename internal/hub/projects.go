@@ -77,10 +77,8 @@ func (s *Service) UpdateProject(ctx context.Context, p model.Principal, id, name
 	return updated, nil
 }
 
-// DeleteProject removes a project with everything under it. The project and
-// its applications' domains are read first, both so the event can name the
-// project after the delete has left nothing to ask, and so every host one of
-// those domains named can be sent its route set again once they are gone.
+// DeleteProject removes a project with everything under it, and the hub's rows alone: a container, a route or a DNS
+// record one of them named stays. The project is read first, so the event can name it.
 func (s *Service) DeleteProject(ctx context.Context, p model.Principal, id string) error {
 	if err := mayOperate(p, id); err != nil {
 		return err
@@ -89,15 +87,10 @@ func (s *Service) DeleteProject(ctx context.Context, p model.Principal, id strin
 	if err != nil {
 		return err
 	}
-	domains, err := s.domainsUnder(ctx, p, store.ApplicationFilter{ProjectID: id})
-	if err != nil {
-		return err
-	}
 	if err := s.org(p).DeleteProject(ctx, id); err != nil {
 		return err
 	}
 	s.action(ctx, p, project.Name, fmt.Sprintf("project %s removed by %s", project.Name, p.Actor()))
-	s.reconfigureAffectedHosts(ctx, p, domains)
 	return nil
 }
 
@@ -169,9 +162,7 @@ func (s *Service) UpdateEnvironment(ctx context.Context, p model.Principal, id, 
 	return env, nil
 }
 
-// DeleteEnvironment removes an environment and its applications, and sends
-// every host one of their domains named its route set again -- see
-// DeleteProject.
+// DeleteEnvironment removes an environment and its applications. See DeleteProject for what stays.
 func (s *Service) DeleteEnvironment(ctx context.Context, p model.Principal, id string) error {
 	env, err := s.org(p).EnvironmentByID(ctx, id)
 	if err != nil {
@@ -180,15 +171,10 @@ func (s *Service) DeleteEnvironment(ctx context.Context, p model.Principal, id s
 	if err := mayOperate(p, env.ProjectID); err != nil {
 		return err
 	}
-	domains, err := s.domainsUnder(ctx, p, store.ApplicationFilter{EnvironmentID: id})
-	if err != nil {
-		return err
-	}
 	if err := s.org(p).DeleteEnvironment(ctx, id); err != nil {
 		return err
 	}
 	s.action(ctx, p, env.Name, fmt.Sprintf("environment %s removed by %s", env.Name, p.Actor()))
-	s.reconfigureAffectedHosts(ctx, p, domains)
 	return nil
 }
 
@@ -300,9 +286,7 @@ func (s *Service) UpdateApplication(ctx context.Context, p model.Principal, a mo
 	return s.withApplicationHealth(ctx, p, updated, nil)
 }
 
-// DeleteApplication removes an application, its tags and its variables, and
-// sends every host one of its domains named its route set again -- see
-// DeleteProject.
+// DeleteApplication removes an application, its tags and its variables. See DeleteProject for what stays.
 func (s *Service) DeleteApplication(ctx context.Context, p model.Principal, id string) error {
 	app, err := s.org(p).ApplicationByID(ctx, id)
 	if err != nil {
@@ -311,35 +295,11 @@ func (s *Service) DeleteApplication(ctx context.Context, p model.Principal, id s
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return err
 	}
-	domains, err := s.org(p).Domains(ctx, id)
-	if err != nil {
-		return err
-	}
 	if err := s.org(p).DeleteApplication(ctx, id); err != nil {
 		return err
 	}
 	s.action(ctx, p, app.Name, fmt.Sprintf("application %s removed by %s", app.Name, p.Actor()))
-	s.reconfigureAffectedHosts(ctx, p, domains)
 	return nil
-}
-
-// domainsUnder returns every domain of every application f matches, for a
-// cascading delete above an application: an environment or a project has no
-// domains of its own, only its applications do.
-func (s *Service) domainsUnder(ctx context.Context, p model.Principal, f store.ApplicationFilter) ([]model.Domain, error) {
-	apps, err := s.org(p).ListApplications(ctx, f)
-	if err != nil {
-		return nil, err
-	}
-	var domains []model.Domain
-	for _, app := range apps {
-		ds, err := s.org(p).Domains(ctx, app.ID)
-		if err != nil {
-			return nil, err
-		}
-		domains = append(domains, ds...)
-	}
-	return domains, nil
 }
 
 // resolveApplicationFields turns everything a caller may have named rather

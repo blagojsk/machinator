@@ -51,35 +51,17 @@ func TestDeploysOnTheDashboard(t *testing.T) {
 		}
 	})
 
-	t.Run("an operator's deploy queues one and redirects", func(t *testing.T) {
-		rec := f.post(t, "/applications/"+app.ID+"/deploy", url.Values{}, operator)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("an operator's deploy = %d, want %d; body: %s", rec.Code, http.StatusSeeOther, rec.Body)
-		}
-		rows, err := f.org.ListDeployments(ctx, app.ID, 0)
-		if err != nil {
-			t.Fatalf("ListDeployments: %v", err)
-		}
-		if len(rows) != 1 {
-			t.Fatalf("the deploy left %d rows, want 1", len(rows))
-		}
-		if rows[0].Actor != f.operator.user.Email {
-			t.Errorf("actor = %q, want the signed-in operator's email", rows[0].Actor)
-		}
-	})
-
 	t.Run("the deployment page shows the log, the image set and the host", func(t *testing.T) {
-		rows, err := f.org.ListDeployments(ctx, app.ID, 0)
+		host, err := f.org.HostByName(ctx, f.hostName)
 		if err != nil {
-			t.Fatalf("ListDeployments: %v", err)
+			t.Fatalf("HostByName: %v", err)
 		}
-		if len(rows) == 0 {
-			t.Fatal("nothing to read: the deploy above left no row")
+		rows, err := f.org.AddDeployments(ctx,
+			model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "operator"}, []string{host.ID})
+		if err != nil {
+			t.Fatalf("AddDeployments: %v", err)
 		}
 		id := rows[0].ID
-		// The row above is whatever the dispatch left it as; finishing it by
-		// hand is how this page gets a log and an image set to show without
-		// an agent in the test.
 		if _, err := f.org.FinishDeployment(ctx, id, model.DeploymentSucceeded,
 			"$ docker compose up -d\nstarted\n", "0123456789abcdef", map[string]string{"web": "nginx@sha256:aa"}); err != nil {
 			t.Fatalf("FinishDeployment: %v", err)

@@ -112,6 +112,9 @@ func (s *Service) ReapplyDatabaseStack(ctx context.Context, v Viewer, databaseID
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	org := s.st.Org(db.OrgID)
 	revision, err := org.DatabaseStackRevision(ctx, db.ID)
 	if err != nil {
@@ -221,6 +224,9 @@ func (s *Service) ReapplyTunnel(ctx context.Context, v Viewer, hostID string) er
 	}
 	host, err := s.st.Across().HostAcrossOrganizations(ctx, hostID)
 	if err != nil {
+		return err
+	}
+	if err := refuseAct(); err != nil {
 		return err
 	}
 	if host.ID != hostID || host.TunnelID == "" {

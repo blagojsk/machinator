@@ -228,6 +228,7 @@
 
 <section id="engines">
 <h2>Engines</h2>
+<p class="hint">Engines are no longer sampled: machinator only monitors, and sends an agent no engine to read. What was sampled before stays until it is pruned.</p>
 {{$host := .HostParam}}
 {{$operate := .CanOperate}}
 {{range $i, $e := .Engines}}
@@ -243,7 +244,6 @@
 {{else}}
 <p class="empty">no engine targets</p>
 {{end}}
-{{if .NoticedPostgreSQL}}<p class="hint">This host looks like it runs PostgreSQL. Add a target with a read-only connection URL to collect from it; nothing is collected until you do.</p>{{end}}
 {{if .CanOperate}}
 <form class="engine-form" method="post" action="/hosts/{{.HostParam}}/engines">
 <label>Kind <select name="kind"><option value="postgresql">postgresql</option><option value="nginx">nginx</option></select></label>

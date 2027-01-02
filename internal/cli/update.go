@@ -143,6 +143,9 @@ func runHostUpdate(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if len(rest) != 1 {
 		return usagef(fs.Usage, "host update takes exactly one host id or name")
 	}

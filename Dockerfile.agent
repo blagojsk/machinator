@@ -8,8 +8,8 @@
 #
 # Verified against a real systemd host (an OrbStack Ubuntu machine): with
 # --pid=host and /run/systemd mounted, systemctl finds the private socket at
-# /run/systemd/private and works unmodified — list-units, restart and
-# journalctl all came back correct. Mounting only /run/dbus/system_bus_socket,
+# /run/systemd/private and works unmodified — list-units and
+# journalctl came back correct. Mounting only /run/dbus/system_bus_socket,
 # the more obvious-looking choice, is not enough: sd_booted() also checks for
 # /run/systemd/system, which lives outside that one socket's directory, and
 # without it systemctl refuses everything with "System has not been booted

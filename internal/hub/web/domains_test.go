@@ -26,10 +26,6 @@ func TestDomainsOnTheDashboard(t *testing.T) {
 		t.Fatalf("HostByName(%q): %v", f.hostName, err)
 	}
 
-	// domainForm is a complete, valid submission of the add-domain form: a
-	// host the application runs on and a port, so a subtest that wants to
-	// break exactly one field can start from something that would otherwise
-	// succeed.
 	domainForm := func(name string) url.Values {
 		return url.Values{"domain": {name}, "host": {host.ID}, "port": {"8080"}}
 	}
@@ -56,43 +52,6 @@ func TestDomainsOnTheDashboard(t *testing.T) {
 		}
 	})
 
-	t.Run("a host the application does not run on is refused", func(t *testing.T) {
-		notOnApp, _, err := f.org.AddHost(ctx, "not-on-app")
-		if err != nil {
-			t.Fatalf("AddHost: %v", err)
-		}
-		form := domainForm("elsewhere.example.com")
-		form.Set("host", notOnApp.ID)
-		rec := f.post(t, "/applications/"+app.ID+"/domains", form, operator)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("a domain on a host the application does not run on = %d, want %d; body: %s",
-				rec.Code, http.StatusBadRequest, rec.Body)
-		}
-	})
-
-	t.Run("a port that is not a number is refused", func(t *testing.T) {
-		form := domainForm("bad-port.example.com")
-		form.Set("port", "not-a-number")
-		rec := f.post(t, "/applications/"+app.ID+"/domains", form, operator)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("a non-numeric port = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body)
-		}
-	})
-
-	// The template marks the field required, but the handler cannot trust a
-	// browser: a blank port left port at its Go zero value, which SetDomain
-	// refuses exactly as it would refuse 0 typed by hand -- and that refusal
-	// has to reach the operator as a 400, not the 500 an unmapped Service
-	// error becomes.
-	t.Run("a blank port is refused, not a server error", func(t *testing.T) {
-		form := domainForm("blank-port.example.com")
-		form.Set("port", "")
-		rec := f.post(t, "/applications/"+app.ID+"/domains", form, operator)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("a blank port = %d, want %d; body: %s", rec.Code, http.StatusBadRequest, rec.Body)
-		}
-	})
-
 	t.Run("an application nobody holds is not found", func(t *testing.T) {
 		rec := f.post(t, "/applications/00000000/domains", domainForm("x.example.com"), operator)
 		if rec.Code != http.StatusNotFound {
@@ -101,19 +60,12 @@ func TestDomainsOnTheDashboard(t *testing.T) {
 		}
 	})
 
-	t.Run("an operator's post adds the domain and the page shows it", func(t *testing.T) {
-		rec := f.post(t, "/applications/"+app.ID+"/domains", domainForm("app.example.com"), operator)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("an operator's domain add = %d, want %d; body: %s", rec.Code, http.StatusSeeOther, rec.Body)
+	t.Run("the page shows a stored domain", func(t *testing.T) {
+		if _, err := f.org.SetDomain(ctx, model.Domain{
+			ApplicationID: app.ID, HostID: host.ID, Domain: "app.example.com", Service: app.Name, Port: 8080,
+		}); err != nil {
+			t.Fatalf("SetDomain: %v", err)
 		}
-		domains, err := f.org.Domains(ctx, app.ID)
-		if err != nil {
-			t.Fatalf("Domains: %v", err)
-		}
-		if len(domains) != 1 || domains[0].Domain != "app.example.com" {
-			t.Fatalf("Domains after add = %+v, want one row for app.example.com", domains)
-		}
-
 		body := f.get(t, "/projects", operator).Body.String()
 		for _, want := range []string{"app.example.com", f.hostName, app.Name + ":8080"} {
 			if !strings.Contains(body, want) {
@@ -122,26 +74,6 @@ func TestDomainsOnTheDashboard(t *testing.T) {
 		}
 	})
 
-	t.Run("the remove button removes it", func(t *testing.T) {
-		rec := f.post(t, "/applications/"+app.ID+"/domains/app.example.com/delete", url.Values{}, operator)
-		if rec.Code != http.StatusSeeOther {
-			t.Fatalf("an operator's domain remove = %d, want %d; body: %s", rec.Code, http.StatusSeeOther, rec.Body)
-		}
-		domains, err := f.org.Domains(ctx, app.ID)
-		if err != nil {
-			t.Fatalf("Domains: %v", err)
-		}
-		if len(domains) != 0 {
-			t.Errorf("Domains after remove = %+v, want none", domains)
-		}
-	})
-
-	t.Run("removing a domain nobody holds is not found", func(t *testing.T) {
-		rec := f.post(t, "/applications/"+app.ID+"/domains/no-such.example.com/delete", url.Values{}, operator)
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("removing a domain nobody holds = %d, want %d; body: %s", rec.Code, http.StatusNotFound, rec.Body)
-		}
-	})
 }
 
 // TestHostPageProxy covers the read-only proxy block a host's page grew: off

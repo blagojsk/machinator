@@ -2,61 +2,31 @@ package cli
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
-)
+	"golang.org/x/crypto/ssh"
 
-func TestAgentActUnitsRefused(t *testing.T) {
-	tests := []struct {
-		name    string
-		list    string
-		monitor string
-		want    []string
-	}{
-		{"a glob", "shop*.service", "true", []string{"shop*.service"}},
-		{"not a service", "shop.timer", "true", []string{"shop.timer"}},
-		{"no suffix", "a.service,shop", "true", []string{`"shop"`}},
-		{"an invalid name", "-shop.service", "true", []string{"-shop.service"}},
-		{"without the switch", "shop.service", "", []string{"MACHINATOR_AGENT_ACT_UNITS", "shop.service"}},
-		{"with the switch off", "shop.service", "false", []string{"MACHINATOR_AGENT_ACT_UNITS", "shop.service"}},
-	}
-	for _, tt := range tests {
-		for _, how := range []string{"variable", "flag"} {
-			t.Run(tt.name+"/"+how, func(t *testing.T) {
-				t.Setenv("MACHINATOR_AGENT_MONITOR_ONLY", tt.monitor)
-				args := []string{"agent", "--hub", "http://127.0.0.1:8080", "--token", "t"}
-				if how == "flag" {
-					args = append(args, "--act-units", tt.list)
-				} else {
-					t.Setenv("MACHINATOR_AGENT_ACT_UNITS", tt.list)
-				}
-				code, stdout, stderr := runCLI(t, args...)
-				if code != exitUsage {
-					t.Fatalf("exit %d, want %d; stdout: %s stderr: %s", code, exitUsage, stdout, stderr)
-				}
-				for _, want := range tt.want {
-					if !strings.Contains(stderr, want) {
-						t.Errorf("stderr does not name %q:\n%s", want, stderr)
-					}
-				}
-			})
-		}
-	}
-}
+	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/internal/tunnel"
+)
 
 // commandingHub answers an agent's first report with cmds and collects the results it posts until there is one for
 // each, then ends the agent.
 func commandingHub(t *testing.T, cmds []model.Command, args ...string) (map[string]model.CommandResult,
-	model.Report) {
+	model.Report, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -113,45 +83,107 @@ func commandingHub(t *testing.T, cmds []model.Command, args ...string) (map[stri
 	}
 	cancel()
 	<-done
-	return got, report
+	return got, report, stderr.String()
 }
 
-// TestAgentActUnitsWired proves the flag reaches the agent: the named unit's restart is handed to systemctl, which
-// has no such unit, and another's is refused.
-func TestAgentActUnitsWired(t *testing.T) {
-	got, _ := commandingHub(t, []model.Command{
-		{ID: "named", Kind: model.RestartUnit, Target: "machinator-test-absent.service"},
-		{ID: "other", Kind: model.RestartUnit, Target: "machinator-test-other.service"},
-	}, "--docker", "", "--monitor-only", "--act-units", "machinator-test-absent.service")
-	if res := got["named"]; res.Error == model.ErrTextMonitorOnly {
-		t.Errorf("the named unit was refused: %+v", res)
-	}
-	if res := got["other"]; res.Error != model.ErrTextMonitorOnly {
-		t.Errorf("another unit = %+v, want the monitor-only refusal", res)
-	}
-}
-
-func TestAgentDockerReadOnlyNeedsMonitorOnly(t *testing.T) {
+// TestAgentActsOnNothing starts an agent with each setting that once let it act, and with values those refused: it
+// starts, says which one it ignores, and refuses a restart.
+func TestAgentActsOnNothing(t *testing.T) {
+	const monitor, units = "MACHINATOR_AGENT_MONITOR_ONLY", "MACHINATOR_AGENT_ACT_UNITS"
 	tests := []struct {
-		name    string
-		monitor string
-		args    []string
-		env     string
+		name string
+		env  map[string]string
+		args []string
+		warn []string
 	}{
-		{"variable, switch unset", "", nil, "true"},
-		{"variable, switch off", "false", nil, "true"},
-		{"flag, switch unset", "", []string{"--docker-read-only"}, ""},
+		{"nothing set", nil, nil, nil},
+		{"the switch on", map[string]string{monitor: "true"}, nil, nil},
+		{"the switch empty", map[string]string{monitor: ""}, nil, nil},
+		{"the switch off", map[string]string{monitor: "false"}, nil, []string{monitor}},
+		{"the switch no bool", map[string]string{monitor: "maybe"}, nil, []string{monitor}},
+		{"the flag on", nil, []string{"--monitor-only"}, nil},
+		{"the flag off", nil, []string{"--monitor-only=false"}, []string{monitor}},
+		{"the flag no bool", nil, []string{"--monitor-only=maybe"}, []string{monitor}},
+		{"a unit named", map[string]string{monitor: "true", units: "named.service"}, nil, []string{units}},
+		{"a glob", map[string]string{units: "shop*.service"}, nil, []string{units}},
+		{"the units flag", nil, []string{"--act-units", "named.service"}, []string{units}},
+		{"read-only docker alone", map[string]string{"MACHINATOR_AGENT_DOCKER_READ_ONLY": "true"}, nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("MACHINATOR_AGENT_MONITOR_ONLY", tt.monitor)
-			t.Setenv("MACHINATOR_AGENT_DOCKER_READ_ONLY", tt.env)
-			args := append([]string{"agent", "--hub", "http://127.0.0.1:8080", "--token", "t"}, tt.args...)
-			code, _, stderr := runCLI(t, args...)
-			if code != exitUsage || !strings.Contains(stderr, "MACHINATOR_AGENT_DOCKER_READ_ONLY") {
-				t.Errorf("exit %d, stderr: %s", code, stderr)
+			for name, value := range tt.env {
+				t.Setenv(name, value)
+			}
+			got, _, stderr := commandingHub(t, []model.Command{
+				{ID: "restart", Kind: model.RestartUnit, Target: "named.service"},
+			}, append([]string{"--docker", ""}, tt.args...)...)
+			if res := got["restart"]; res.OK || res.Error != model.ErrTextMonitorOnly {
+				t.Errorf("restart = %+v, want the refusal", res)
+			}
+			for _, name := range []string{monitor, units} {
+				want := 0
+				if slices.Contains(tt.warn, name) {
+					want = 1
+				}
+				if n := strings.Count(stderr, name); n != want {
+					t.Errorf("%s is named %d times, want %d:\n%s", name, n, want, stderr)
+				}
 			}
 		})
+	}
+}
+
+// TestAgentReopensNoRelayTunnel starts an agent over the state an earlier release left for its relay tunnel: the
+// relay hears nothing from it.
+func TestAgentReopensNoRelayTunnel(t *testing.T) {
+	relay, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer relay.Close()
+	dialed := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := relay.Accept()
+			if err != nil {
+				return
+			}
+			conn.Close()
+			select {
+			case dialed <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	state, err := json.Marshal(map[string]any{"spec": model.TunnelSpec{
+		Provider: model.RelayTunnel, Enabled: true, RelayAddress: "127.0.0.1", RelayUser: model.RelayUser,
+		RelaySSHPort: relay.Addr().(*net.TCPAddr).Port, RelaySocket: model.RelaySocketPath("ab12cd34"),
+		PrivateKey: string(pem.EncodeToMemory(block)),
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, tunnel.Dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, tunnel.Dir, tunnel.StateName), state, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commandingHub(t, []model.Command{{ID: "logs", Kind: model.ContainerLogs, Target: "web"}},
+		"--docker", "", "--deploy-root", root)
+	select {
+	case <-dialed:
+		t.Error("the agent dialed the relay when it started")
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -175,7 +207,7 @@ func TestAgentDockerReadOnlyWired(t *testing.T) {
 	go daemon.Serve(listener) //nolint:errcheck // Close below ends it
 	defer daemon.Close()
 
-	got, report := commandingHub(t, []model.Command{{ID: "logs", Kind: model.ContainerLogs, Target: "web"}},
+	got, report, _ := commandingHub(t, []model.Command{{ID: "logs", Kind: model.ContainerLogs, Target: "web"}},
 		"--docker", "d.sock", "--monitor-only", "--docker-read-only")
 	if report.Docker || len(report.Containers) != 0 {
 		t.Errorf("report docker = %v with %d containers", report.Docker, len(report.Containers))

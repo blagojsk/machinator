@@ -37,13 +37,9 @@ func (f *fixture) restartStep() model.RunbookStep {
 // own approve or reject route.
 func (f *fixture) startRun(t *testing.T, runbookID string) model.RunbookRun {
 	t.Helper()
-	actor := model.Principal{
-		OrgID: f.orgID, Token: &model.Token{Name: "claude", Scopes: []model.Scope{model.ScopeRead, model.ScopeAct}},
-		Reach: model.ReachAll(),
-	}
-	run, err := f.svc.StartRunbook(context.Background(), actor, runbookID)
+	run, err := f.org.AddRunbookRun(context.Background(), runbookID, "claude", "")
 	if err != nil {
-		t.Fatalf("StartRunbook: %v", err)
+		t.Fatalf("AddRunbookRun: %v", err)
 	}
 	return run
 }
@@ -107,30 +103,6 @@ func TestRunbooksPage(t *testing.T) {
 	})
 }
 
-// TestPostRunRunbook covers "POST /runbooks/{id}/run": an operator's click
-// redirects and leaves behind a run waiting for a person, since the
-// fixture's only step needs approval.
-func TestPostRunRunbook(t *testing.T) {
-	f := newFixture(t)
-	rb := f.addRunbook(t, "restart-web", f.restartStep())
-
-	rec := f.post(t, "/runbooks/"+rb.ID+"/run", url.Values{}, f.signIn(t, f.operator))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("POST /runbooks/%s/run = %d, want %d; body: %s", rb.ID, rec.Code, http.StatusSeeOther, rec.Body)
-	}
-	if loc := rec.Header().Get("Location"); loc != "/runbooks" {
-		t.Errorf("Location = %q, want /runbooks", loc)
-	}
-
-	runs, err := f.org.ListRunbookRuns(context.Background(), rb.ID, 10)
-	if err != nil {
-		t.Fatalf("ListRunbookRuns: %v", err)
-	}
-	if len(runs) != 1 || runs[0].Status != model.RunPendingApproval || runs[0].ApprovedBy != "" {
-		t.Fatalf("runs = %+v, want one run pending approval", runs)
-	}
-}
-
 // TestApproveRunAsViewerIsForbidden covers requireOperator on the approve
 // route: a viewer is refused outright and the run is left exactly as it was.
 func TestApproveRunAsViewerIsForbidden(t *testing.T) {
@@ -149,27 +121,6 @@ func TestApproveRunAsViewerIsForbidden(t *testing.T) {
 	}
 	if still.Status != model.RunPendingApproval || still.ApprovedBy != "" {
 		t.Errorf("run = %+v, want it still waiting", still)
-	}
-}
-
-// TestApproveRun covers "POST /runbook-runs/{id}/approve" for an operator:
-// the redirect, and the run left carrying who allowed it.
-func TestApproveRun(t *testing.T) {
-	f := newFixture(t)
-	rb := f.addRunbook(t, "restart-web", f.restartStep())
-	run := f.startRun(t, rb.ID)
-
-	rec := f.post(t, "/runbook-runs/"+run.ID+"/approve", url.Values{}, f.signIn(t, f.operator))
-	if rec.Code != http.StatusSeeOther {
-		t.Fatalf("POST /runbook-runs/%s/approve = %d, want %d; body: %s", run.ID, rec.Code, http.StatusSeeOther, rec.Body)
-	}
-
-	approved, err := f.org.RunbookRunByID(context.Background(), run.ID)
-	if err != nil {
-		t.Fatalf("RunbookRunByID: %v", err)
-	}
-	if approved.ApprovedBy != f.operator.user.Email {
-		t.Errorf("approved_by = %q, want %q", approved.ApprovedBy, f.operator.user.Email)
 	}
 }
 

@@ -71,39 +71,3 @@ func TestSetApplicationSettingsRefusesWhatCannotBeRendered(t *testing.T) {
 		})
 	}
 }
-
-func TestDeployCarriesTheApplicationSettings(t *testing.T) {
-	f := newFixture(t)
-	host := f.online(t, "web-1")
-	tf := newTaskFixtureOn(t, f, host)
-	ctx := context.Background()
-
-	settings := model.RuntimeSettings{Services: map[string]model.ServiceSettings{
-		"web": {Restart: model.RestartAlways, CPUs: 0.5},
-	}}
-	if _, err := tf.SetApplicationSettings(ctx, tf.principal("claude"), tf.app, settings); err != nil {
-		t.Fatalf("SetApplicationSettings: %v", err)
-	}
-	f.events.take()
-
-	app, err := f.org.ApplicationByID(ctx, tf.app.ID)
-	if err != nil {
-		t.Fatalf("ApplicationByID: %v", err)
-	}
-
-	specs := make(chan *model.DeploySpec, 2)
-	fakeAgent(t, f, host.ID, func(cmd model.Command) model.CommandResult {
-		specs <- cmd.Deploy
-		return model.CommandResult{ID: cmd.ID, OK: true, Output: "up\n", Commit: "deadbeef"}
-	})
-	if _, err := tf.Deploy(ctx, tf.principal("claude"), app, "", ""); err != nil {
-		t.Fatalf("Deploy: %v", err)
-	}
-	spec := <-specs
-	if spec == nil {
-		t.Fatal("the deploy command carried no spec")
-	}
-	if got := spec.Settings.Services["web"]; got.Restart != model.RestartAlways || got.CPUs != 0.5 {
-		t.Errorf("spec settings = %+v, want the application's own", spec.Settings)
-	}
-}

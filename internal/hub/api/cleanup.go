@@ -40,10 +40,7 @@ func (a *api) createCleanupSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req cleanupRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	sched := model.CleanupSchedule{
 		Kinds:        pruneKindsOf(req.Kinds),
 		EveryHours:   req.EveryHours,
@@ -104,18 +101,8 @@ func (a *api) runCleanup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req cleanupRunRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	kinds := pruneKindsOf(req.Kinds)
-	// Validated here, before Service ever queues anything: an unknown kind or
-	// an empty list is a mistake in the request body, not something a command
-	// timeout or an unreachable host should be confused for.
-	if _, err := model.PruneTarget(kinds); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
 	result, err := a.svc.RunCleanup(r.Context(), principalFrom(r.Context()), host, kinds)
 	if err != nil {
 		a.writeServiceError(w, err)

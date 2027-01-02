@@ -83,6 +83,9 @@ func (s *Service) CreateRunbook(ctx context.Context, p model.Principal, r model.
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.Runbook{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.Runbook{}, err
+	}
 	r.CreatedBy = p.Actor()
 	created, err := s.org(p).AddRunbook(ctx, r)
 	if err != nil {
@@ -103,6 +106,9 @@ func (s *Service) UpdateRunbook(ctx context.Context, p model.Principal, idOrName
 	}
 	existing, err := s.ResolveRunbook(ctx, p, idOrName)
 	if err != nil {
+		return model.Runbook{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.Runbook{}, err
 	}
 	r.ID = existing.ID
@@ -188,6 +194,9 @@ func (s *Service) StartRunbook(ctx context.Context, p model.Principal, idOrName 
 	if err := s.checkStepReach(ctx, p, runbook); err != nil {
 		return model.RunbookRun{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.RunbookRun{}, err
+	}
 	// Validated again on the way out: a row written by an older build, or
 	// edited in the database by hand, is refused before a step reaches a
 	// host rather than after.
@@ -231,6 +240,9 @@ func (s *Service) ApproveRun(ctx context.Context, p model.Principal, id string) 
 		return model.RunbookRun{}, err
 	}
 	if err := s.checkStepReach(ctx, p, runbook); err != nil {
+		return model.RunbookRun{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.RunbookRun{}, err
 	}
 	approved, err := s.org(p).ApproveRunbookRun(ctx, run.ID, p.Actor())
@@ -539,60 +551,6 @@ func (s *Service) finishRunbookRun(ctx context.Context, run model.RunbookRun, ru
 	})
 	s.publishWork(run.OrgID, WorkRunbookRun, run.ID, string(status), true)
 }
-
-// dispatchRunbookRuns picks up the runs no request handed over: one approved
-// through the management CLI, which writes to the database and has no command
-// channel of its own, and one an approval left behind while the hub was down.
-func (s *Service) dispatchRunbookRuns(ctx context.Context) {
-	approved, err := s.st.Across().ApprovedRunbookRunsAcrossOrganizations(ctx)
-	if err != nil {
-		s.log.Error("hub: list approved runbook runs", "error", err)
-		return
-	}
-	for _, run := range approved {
-		s.startRunbookRun(ctx, run)
-	}
-}
-
-// failRunningRunbookRuns ends every run left running when this hub started.
-// A run is carried out by one hub's goroutine and nothing else: the goroutine
-// went with the process, so the run did not finish and nothing is coming to
-// finish it. Unlike a deployment, whose reaper waits out the deploy timeout
-// first, this runs once at startup -- a hub in flight is the only thing that
-// legitimately holds a running row, so the sweep assumes one hub per database
-// for runbooks and says so in the ai-operations spec.
-func (s *Service) failRunningRunbookRuns(ctx context.Context) {
-	// The store answers in bounded batches, and every row this loop reads is
-	// one it then finishes, so asking again until nothing comes back leaves
-	// none behind however many a stopped hub was carrying out. A run whose
-	// plan cannot be read is finished anyway rather than skipped: skipping it
-	// would be the one way this loop could ask for the same row for ever.
-	for range maxRunbookSweeps {
-		running, err := s.st.Across().RunningRunbookRunsAcrossOrganizations(ctx)
-		if err != nil {
-			s.log.Error("hub: list running runbook runs", "error", err)
-			return
-		}
-		if len(running) == 0 {
-			return
-		}
-		for _, run := range running {
-			runbook, err := s.st.Org(run.OrgID).RunbookByID(ctx, run.RunbookID)
-			if err != nil {
-				s.log.Error("hub: runbook of run", "run", run.ID, "error", err)
-			}
-			s.finishRunbookRun(ctx, run, runbook, model.RunFailed,
-				fmt.Sprintf("step %d: the hub stopped while this run was in flight", run.CurrentStep+1))
-		}
-	}
-	s.log.Warn("hub: runs left running after the startup sweep gave up", "sweeps", maxRunbookSweeps)
-}
-
-// maxRunbookSweeps bounds the startup sweep's own loop. A row it finishes
-// never comes back, so this is only ever reached if the store keeps handing
-// back rows nothing can finish -- at which point looping for ever would be
-// the worse of the two failures.
-const maxRunbookSweeps = 50
 
 // runPrincipal is what a run's steps are carried out as: the run's own
 // organization, and the person who approved it as the actor of every event

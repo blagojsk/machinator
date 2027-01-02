@@ -36,6 +36,11 @@ func TestDatabaseScheduleAndStorageTargetTools(t *testing.T) {
 	}
 	otherDB := f.addDatabase(t, neighbour, otherProject, otherEnv, otherHost, "theirdb")
 	otherTarget := f.addStorageTarget(t, neighbour, "theirs")
+	if _, err := f.org.SetBackupSchedule(ctx, model.BackupSchedule{
+		DatabaseID: db.ID, EveryHours: 12, Keep: 2, TargetID: target.ID,
+	}); err != nil {
+		t.Fatalf("SetBackupSchedule: %v", err)
+	}
 	cs := f.actorServer(t)
 
 	const accessSecret = "brand-new-secret-access-key"
@@ -59,56 +64,16 @@ func TestDatabaseScheduleAndStorageTargetTools(t *testing.T) {
 			wantErr: "not found: database",
 		},
 		{
-			name: "get_backup_schedule before there is one", tool: "get_backup_schedule",
-			args: dbArgs(project, env, db), wantErr: "not found",
-		},
-		{
-			name: "set_backup_schedule", tool: "set_backup_schedule", events: 1,
-			args: map[string]any{"project": project.ID, "environment": env.ID, "database": db.ID,
-				"every_hours": 6, "keep": 4, "target": "offsite", "at_minute": 15},
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				var got model.BackupSchedule
-				decode(t, res, &got)
-				if got.EveryHours != 6 || got.Keep != 4 || got.AtMinute != 15 || got.TargetID != target.ID {
-					t.Errorf("schedule = %+v", got)
-				}
-			},
-		},
-		{
-			name: "set_backup_schedule again leaves one schedule", tool: "set_backup_schedule", events: 1,
-			args: map[string]any{"project": project.ID, "environment": env.ID, "database": db.ID,
-				"every_hours": 12, "keep": 2, "target": target.ID},
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				var got model.BackupSchedule
-				decode(t, res, &got)
-				if got.EveryHours != 12 || got.AtMinute != 0 {
-					t.Errorf("schedule = %+v, want the second call's, replaced whole", got)
-				}
-			},
-		},
-		{
 			name: "get_backup_schedule", tool: "get_backup_schedule", args: dbArgs(project, env, db),
 			check: func(t *testing.T, res *mcp.CallToolResult) {
 				var got model.BackupSchedule
 				decode(t, res, &got)
 				if got.EveryHours != 12 {
-					t.Errorf("schedule = %+v, want the replaced one", got)
+					t.Errorf("schedule = %+v, want the stored one", got)
 				}
 				f.sameAsRoute(t, res,
 					"/api/projects/"+project.ID+"/environments/"+env.ID+"/databases/"+db.ID+"/schedule")
 			},
-		},
-		{
-			name: "set_backup_schedule refuses a target of another organization", tool: "set_backup_schedule",
-			args: map[string]any{"project": project.ID, "environment": env.ID, "database": db.ID,
-				"every_hours": 6, "keep": 4, "target": otherTarget.ID},
-			wantErr: "not found",
-		},
-		{
-			name: "set_backup_schedule refuses an interval the route refuses", tool: "set_backup_schedule",
-			args: map[string]any{"project": project.ID, "environment": env.ID, "database": db.ID,
-				"every_hours": 0, "keep": 4, "target": "offsite"},
-			wantErr: "every",
 		},
 		{
 			name: "delete_storage_target is refused while a schedule names it", tool: "delete_storage_target",
@@ -180,8 +145,10 @@ func TestDatabaseScheduleAndStorageTargetTools(t *testing.T) {
 
 	t.Run("delete_storage_target is refused while a backup names it", func(t *testing.T) {
 		backedUp := f.addStorageTarget(t, actor, "backed-up")
-		if _, err := f.svc.BackupDatabase(ctx, actor, db, backedUp.ID, ""); err != nil {
-			t.Fatalf("BackupDatabase: %v", err)
+		if _, err := f.org.AddBackup(ctx, model.Backup{
+			DatabaseID: db.ID, TargetID: backedUp.ID, Key: "k", Actor: "actor",
+		}); err != nil {
+			t.Fatalf("AddBackup: %v", err)
 		}
 		f.runToolCases(t, cs, "actor", []toolCase{
 			{name: "refused", tool: "delete_storage_target", args: map[string]any{"target": "backed-up"},

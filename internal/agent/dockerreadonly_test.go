@@ -58,7 +58,7 @@ func TestDockerWithoutTheProxyHeader(t *testing.T) {
 		var dialer net.Dialer
 		return dialer.DialContext(ctx, "tcp", strings.TrimPrefix(srv.URL, "http://"))
 	}).RequireReadOnlyProxy("/run/the.sock", slog.New(slog.NewTextHandler(&log, nil)))
-	c := Collectors{Host: fakeHost{}, Docker: readOnlyDocker{docker}, Streams: discardStreams{}, MonitorOnly: true}
+	c := Collectors{Host: fakeHost{}, Docker: readOnlyDocker{docker}, Streams: discardStreams{}}
 
 	for i := range 3 {
 		rep := BuildReport(context.Background(), "v", c, slog.New(slog.NewTextHandler(io.Discard, nil)))

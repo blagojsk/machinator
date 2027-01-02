@@ -22,11 +22,6 @@ import (
 // is the whole of the distinction from the arbitrary-command endpoint
 // machinator does not have and will not grow.
 
-// taskInterval is how often the hub looks for tasks that are due. It matches
-// the shortest schedule a task may carry, so "every 1m" means what it says
-// and nothing coarser is ever late by more than a tick.
-const taskInterval = time.Minute
-
 // taskTimeout bounds one run of a task. It is longer than the agent's own
 // bound on the same command, so the hub is still waiting when the agent gives
 // up and records why -- exactly as a deploy's two bounds are arranged.
@@ -98,6 +93,9 @@ func (s *Service) AddApplicationTask(ctx context.Context, p model.Principal, app
 	if err := mayOperate(p, app.ProjectID); err != nil {
 		return model.ApplicationTask{}, err
 	}
+	if err := refuseAct(); err != nil {
+		return model.ApplicationTask{}, err
+	}
 	task.ApplicationID = app.ID
 	if err := task.Validate(); err != nil {
 		return model.ApplicationTask{}, err
@@ -136,6 +134,9 @@ func (s *Service) DeleteApplicationTask(ctx context.Context, p model.Principal, 
 func (s *Service) RunApplicationTask(ctx context.Context, p model.Principal, app model.Application,
 	task model.ApplicationTask) (model.CommandResult, error) {
 	if err := mayOperate(p, app.ProjectID); err != nil {
+		return model.CommandResult{}, err
+	}
+	if err := refuseAct(); err != nil {
 		return model.CommandResult{}, err
 	}
 	return s.runTask(ctx, app, task, p.Actor())
@@ -247,68 +248,6 @@ func (s *Service) finishTask(ctx context.Context, org *store.OrgStore, host mode
 		Actor:    actor,
 	})
 }
-
-// runDueTasks sweeps every organization's enabled tasks and starts the ones
-// that are due. Each runs on a goroutine of its own with a context detached
-// from the ticker's: a task may take minutes, and the sweep that found it must
-// not be the thing waiting for it.
-//
-// The claim is what keeps the next minute's sweep from starting the same task
-// again: it moves last_run_at forward only while it is still the value this
-// sweep read.
-func (s *Service) runDueTasks(ctx context.Context) {
-	tasks, err := s.st.Across().EnabledApplicationTasksAcrossOrganizations(ctx)
-	if err != nil {
-		s.log.Error("hub: list tasks", "error", err)
-		return
-	}
-	now := s.now()
-	for _, task := range tasks {
-		schedule, err := model.ParseSchedule(task.Schedule)
-		if err != nil {
-			s.log.Error("hub: task schedule", "task", task.ID, "error", err)
-			continue
-		}
-		if !schedule.Due(now, task.TaskBase()) {
-			continue
-		}
-		s.startTask(ctx, task, now)
-	}
-}
-
-// startTask claims one due task and runs it, detached from the sweep.
-func (s *Service) startTask(ctx context.Context, task model.ApplicationTask, now time.Time) {
-	org := s.st.Org(task.OrgID)
-	claimed, err := org.ClaimApplicationTask(ctx, task.ID, task.LastRunAt, now)
-	if errors.Is(err, store.ErrNotFound) {
-		return // another sweep took it, or it was disabled or removed since
-	}
-	if err != nil {
-		s.log.Error("hub: claim task", "task", task.ID, "error", err)
-		return
-	}
-	app, err := org.ApplicationByID(ctx, claimed.ApplicationID)
-	if err != nil {
-		s.log.Error("hub: task application", "task", claimed.ID, "error", err)
-		return
-	}
-	runCtx := context.WithoutCancel(ctx)
-	go func() {
-		one, cancel := context.WithTimeout(runCtx, taskTimeout+taskGrace)
-		defer cancel()
-		if _, err := s.runTask(one, app, claimed, ""); err != nil {
-			// Nowhere to run it and nothing to record on the host: the run
-			// did not happen, and the log is where a scheduler's own failure
-			// belongs -- an event would say a task ran when none did.
-			s.log.Warn("hub: scheduled task", "task", claimed.ID, "application", app.Name, "error", err)
-		}
-	}()
-}
-
-// taskGrace is how much longer than the command wait a task's own context
-// lives, so the wait times out and records why rather than being cancelled
-// underneath and recording nothing. It is deployGrace's twin.
-const taskGrace = 30 * time.Second
 
 // trimOutput bounds what a task's last run keeps of its output: at most maxTaskOutput bytes, cut on a rune boundary
 // with a mark where it cut, with NUL bytes dropped and invalid UTF-8 replaced, as the column is text.

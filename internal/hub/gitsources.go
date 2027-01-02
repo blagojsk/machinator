@@ -238,6 +238,9 @@ func (e pushEvent) files() ([]string, bool) {
 // ordinary case and not an error.
 func (s *Service) GitHubHookDeploy(ctx context.Context, sourceID, event, signature string,
 	body []byte) ([]model.Deployment, error) {
+	if err := refuseAct(); err != nil {
+		return nil, err
+	}
 	src, err := s.st.Across().GitSourceAcrossOrganizations(ctx, sourceID)
 	if err != nil {
 		return nil, err

@@ -4,11 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,7 +33,6 @@ import (
 	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/hub/tunnel"
 	"github.com/blagojsk/machinator/internal/hub/uptime"
 	"github.com/blagojsk/machinator/internal/hub/web"
 	"github.com/blagojsk/machinator/internal/model"
@@ -121,10 +116,6 @@ func postFormWithSession(t *testing.T, target string, form url.Values, session *
 	}
 	return resp.StatusCode, string(body)
 }
-
-// terminalIDPattern finds a terminal's id in the page that opened it: it is in
-// the form's action, which is the only place the session is named.
-var terminalIDPattern = regexp.MustCompile(`/ui/terminals/([0-9a-f]+)/input`)
 
 // fakeHost is agent.HostCollector: a fixed HostInfo and a Sample whose disk
 // figures a test can move. The mutex is not decoration -- the agent's
@@ -443,47 +434,6 @@ func (fakeDocker) Prune(_ context.Context, kinds []model.PruneKind) []model.Prun
 	return out
 }
 
-// fakeTerminal is agent.TerminalOpener: the shell every other test of this
-// path fakes with `cat`. It prints a prompt, echoes whatever is typed into it
-// the way a pty's own echo does, and ends when the hub ends the session --
-// which is what a real `script -qfc /bin/sh` looks like from the hub's side,
-// without needing util-linux on whatever is running the suite.
-type fakeTerminal struct {
-	mu        sync.Mutex
-	container string
-	opened    bool
-}
-
-// Open writes the prompt, then copies its input to its output until the hub
-// ends the session and the input channel closes with it.
-func (f *fakeTerminal) Open(ctx context.Context, container string, _, _ int, in io.Reader, out io.Writer) error {
-	f.mu.Lock()
-	f.container = container
-	f.opened = true
-	f.mu.Unlock()
-	if _, err := out.Write([]byte("e2e-shell $ ")); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := io.Copy(out, in)
-		done <- err
-	}()
-	select {
-	case <-ctx.Done():
-		return nil
-	case err := <-done:
-		return err
-	}
-}
-
-// wasOpened reports whether a shell was asked for, and in which container.
-func (f *fakeTerminal) wasOpened() (bool, string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.opened, f.container
-}
-
 // fakeDeployer is agent.DeployExecutor: it records the spec the hub sent and
 // answers with whatever the test has set, so the end-to-end path under test
 // is the hub's -- queue, command, result, row, event -- and not git's.
@@ -539,119 +489,11 @@ func (f *fakeDeployer) RemoveApplication(_ context.Context, spec model.DeploySpe
 	return "$ docker compose -p " + spec.ApplicationName + " down --volumes --remove-orphans\n", nil
 }
 
-// removals returns copies of every spec a remove_application was handed.
-func (f *fakeDeployer) removals() []model.DeploySpec {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]model.DeploySpec(nil), f.removedApps...)
-}
-
 func (f *fakeDeployer) RunTask(_ context.Context, spec model.TaskSpec) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tasks = append(f.tasks, spec)
 	return "ran " + strings.Join(spec.Argv, " ") + "\n", nil
-}
-
-// taskSpecs is what the agent was asked to run, copied under the lock so a
-// test reads it while the agent is still running.
-func (f *fakeDeployer) taskSpecs() []model.TaskSpec {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]model.TaskSpec(nil), f.tasks...)
-}
-
-// next moves what the fake will report for the deploys after this one, the
-// way a second commit would.
-func (f *fakeDeployer) next(commit string, images map[string]string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.commit, f.images = commit, images
-}
-
-// fakeProxy is agent.ProxyConfigurer: it records the whole route set the hub
-// sent and answers with a canned log and hash, so the assertions can read
-// what a real Caddyfile would have been rendered from.
-type fakeProxy struct {
-	mu    sync.Mutex
-	specs []model.ProxySpec
-}
-
-func (f *fakeProxy) Configure(_ context.Context, spec model.ProxySpec) (string, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.specs = append(f.specs, spec)
-	return "$ docker run machinator-proxy\nstarted\n", "e2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee2ee", nil
-}
-
-// fakeTunnel is agent.TunnelConfigurer: it records every tunnel and every key
-// set the hub sent, so the assertions can read what a real cloudflared
-// container or authorized_keys file would have been built from. Nothing here
-// dials a relay.
-type fakeTunnel struct {
-	mu      sync.Mutex
-	tunnels []model.TunnelSpec
-	relays  []model.RelaySpec
-}
-
-func (f *fakeTunnel) Configure(_ context.Context, spec model.TunnelSpec) (string, int, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.tunnels = append(f.tunnels, spec)
-	return "$ docker run machinator-tunnel\nstarted\n", model.StackRevisionEnvFile, nil
-}
-
-func (f *fakeTunnel) ConfigureRelay(_ context.Context, spec model.RelaySpec) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.relays = append(f.relays, spec)
-	return "# wrote authorized_keys\n", nil
-}
-
-// latest is the newest route set the hub sent, and whether one has arrived.
-// fakeEngines is agent.EnginesCollector: it holds the configuration it was sent and reads every nginx target it
-// holds as answering with the same fixed counters.
-type fakeEngines struct {
-	mu   sync.Mutex
-	spec model.EnginesSpec
-}
-
-func (f *fakeEngines) Configure(spec model.EnginesSpec) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.spec = spec
-}
-
-func (f *fakeEngines) Revision() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.spec.Revision
-}
-
-func (f *fakeEngines) Collect(context.Context) []model.EngineSample {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []model.EngineSample
-	for _, t := range f.spec.Targets {
-		out = append(out, model.EngineSample{TargetID: t.ID, Kind: t.Kind, At: time.Now().UTC(), Present: true,
-			Nginx: &model.NginxSample{ActiveConnections: 5, Requests: 42}})
-	}
-	return out
-}
-
-func (f *fakeEngines) targets() []model.EngineTargetSpec {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]model.EngineTargetSpec(nil), f.spec.Targets...)
-}
-
-func (f *fakeProxy) latest() (model.ProxySpec, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.specs) == 0 {
-		return model.ProxySpec{}, false
-	}
-	return f.specs[len(f.specs)-1], true
 }
 
 // sent returns copies of every spec the fake was handed, deploys first.
@@ -661,135 +503,6 @@ func (f *fakeDeployer) sent() (deploys, rollbacks []model.DeploySpec) {
 	deploys = append(deploys, f.deploys...)
 	rollbacks = append(rollbacks, f.rollbacks...)
 	return deploys, rollbacks
-}
-
-// fakeGitHub is GitHub for the preview steps: the installation token exchange, the open pull request listing and the
-// single read of one. What it lists is the test's to change while the hub polls it.
-type fakeGitHub struct {
-	mu sync.Mutex
-	// open is the listing, as the JSON objects of pull requests; single is what a read of one number answers.
-	open   []string
-	single map[int]string
-	// tokens counts the token exchanges: a poll mints one per source per cycle.
-	tokens int
-}
-
-func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	switch {
-	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/access_tokens"):
-		g.tokens++
-		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"token":"ghs_e2e_installation_token"}`))
-	case r.URL.Path == "/repos/acme/shop/pulls":
-		if r.URL.Query().Get("page") != "" && r.URL.Query().Get("page") != "1" {
-			_, _ = w.Write([]byte("[]"))
-			return
-		}
-		_, _ = w.Write([]byte("[" + strings.Join(g.open, ",") + "]"))
-	case strings.HasPrefix(r.URL.Path, "/repos/acme/shop/pulls/"):
-		n, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/repos/acme/shop/pulls/"))
-		body, ok := g.single[n]
-		if !ok {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write([]byte(body))
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-func (g *fakeGitHub) set(open []string, single map[int]string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.open, g.single = open, single
-}
-
-// pullObject is a pull request as GitHub sends it, from a branch of acme/shop itself.
-func pullObject(number int, state, branch, commit string) string {
-	return fmt.Sprintf(`{"number":%d,"state":%q,"head":{"ref":%q,"sha":%q,"repo":{"full_name":"acme/shop"}},`+
-		`"base":{"ref":"main","repo":{"full_name":"acme/shop"}}}`, number, state, branch, commit)
-}
-
-func mustJSON(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	return b
-}
-
-// postGitHubEvent posts a webhook the way GitHub does: the event's name in a header and the body signed.
-func postGitHubEvent(t *testing.T, target, event, secret string, body []byte) (int, []byte) {
-	t.Helper()
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write(body)
-	req, err := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("NewRequest(POST %s): %v", target, err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-GitHub-Event", event)
-	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("POST %s: %v", target, err)
-	}
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read the answer of %s: %v", target, err)
-	}
-	return resp.StatusCode, got
-}
-
-// fakeBackuper is agent.BackupExecutor: it records the spec it was handed and
-// answers as a host with a dump behind it would. Nothing here runs Docker or
-// reaches an object store -- what is under test is the whole path from an
-// HTTP request through the hub, the command channel and back into the row.
-type fakeBackuper struct {
-	mu       sync.Mutex
-	backups  []model.BackupSpec
-	restores []model.BackupSpec
-	// failRestore, when set, is the text a restore fails with, and leakLog, when set, is a line every backup log
-	// carries: the second is how a test shows it would notice a password in a log.
-	failRestore string
-	leakLog     string
-}
-
-// backupSize is what the fake reports having written, so the row's own
-// size_bytes has something exact to be checked against.
-const backupSize int64 = 4096
-
-func (f *fakeBackuper) Backup(_ context.Context, spec model.BackupSpec) (string, int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.backups = append(f.backups, spec)
-	return "$ docker exec ... pg_dump\n# wrote " + spec.Key + "\n" + f.leakLog, backupSize, nil
-}
-
-func (f *fakeBackuper) Restore(_ context.Context, spec model.BackupSpec) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.restores = append(f.restores, spec)
-	if f.failRestore != "" {
-		return "$ docker run ...\n", errors.New(f.failRestore)
-	}
-	return "$ docker run ...\n# the restored copy answered\n", nil
-}
-
-func (f *fakeBackuper) Save(context.Context, model.BackupSpec) (string, error) { return "OK\n", nil }
-
-// sent returns copies of every spec the fake was handed, backups first.
-func (f *fakeBackuper) sent() (backups, restores []model.BackupSpec) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	backups = append(backups, f.backups...)
-	restores = append(restores, f.restores...)
-	return backups, restores
 }
 
 // webhookRecorder stands in for Slack, Discord or ntfy: it decodes every
@@ -861,30 +574,6 @@ func doRequest(t *testing.T, method, url, token string, body []byte) (int, []byt
 	return resp.StatusCode, got
 }
 
-// postSigned is doRequest for the one endpoint that carries no bearer token:
-// a deploy webhook, whose credential is the signature over its own body.
-func postSigned(t *testing.T, url, signature string, body []byte) (int, []byte) {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		t.Fatalf("NewRequest(POST %s): %v", url, err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if signature != "" {
-		req.Header.Set("X-Hub-Signature-256", signature)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("POST %s: %v", url, err)
-	}
-	defer resp.Body.Close()
-	got, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body from POST %s: %v", url, err)
-	}
-	return resp.StatusCode, got
-}
-
 // signIn drives the dashboard's own sign-in form -- POST /login with the
 // email and password fields it reads -- and returns the session cookie it
 // sets, the way a browser would carry it into the next request.
@@ -936,120 +625,6 @@ func pollUntil[T any](t *testing.T, url, token string, timeout time.Duration, co
 	t.Fatalf("timed out polling %s; last body = %s", url, lastBody)
 	var zero T
 	return zero
-}
-
-// waitForProxySpec waits until the agent has been sent at least n route
-// sets and returns the newest. Configuring a proxy runs on a goroutine the
-// request that asked for it does not wait on, so this is the deadline every
-// assertion about one goes through.
-func waitForProxySpec(t *testing.T, p *fakeProxy, n int, timeout time.Duration) model.ProxySpec {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		p.mu.Lock()
-		count := len(p.specs)
-		p.mu.Unlock()
-		if count >= n {
-			spec, _ := p.latest()
-			return spec
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("the agent was sent fewer than %d route sets inside %s", n, timeout)
-	return model.ProxySpec{}
-}
-
-// waitForTunnelSpec waits until the agent has been sent at least n tunnels and
-// returns the newest. Configuring a tunnel runs on a goroutine the request
-// that asked for it does not wait on, exactly as a proxy's does.
-func waitForTunnelSpec(t *testing.T, f *fakeTunnel, n int, timeout time.Duration) model.TunnelSpec {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		f.mu.Lock()
-		count := len(f.tunnels)
-		var newest model.TunnelSpec
-		if count > 0 {
-			newest = f.tunnels[count-1]
-		}
-		f.mu.Unlock()
-		if count >= n {
-			return newest
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("the agent was sent fewer than %d tunnel(s) inside %s", n, timeout)
-	return model.TunnelSpec{}
-}
-
-// fakeTunnelProvider is hub/tunnel.Provider: the Cloudflare account the hub
-// would have created a tunnel in, recorded rather than reached. Nothing in
-// this test talks to Cloudflare, which is also why the tunnels spec and the
-// change verify-cloudflare-tunnel say the provider is unverified against a
-// real account.
-type fakeTunnelProvider struct {
-	mu       sync.Mutex
-	names    []string
-	ingress  [][]tunnel.Ingress
-	dns      [][]string
-	deleted  []string
-	dnsGone  [][]string
-	tunnelID string
-	token    string
-}
-
-func newFakeTunnelProvider() *fakeTunnelProvider {
-	return &fakeTunnelProvider{tunnelID: "cf-tunnel-e2e", token: "cf-connector-token"}
-}
-
-func (f *fakeTunnelProvider) CreateTunnel(_ context.Context, name string) (tunnel.Tunnel, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.names = append(f.names, name)
-	return tunnel.Tunnel{ID: f.tunnelID, Name: name, Token: f.token}, nil
-}
-
-func (f *fakeTunnelProvider) TunnelToken(context.Context, string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.token, nil
-}
-
-func (f *fakeTunnelProvider) SetIngress(_ context.Context, _ string, rules []tunnel.Ingress) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ingress = append(f.ingress, rules)
-	return nil
-}
-
-func (f *fakeTunnelProvider) SetDNS(_ context.Context, _ string, hostnames []string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.dns = append(f.dns, hostnames)
-	return nil
-}
-
-func (f *fakeTunnelProvider) DeleteDNS(_ context.Context, hostnames []string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.dnsGone = append(f.dnsGone, hostnames)
-	return nil
-}
-
-func (f *fakeTunnelProvider) DeleteTunnel(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deleted = append(f.deleted, id)
-	return nil
-}
-
-// calls is what this provider was asked for, copied under the lock.
-func (f *fakeTunnelProvider) calls() (names, deleted []string, ingress [][]tunnel.Ingress, dns, dnsGone [][]string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.names...), append([]string(nil), f.deleted...),
-		append([][]tunnel.Ingress(nil), f.ingress...),
-		append([][]string(nil), f.dns...), append([][]string(nil), f.dnsGone...)
 }
 
 // waitForWebhook blocks until the recorder holds at least n payloads or
@@ -1140,13 +715,12 @@ func mustToken(t *testing.T, org *store.OrgStore, name string, scopes ...model.S
 // behind one mux and one httptest server -- and a real agent.Run against it
 // with fake collectors, then drives the numbered scenario from the task
 // through real HTTP: a report brings a host online, a unit failing opens an
-// alert and rings the webhook, a restart issued through the API reaches the
-// fake and leaves an action event, recovery resolves the alert, logs and
+// alert and rings the webhook, a restart asked for through the API is
+// refused and never reaches the fake, recovery resolves the alert, logs and
 // disk thresholds round out the API surface, a check is created and probed
 // once, an MCP client lists tools and is refused an action without the act
 // scope, the dashboard answers behind a session sign-in, a second
-// organization never sees the first's host, cloud provisioning against a
-// fake provider creates a host and then removes it again, and a second host
+// organization never sees the first's host, and a second host
 // reached over SSH instead of the agent lands in the same ingest as the first.
 func TestEndToEnd(t *testing.T) {
 	// EnsureDefaultWebhookChannel creates its channel in store.DefaultOrgID
@@ -1178,28 +752,12 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("alert.NewMailer: %v", err)
 	}
-	cloudProvider := newFakeCloudProvider()
-	tunnelProvider := newFakeTunnelProvider()
-	fakeGH := &fakeGitHub{single: map[int]string{}}
-	githubServer := httptest.NewServer(http.HandlerFunc(fakeGH.serve))
-	t.Cleanup(githubServer.Close)
 	svc := hub.New(st, hub.Config{
-		GitHubAPIBase:   githubServer.URL,
-		PreviewInterval: 200 * time.Millisecond,
-		OfflineAfter:    2 * time.Second,
-		CommandTimeout:  5 * time.Second,
-		LogsTimeout:     5 * time.Second,
-		// A placeholder: step 16's fake provider never dials it, and the
-		// cloud-init it would reach a real agent with is exercised directly
-		// by internal/hub's own provisioning tests.
-		PublicURL: "https://hub.e2e.test",
-		Mailer:    mailer,
-		CloudProviders: func(model.CloudProvider, string) (cloud.Provider, error) {
-			return cloudProvider, nil
-		},
-		TunnelProviders: func(model.TunnelProvider, model.TunnelCredentialConfig) (tunnel.Provider, error) {
-			return tunnelProvider, nil
-		},
+		OfflineAfter:   2 * time.Second,
+		CommandTimeout: 5 * time.Second,
+		LogsTimeout:    5 * time.Second,
+		PublicURL:      "https://hub.e2e.test",
+		Mailer:         mailer,
 	}, notifier)
 	// ReloadEvery is shrunk well below its 30s default so the checker picks
 	// up the check step 7 creates without that step waiting on the default
@@ -1255,11 +813,6 @@ func TestEndToEnd(t *testing.T) {
 	fakeH := newFakeHost()
 	fakeS := newFakeSystemd()
 	fakeD := newFakeDeployer()
-	fakeP := &fakeProxy{}
-	fakeT := &fakeTunnel{}
-	fakeTerm := &fakeTerminal{}
-	fakeB := &fakeBackuper{}
-	fakeE := &fakeEngines{}
 	var dbDown, webUnhealthy, extras atomic.Bool
 
 	agentCtx, agentCancel := context.WithCancel(context.Background())
@@ -1271,9 +824,8 @@ func TestEndToEnd(t *testing.T) {
 			Interval: 50 * time.Millisecond,
 			Version:  "agent-e2e",
 		}, agent.Collectors{
-			Host: fakeH, Systemd: fakeS, Deploy: fakeD, Proxy: fakeP,
+			Host: fakeH, Systemd: fakeS, Deploy: fakeD,
 			Docker: fakeDocker{dbDown: &dbDown, webUnhealthy: &webUnhealthy, extras: &extras},
-			Tunnel: fakeT, Terminal: fakeTerm, Backup: fakeB, Engines: fakeE,
 		})
 	}()
 	t.Cleanup(func() {
@@ -1324,27 +876,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("payloads[0].Text = %q, want it to contain %q", payloads[0].Text, "[CRITICAL]")
 	}
 
-	// 3. Restart nginx.service through the API with the act token: 200, ok,
-	// the fake's output, and an action event naming the token.
+	// 3. A restart is refused over the API and a log is read from the same unit: the agent is asked for the one only.
 	status, body := doRequest(t, http.MethodPost,
 		server.URL+"/api/hosts/"+host.Name+"/units/nginx.service/restart", actToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("restart status = %d, body = %s", status, body)
-	}
-	var restartResult model.CommandResult
-	if err := json.Unmarshal(body, &restartResult); err != nil {
-		t.Fatalf("decode restart result: %v", err)
-	}
-	if !restartResult.OK || restartResult.Output != "Restarted nginx.service" {
-		t.Errorf("restart result = %+v, want ok with the fake's output", restartResult)
-	}
-	if got := fakeS.restarts(); len(got) != 1 || got[0] != "nginx.service" {
-		t.Errorf("fake Restart calls = %v, want [nginx.service]", got)
-	}
-	actionEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action", readToken, 10*time.Second,
-		func(es []model.Event) bool { return len(es) > 0 })
-	if actionEvents[0].Actor != "actor" {
-		t.Errorf("action event actor = %q, want %q", actionEvents[0].Actor, "actor")
+	if status != http.StatusForbidden || !strings.Contains(string(body), "refused: machinator only monitors") {
+		t.Fatalf("restart = %d %s, want 403 and the refusal", status, body)
 	}
 
 	// 4. nginx.service recovers: the hub emits unit_recovered and the
@@ -1496,7 +1032,7 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("restart_unit content = %v, want text containing %q", restartRes.Content, "forbidden")
 	}
 
-	// 8b. An act token stops the unit over MCP against the real agent, and the event log names the token.
+	// 8b. An act token that asks to stop the unit over MCP is refused.
 	actTransport := &mcp.StreamableClientTransport{
 		Endpoint:   server.URL + "/mcp",
 		HTTPClient: &http.Client{Transport: bearerRoundTripper{token: actToken}},
@@ -1514,18 +1050,9 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CallTool(stop_unit): %v", err)
 	}
-	if stopRes.IsError {
-		t.Fatalf("stop_unit with an act token: IsError, content = %v", stopRes.Content)
-	}
-	if got := fakeS.verbs(); len(got) != 1 || got[0] != "stop nginx.service" {
-		t.Errorf("fake verbs = %v, want [stop nginx.service]", got)
-	}
-	stopEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action", readToken, 10*time.Second,
-		func(es []model.Event) bool {
-			return len(es) > 0 && strings.HasPrefix(es[0].Message, "stop of nginx.service")
-		})
-	if stopEvents[0].Actor != "actor" {
-		t.Errorf("stop action event actor = %q, want %q", stopEvents[0].Actor, "actor")
+	if tc, ok := stopRes.Content[0].(*mcp.TextContent); !stopRes.IsError || !ok ||
+		!strings.Contains(tc.Text, "refused: machinator only monitors") {
+		t.Errorf("stop_unit with an act token = %+v, want the refusal", stopRes)
 	}
 
 	// 8d. Project access: an invitation is accepted over HTTP, the new member is granted one project over MCP, the
@@ -1643,64 +1170,6 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("get_organization = %s, the route answers %s", orgToolRaw, orgBody)
 	}
 
-	// 8e. Engine metrics: an act token sets an nginx target over MCP, the agent is sent configure_engines and holds
-	// the target, its next report carries a sample, engine_metrics answers it, and the event log names the token.
-	setRes, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "set_engine",
-		Arguments: map[string]any{"host": host.Name, "kind": "nginx", "name": "web"},
-	})
-	if err != nil || setRes.IsError {
-		t.Fatalf("set_engine: %v, %+v", err, setRes)
-	}
-	engineDeadline := time.Now().Add(10 * time.Second)
-	for len(fakeE.targets()) != 1 {
-		if time.Now().After(engineDeadline) {
-			t.Fatal("the agent was never sent configure_engines")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if got := fakeE.targets()[0]; got.Name != "web" || got.Kind != model.EngineKindNginx || got.URL != model.DefaultNginxStatusURL {
-		t.Errorf("the agent holds %+v, want the nginx target with the default URL", got)
-	}
-	var engineSamples []model.EngineSample
-	for {
-		metricsRes, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
-			Name: "engine_metrics", Arguments: map[string]any{"host": host.Name, "engine": "web", "step_seconds": 1},
-		})
-		if err != nil || metricsRes.IsError {
-			t.Fatalf("engine_metrics: %v, %+v", err, metricsRes)
-		}
-		raw, _ := json.Marshal(metricsRes.StructuredContent)
-		engineSamples = nil
-		if err := json.Unmarshal(raw, &engineSamples); err != nil {
-			t.Fatalf("engine_metrics answered %s: %v", raw, err)
-		}
-		if len(engineSamples) > 0 && engineSamples[len(engineSamples)-1].Present {
-			break
-		}
-		if time.Now().After(engineDeadline) {
-			t.Fatalf("engine_metrics never answered a present sample; last answer %s", raw)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if last := engineSamples[len(engineSamples)-1]; last.Nginx == nil || last.Nginx.Requests != 42 {
-		t.Errorf("engine_metrics sample = %+v, want the fake's counters", last)
-	}
-	engineEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action", readToken, 10*time.Second,
-		func(es []model.Event) bool {
-			for _, e := range es {
-				if strings.HasPrefix(e.Message, "engine web (nginx) set on") {
-					return true
-				}
-			}
-			return false
-		})
-	for _, e := range engineEvents {
-		if strings.HasPrefix(e.Message, "engine web (nginx) set on") && e.Actor != "actor" {
-			t.Errorf("engine action event actor = %q, want %q", e.Actor, "actor")
-		}
-	}
-
 	// 8a. Managed-host awareness: the fake agent's one container carries
 	// Docker Compose's own project label, so the hub groups it into a
 	// discovered application instead of showing it bare.
@@ -1713,8 +1182,8 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("discovered[0] = %+v, want the two storefront containers and a running state", discovered[0])
 	}
 
-	// 8d. Stacks: the fake agent's two containers of one compose project are one stack, running. An act token
-	// stops it over MCP and the event log names the token; then one container exits and the stack degrades.
+	// 8d. Stacks: the fake agent's two containers of one compose project are one stack, running; then
+	// one container exits and the stack degrades.
 	stacksRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{
 		Name: "list_stacks", Arguments: map[string]any{"host": host.Name},
 	})
@@ -1727,19 +1196,6 @@ func TestEndToEnd(t *testing.T) {
 		stacks[0].Project != "storefront" || stacks[0].State != model.StackRunning ||
 		stacks[0].Owner != model.StackOwnerDiscovered {
 		t.Fatalf("list_stacks answered %s (%v), want storefront, running, discovered", stacksRaw, err)
-	}
-	stackStop, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "stop_stack", Arguments: map[string]any{"host": host.Name, "stack": "storefront"},
-	})
-	if err != nil || stackStop.IsError {
-		t.Fatalf("stop_stack with an act token: %v, %+v", err, stackStop)
-	}
-	stackEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action", readToken, 10*time.Second,
-		func(es []model.Event) bool {
-			return len(es) > 0 && strings.HasPrefix(es[0].Message, "stop of stack storefront")
-		})
-	if stackEvents[0].Actor != "actor" || stackEvents[0].Subject != "storefront" {
-		t.Errorf("stop_stack action event = %+v, want actor %q on storefront", stackEvents[0], "actor")
 	}
 	dbDown.Store(true)
 	degraded := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=stack_degraded", readToken, 10*time.Second,
@@ -2144,96 +1600,70 @@ func TestEndToEnd(t *testing.T) {
 		t.Error("the projects page shows a secret's value")
 	}
 
-	// 14. Deploys, over the same HTTP path an operator uses: a deploy is
-	// queued and answered before it has run, the agent carries it out, the
-	// row records what came back, a second deploy moves the image set, a
-	// rollback puts the first one back, and a signed webhook does the same
-	// thing with no token at all.
-	const deployPath = appsPath + "/storefront/deploy"
-	status, body = doRequest(t, http.MethodPost, server.URL+deployPath, actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("deploy status = %d, want 202; body %s", status, body)
-	}
-	var queued []model.Deployment
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode queued deployments: %v", err)
-	}
-	if len(queued) != 1 || queued[0].Status != model.DeploymentQueued {
-		t.Fatalf("deploy answered %+v, want one queued row for the one host", queued)
+	// 14. A deploy is refused, and so is a push that says it is signed.
+	for _, path := range []string{appsPath + "/storefront/deploy", "/api/hooks/" + createdApp.ID, "/api/hooks/00000000"} {
+		status, body = doRequest(t, http.MethodPost, server.URL+path, actToken, nil)
+		if status != http.StatusForbidden || !strings.Contains(string(body), "refused: machinator only monitors") {
+			t.Errorf("POST %s = %d %s, want 403 and the refusal", path, status, body)
+		}
 	}
 
-	first := pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-	if first.Status != model.DeploymentSucceeded {
-		t.Fatalf("the deployment is %q, log %q", first.Status, first.Log)
+	// 14a. Neither a server can be deleted nor a host detached, so a credential goes while one still names it.
+	cloudCred, err := org.AddCloudCredential(ctx, model.Hetzner, "e2e-cloud", "e2e-cloud-t0ken")
+	if err != nil {
+		t.Fatalf("AddCloudCredential: %v", err)
 	}
-	if first.Commit != fakeD.commit || first.ImageSet["web"] != "nginx@sha256:one" {
-		t.Errorf("the deployment recorded commit %q and images %v, want the agent's", first.Commit, first.ImageSet)
+	cloudServer, err := org.AddCloudServer(ctx, model.CloudServer{
+		CredentialID: cloudCred.ID, Provider: cloudCred.Provider, Name: "e2e-rented",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	})
+	if err != nil {
+		t.Fatalf("AddCloudServer: %v", err)
 	}
-	if !strings.Contains(first.Log, "docker compose") {
-		t.Errorf("the build log is %q, want the agent's output", first.Log)
+	if err := org.SetCloudServerStatus(ctx, cloudServer.ID, model.CloudServerRunning, "203.0.113.50"); err != nil {
+		t.Fatalf("SetCloudServerStatus: %v", err)
 	}
-	deploys, _ := fakeD.sent()
-	if len(deploys) != 1 {
-		t.Fatalf("the agent ran %d deploys, want 1", len(deploys))
+	tunnelCred, err := org.AddTunnelCredential(ctx, model.CloudflareTunnel, "e2e-tunnel",
+		model.TunnelCredentialConfig{AccountID: "acct", ZoneID: "zone", APIToken: "e2e-tunnel-t0ken"}, "", "")
+	if err != nil {
+		t.Fatalf("AddTunnelCredential: %v", err)
 	}
-	// The variables reached the host in clear, secret included: they have to
-	// become the application's .env, and nothing on a host can open a
-	// ciphertext the hub sealed.
-	if deploys[0].Variables["TOKEN"] != "e2e-s3cret" || deploys[0].Variables["LOG_LEVEL"] != "debug" {
-		t.Errorf("the agent was sent %v, want the resolved variables in clear", deploys[0].Variables)
+	if err := org.SetHostTunnel(ctx, host.ID, tunnelCred.ID, "web.e2e.test", "e2e-provider-id"); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
 	}
-	if deploys[0].Project != "e2e-shop" || deploys[0].Environment != "production" ||
-		deploys[0].Source.URL != "https://example.test/acme/shop.git" || deploys[0].Source.Ref != "release" {
-		t.Errorf("the agent was sent %+v, want the application's own project, environment and source", deploys[0])
+	for _, path := range []string{"/api/cloud/credentials/" + cloudCred.ID, "/api/tunnel-credentials/" + tunnelCred.ID} {
+		status, body = doRequest(t, http.MethodDelete, server.URL+path, actToken, nil)
+		if status != http.StatusNoContent {
+			t.Errorf("DELETE %s while in use = %d %s, want 204", path, status, body)
+		}
 	}
-
-	fakeD.next("2222222222222222222222222222222222222222", map[string]string{"web": "nginx@sha256:two"})
-	status, body = doRequest(t, http.MethodPost, server.URL+deployPath, actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("second deploy status = %d, body %s", status, body)
+	for _, path := range []string{"/api/cloud/credentials", "/api/tunnel-credentials"} {
+		status, body = doRequest(t, http.MethodGet, server.URL+path, actToken, nil)
+		if status != http.StatusOK || strings.TrimSpace(string(body)) != "[]" {
+			t.Errorf("GET %s = %d %s, want no credential left", path, status, body)
+		}
 	}
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode queued deployments: %v", err)
+	var keptServer model.CloudServer
+	status, body = doRequest(t, http.MethodGet, server.URL+"/api/cloud/servers/"+cloudServer.ID, actToken, nil)
+	if err := json.Unmarshal(body, &keptServer); status != http.StatusOK || err != nil {
+		t.Fatalf("read the server whose credential is gone = %d %s, %v", status, body, err)
 	}
-	second := pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-	if second.ImageSet["web"] != "nginx@sha256:two" {
-		t.Fatalf("the second deployment recorded %v, want the moved image set", second.ImageSet)
+	if keptServer.Status != model.CloudServerRunning || keptServer.CredentialID != "" {
+		t.Errorf("server = %+v, want it running and naming no credential", keptServer)
 	}
-	if second.Number <= first.Number {
-		t.Errorf("the second deployment is number %d, want it above %d", second.Number, first.Number)
+	var tunnel model.TunnelState
+	status, body = doRequest(t, http.MethodGet, server.URL+"/api/hosts/"+host.Name+"/tunnel", actToken, nil)
+	if err := json.Unmarshal(body, &tunnel); status != http.StatusOK || err != nil {
+		t.Fatalf("read the tunnel whose credential is gone = %d %s, %v", status, body, err)
 	}
-
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath+"/storefront/rollback", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("rollback status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode queued rollback: %v", err)
-	}
-	rolled := pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-	if rolled.Kind != model.RollbackKind || rolled.ImageSet["web"] != "nginx@sha256:one" {
-		t.Fatalf("the rollback is %+v, want the first deployment's image set back", rolled)
-	}
-	_, rollbacks := fakeD.sent()
-	if len(rollbacks) != 1 || rollbacks[0].ImageSet["web"] != "nginx@sha256:one" {
-		t.Errorf("the agent was sent %+v, want one rollback pinning the first image set", rollbacks)
+	if tunnel.Attached || tunnel.CredentialID != "" || tunnel.Hostname != "" {
+		t.Errorf("tunnel = %+v, want the host attached to none", tunnel)
 	}
 
-	// 14b. Resources and progress over MCP, against the real agent: the fleet document reads, a
-	// subscription to the host is told when the agent next reports, and a deploy that carries a progress
-	// token sends a running and a finished notification before it answers.
-	var pmu sync.Mutex
-	var seenProgress []string
+	// 14b. Resources over MCP, against the real agent: the fleet document reads, and a subscription to the host is
+	// told when the agent next reports.
 	seenUpdates := make(chan string, 64)
 	liveSession, err := mcp.NewClient(&mcp.Implementation{Name: "e2e-live-client", Version: "v0.0.0"}, &mcp.ClientOptions{
-		ProgressNotificationHandler: func(_ context.Context, r *mcp.ProgressNotificationClientRequest) {
-			pmu.Lock()
-			defer pmu.Unlock()
-			seenProgress = append(seenProgress, r.Params.Message)
-		},
 		ResourceUpdatedHandler: func(_ context.Context, r *mcp.ResourceUpdatedNotificationRequest) {
 			seenUpdates <- r.Params.URI
 		},
@@ -2262,1115 +1692,6 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("no resources/updated for %s after the agent's next report", hostURI)
 	}
 
-	fakeD.next("3333333333333333333333333333333333333333", map[string]string{"web": "nginx@sha256:three"})
-	progressParams := &mcp.CallToolParams{
-		Name: "deploy_application",
-		Arguments: map[string]any{
-			"project": "e2e-shop", "environment": "production", "application": "storefront",
-		},
-	}
-	progressParams.SetProgressToken("e2e-progress")
-	deployed, err := liveSession.CallTool(context.Background(), progressParams)
-	if err != nil || deployed.IsError {
-		t.Fatalf("deploy_application with a progress token: %v, %+v", err, deployed)
-	}
-	pmu.Lock()
-	gotProgress := append([]string(nil), seenProgress...)
-	pmu.Unlock()
-	if len(gotProgress) < 2 || !strings.HasSuffix(gotProgress[0], ": running") ||
-		!strings.HasSuffix(gotProgress[len(gotProgress)-1], ": succeeded") {
-		t.Errorf("progress = %v, want at least a running and a succeeded notification", gotProgress)
-	}
-
-	// The deploy hook: a secret shown once, and a request carrying no bearer
-	// token at all that deploys because its body is signed.
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath+"/storefront/hook", actToken, nil)
-	if status != http.StatusCreated {
-		t.Fatalf("create hook status = %d, body %s", status, body)
-	}
-	var hook struct {
-		Path   string `json:"path"`
-		Secret string `json:"secret"`
-	}
-	if err := json.Unmarshal(body, &hook); err != nil {
-		t.Fatalf("decode hook: %v", err)
-	}
-	if hook.Secret == "" || hook.Path != "/api/hooks/"+createdApp.ID {
-		t.Fatalf("hook = %+v, want a secret and the application's own path", hook)
-	}
-	hookBody := []byte(`{"ref":"refs/heads/release"}`)
-	mac := hmac.New(sha256.New, []byte(hook.Secret))
-	mac.Write(hookBody)
-	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-
-	status, body = postSigned(t, server.URL+hook.Path, signature, hookBody)
-	if status != http.StatusAccepted {
-		t.Fatalf("signed hook status = %d, want 202; body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode hook deployments: %v", err)
-	}
-	if len(queued) != 1 || queued[0].Actor != "hook" {
-		t.Fatalf("the hook queued %+v, want one row whose actor is hook", queued)
-	}
-	pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-
-	// A signature under a secret nobody issued is the same 404 an
-	// application nobody holds gets: the endpoint says nothing about what
-	// exists.
-	badMAC := hmac.New(sha256.New, []byte("not the secret"))
-	badMAC.Write(hookBody)
-	status, _ = postSigned(t, server.URL+hook.Path, "sha256="+hex.EncodeToString(badMAC.Sum(nil)), hookBody)
-	if status != http.StatusNotFound {
-		t.Errorf("a wrongly signed hook = %d, want 404", status)
-	}
-	status, _ = postSigned(t, server.URL+"/api/hooks/00000000", signature, hookBody)
-	if status != http.StatusNotFound {
-		t.Errorf("a hook for an application nobody holds = %d, want 404", status)
-	}
-
-	// 14b. Build packs: a registry the hub holds, an application built from
-	// a Dockerfile on the host that runs it, and a build host refused
-	// without one. The password reaches the agent and nothing else.
-	const registryPassword = "e2e-registry-token"
-	registryBody, err := json.Marshal(map[string]any{
-		"name": "e2e-registry", "server": "registry.e2e.test",
-		"username": "acme", "password": registryPassword,
-	})
-	if err != nil {
-		t.Fatalf("marshal registry body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/registries", actToken, registryBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create registry status = %d, body %s", status, body)
-	}
-	var registry model.Registry
-	if err := json.Unmarshal(body, &registry); err != nil {
-		t.Fatalf("decode created registry: %v", err)
-	}
-	if strings.Contains(string(body), registryPassword) {
-		t.Error("the created registry carries its password back")
-	}
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/registries", readToken, nil)
-	if status != http.StatusOK || !strings.Contains(string(body), "registry.e2e.test") {
-		t.Fatalf("list registries status = %d, body %s", status, body)
-	}
-	if strings.Contains(string(body), registryPassword) {
-		t.Error("the registry listing shows a password")
-	}
-
-	builtBody, err := json.Marshal(map[string]any{
-		"name": "builder", "kind": string(model.KindDockerfile),
-		"source": map[string]any{
-			"url": "https://example.test/acme/shop.git", "ref": "main",
-			"dockerfile": "services/api/Dockerfile", "context": "services/api",
-		},
-		"hosts": []string{host.Name}, "registry_id": registry.Name,
-	})
-	if err != nil {
-		t.Fatalf("marshal built application body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath, actToken, builtBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create built application status = %d, body %s", status, body)
-	}
-	var builtApp model.Application
-	if err := json.Unmarshal(body, &builtApp); err != nil {
-		t.Fatalf("decode built application: %v", err)
-	}
-	if builtApp.RegistryID != registry.ID {
-		t.Errorf("the application's registry = %q, want %q: the body named it by name", builtApp.RegistryID, registry.ID)
-	}
-
-	// A build-time variable is what a build is given; a run-time one is not.
-	for _, v := range []map[string]any{
-		{"scope": "application", "scope_id": builtApp.ID, "name": "VERSION", "value": "1.4", "build_time": true},
-		{"scope": "application", "scope_id": builtApp.ID, "name": "RUNTIME_ONLY", "value": "yes"},
-	} {
-		variableBody, err := json.Marshal(v)
-		if err != nil {
-			t.Fatalf("marshal variable body: %v", err)
-		}
-		status, body = doRequest(t, http.MethodPut, server.URL+"/api/variables", actToken, variableBody)
-		if status != http.StatusOK {
-			t.Fatalf("set variable %v status = %d, body %s", v["name"], status, body)
-		}
-	}
-
-	before := len(mustSlice(fakeD.sent()))
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath+"/builder/deploy", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("deploy the built application status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode queued build deployments: %v", err)
-	}
-	built := pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-	if built.Status != model.DeploymentSucceeded {
-		t.Fatalf("the built application's deployment is %q, log %q", built.Status, built.Log)
-	}
-	sentDeploys := mustSlice(fakeD.sent())
-	if len(sentDeploys) <= before {
-		t.Fatalf("the agent ran %d deploys, want one more than %d", len(sentDeploys), before)
-	}
-	spec := sentDeploys[len(sentDeploys)-1]
-	if spec.Kind != model.KindDockerfile {
-		t.Errorf("the agent was sent kind %q, want %q", spec.Kind, model.KindDockerfile)
-	}
-	if spec.Source.Dockerfile != "services/api/Dockerfile" || spec.Source.Context != "services/api" {
-		t.Errorf("the agent was sent %+v, want the application's own build fields", spec.Source)
-	}
-	if spec.BuildArgs["VERSION"] != "1.4" {
-		t.Errorf("build args = %v, want the build-time variable", spec.BuildArgs)
-	}
-	if _, ok := spec.BuildArgs["RUNTIME_ONLY"]; ok {
-		t.Errorf("build args = %v, want no run-time variable in them", spec.BuildArgs)
-	}
-	if spec.Registry == nil || spec.Registry.Password != registryPassword {
-		t.Fatalf("the agent was sent registry %+v, want the credential in clear", spec.Registry)
-	}
-
-	// A build host with nowhere to push is refused before anything is
-	// written, and a registry an application still names cannot be removed.
-	refusedBody, err := json.Marshal(map[string]any{
-		"name": "no-registry", "kind": string(model.KindDockerfile),
-		"source": map[string]any{"url": "https://example.test/acme/shop.git"},
-		"hosts":  []string{host.Name}, "build_host_id": host.Name,
-	})
-	if err != nil {
-		t.Fatalf("marshal refused application body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath, actToken, refusedBody)
-	if status != http.StatusBadRequest {
-		t.Fatalf("a build host with no registry = %d, want 400; body %s", status, body)
-	}
-	status, body = doRequest(t, http.MethodDelete, server.URL+"/api/registries/"+registry.ID, actToken, nil)
-	if status != http.StatusBadRequest {
-		t.Fatalf("removing a registry in use = %d, want 400; body %s", status, body)
-	}
-
-	// Runtime settings and a task: the settings travel with the next deploy,
-	// and running a task by id reaches the application's own container with
-	// the argv the task was written down with.
-	settingsPath := appsPath + "/storefront/settings"
-	settingsBody := []byte(`{"services":{"web":{"restart":"always","memory":536870912,` +
-		`"labels":{"e2e.owner":"platform"},"healthcheck":{"test":["curl","-f","http://localhost/"]}}}}`)
-	status, body = doRequest(t, http.MethodPut, server.URL+settingsPath, actToken, settingsBody)
-	if status != http.StatusOK {
-		t.Fatalf("set settings status = %d, body %s", status, body)
-	}
-	status, body = doRequest(t, http.MethodGet, server.URL+settingsPath, readToken, nil)
-	if status != http.StatusOK || !strings.Contains(string(body), "unless") && !strings.Contains(string(body), "always") {
-		t.Fatalf("get settings status = %d, body %s", status, body)
-	}
-
-	tasksPath := appsPath + "/storefront/tasks"
-	status, body = doRequest(t, http.MethodPost, server.URL+tasksPath, actToken,
-		[]byte(`{"name":"list","service":"web","argv":["ls","/"],"schedule":"every 15m"}`))
-	if status != http.StatusCreated {
-		t.Fatalf("create task status = %d, body %s", status, body)
-	}
-	var task model.ApplicationTask
-	if err := json.Unmarshal(body, &task); err != nil {
-		t.Fatalf("decode task: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+tasksPath+"/"+task.ID+"/run", actToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("run task status = %d, body %s", status, body)
-	}
-	var taskResult model.CommandResult
-	if err := json.Unmarshal(body, &taskResult); err != nil {
-		t.Fatalf("decode task result: %v", err)
-	}
-	if !taskResult.OK || !strings.Contains(taskResult.Output, "ls /") {
-		t.Fatalf("task result = %+v, want the agent's own output", taskResult)
-	}
-	specs := fakeD.taskSpecs()
-	if len(specs) != 1 || strings.Join(specs[0].Argv, " ") != "ls /" || specs[0].Service != "web" {
-		t.Fatalf("the agent ran %+v, want the stored argv in the named service", specs)
-	}
-
-	// A run is an event, with what the task printed in it.
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/events?kind=task_succeeded", readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("events status = %d, body %s", status, body)
-	}
-	var taskEvents []model.Event
-	if err := json.Unmarshal(body, &taskEvents); err != nil {
-		t.Fatalf("decode events: %v", err)
-	}
-	if len(taskEvents) != 1 || strings.Contains(taskEvents[0].Message, "ls /") ||
-		!strings.Contains(taskEvents[0].Message, "succeeded") {
-		t.Fatalf("task events = %+v, want one that says it succeeded and nothing of what the task printed", taskEvents)
-	}
-
-	// The next deploy carries the settings to the host.
-	status, body = doRequest(t, http.MethodPost, server.URL+deployPath, actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("deploy after settings status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode queued deployments: %v", err)
-	}
-	pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-	deploys, _ = fakeD.sent()
-	last := deploys[len(deploys)-1]
-	if got := last.Settings.Services["web"]; got.Restart != model.RestartAlways || got.Memory != 536870912 {
-		t.Errorf("the agent was sent %+v, want the application's runtime settings", last.Settings)
-	}
-
-	// The dashboard shows the history and the log behind the same session.
-	deploymentPage := getWithSession(t, server.URL+"/deployments/"+first.ID, session)
-	for _, want := range []string{"storefront", "succeeded", "nginx@sha256:one"} {
-		if !strings.Contains(deploymentPage, want) {
-			t.Errorf("the deployment page does not mention %q", want)
-		}
-	}
-
-	// 15. The proxy, over the same HTTP paths an operator uses: turning it on
-	// sends the host a route set, adding a domain sends a new one, and a
-	// redirect travels as the domain it points at rather than as its id --
-	// the agent knows nothing about ids.
-	proxyPath := "/api/hosts/" + host.Name + "/proxy"
-	status, body = doRequest(t, http.MethodPost, server.URL+proxyPath, actToken,
-		[]byte(`{"enabled": true, "email": "ops@e2e.test"}`))
-	if status != http.StatusOK {
-		t.Fatalf("enable proxy status = %d, body %s", status, body)
-	}
-	var proxyState model.ProxyState
-	if err := json.Unmarshal(body, &proxyState); err != nil {
-		t.Fatalf("decode proxy state: %v", err)
-	}
-	if !proxyState.Enabled || proxyState.Email != "ops@e2e.test" || len(proxyState.Routes) != 0 {
-		t.Fatalf("proxy state = %+v, want it on, with the email and no routes yet", proxyState)
-	}
-
-	domainsPath := appsPath + "/storefront/domains"
-	for _, d := range []string{
-		`{"domain": "shop.e2e.test", "host": "` + host.Name + `", "service": "web", "port": 8080}`,
-		`{"domain": "www.e2e.test", "host": "` + host.Name + `", "redirect_to": "shop.e2e.test"}`,
-	} {
-		status, body = doRequest(t, http.MethodPost, server.URL+domainsPath, actToken, []byte(d))
-		if status != http.StatusCreated {
-			t.Fatalf("add domain %s status = %d, body %s", d, status, body)
-		}
-	}
-
-	// Configuring a proxy is detached from the request that asked for it, so
-	// this is what the agent has been sent rather than what the call
-	// returned.
-	// Three route sets so far: one for turning the proxy on, and one for each
-	// domain. Every change sends the host the whole set again.
-	proxySpec := waitForProxySpec(t, fakeP, 3, 10*time.Second)
-	if !proxySpec.Enabled || proxySpec.Email != "ops@e2e.test" {
-		t.Errorf("the agent was sent %+v, want the proxy on with the email", proxySpec)
-	}
-	routes := map[string]model.ProxyRoute{}
-	for _, r := range proxySpec.Routes {
-		routes[r.Domain] = r
-	}
-	if got := routes["shop.e2e.test"]; got.Service != "web" || got.Port != 8080 || !got.TLS ||
-		got.Project != "e2e-shop-production-storefront-"+createdApp.ID {
-		t.Errorf("shop.e2e.test travelled as %+v, want the service, the port and the compose project", got)
-	}
-	if got := routes["www.e2e.test"]; got.RedirectTo != "shop.e2e.test" {
-		t.Errorf("www.e2e.test travelled as %+v, want it redirecting to the domain, not to an id", got)
-	}
-
-	// The outcome is an event, not a response.
-	events := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=proxy_configured", readToken,
-		10*time.Second, func(es []model.Event) bool { return len(es) > 0 })
-	if events[0].Severity != model.Info || !strings.Contains(events[0].Message, host.Name) {
-		t.Errorf("proxy_configured = %+v, want an info event naming the host", events[0])
-	}
-
-	status, body = doRequest(t, http.MethodGet, server.URL+domainsPath, readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("list domains status = %d, body %s", status, body)
-	}
-	var listed []model.Domain
-	if err := json.Unmarshal(body, &listed); err != nil {
-		t.Fatalf("decode domains: %v", err)
-	}
-	if len(listed) != 2 {
-		t.Fatalf("domains = %+v, want the two just added", listed)
-	}
-
-	// The dashboard shows them behind the same session as every other page.
-	projectsPage = getWithSession(t, server.URL+"/projects", session)
-	for _, want := range []string{"shop.e2e.test", "www.e2e.test"} {
-		if !strings.Contains(projectsPage, want) {
-			t.Errorf("the projects page does not mention %q", want)
-		}
-	}
-	hostPage := getWithSession(t, server.URL+"/hosts/"+host.Name, session)
-	if !strings.Contains(hostPage, "ops@e2e.test") {
-		t.Error("the host page does not show the proxy's certificate account address")
-	}
-
-	status, body = doRequest(t, http.MethodDelete, server.URL+domainsPath+"/www.e2e.test", actToken, nil)
-	if status != http.StatusNoContent {
-		t.Fatalf("remove domain status = %d, body %s", status, body)
-	}
-	proxySpec = waitForProxySpec(t, fakeP, 4, 10*time.Second)
-	if len(proxySpec.Routes) != 1 || proxySpec.Routes[0].Domain != "shop.e2e.test" {
-		t.Errorf("after the removal the agent was sent %+v, want the one remaining route", proxySpec.Routes)
-	}
-
-	// 15a. A host with no public address of its own, over the same HTTP paths
-	// an operator uses: a Cloudflare credential, the tunnel attached to the
-	// host the agent is reporting as, and the connector token reaching that
-	// agent as a command. The provider is the fake wired into svc's Config
-	// above, so nothing here talks to Cloudflare -- which is also what the
-	// tunnels spec and the change verify-cloudflare-tunnel mean by the
-	// provider being unverified.
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/tunnel-credentials", actToken,
-		[]byte(`{"provider": "cloudflare", "name": "cf", "account_id": "acct", `+
-			`"zone_id": "zone", "token": "cf-api-token"}`))
-	if status != http.StatusCreated {
-		t.Fatalf("add tunnel credential status = %d, body %s", status, body)
-	}
-	if strings.Contains(string(body), "cf-api-token") {
-		t.Errorf("the created credential carries its own token: %s", body)
-	}
-
-	tunnelPath := "/api/hosts/" + host.Name + "/tunnel"
-	status, body = doRequest(t, http.MethodPost, server.URL+tunnelPath, actToken, []byte(`{"credential": "cf"}`))
-	if status != http.StatusOK {
-		t.Fatalf("attach tunnel status = %d, body %s", status, body)
-	}
-	var tunnelState model.TunnelState
-	if err := json.Unmarshal(body, &tunnelState); err != nil {
-		t.Fatalf("decode tunnel state: %v", err)
-	}
-	if !tunnelState.Attached || tunnelState.Provider != model.CloudflareTunnel ||
-		tunnelState.CredentialName != "cf" || tunnelState.Hostname != "shop.e2e.test" {
-		t.Fatalf("tunnel state = %+v, want it attached to the cloudflare credential, serving the host's domain",
-			tunnelState)
-	}
-
-	// What the provider was asked for happened inside the request: a wrong
-	// account id is an error an operator reads, not an event they find later.
-	names, _, ingress, dnsWritten, _ := tunnelProvider.calls()
-	if len(names) != 1 || !strings.Contains(names[0], host.Name) {
-		t.Fatalf("the provider created %v, want one tunnel named after the host", names)
-	}
-	if len(ingress) != 1 || len(ingress[0]) != 1 ||
-		ingress[0][0].Hostname != "shop.e2e.test" || ingress[0][0].Service != tunnel.ProxyService {
-		t.Fatalf("the provider was given the ingress %+v, want the host's domain pointed at its own proxy", ingress)
-	}
-	if len(dnsWritten) != 1 || len(dnsWritten[0]) != 1 || dnsWritten[0][0] != "shop.e2e.test" {
-		t.Fatalf("the provider wrote DNS for %v, want the host's one domain", dnsWritten)
-	}
-
-	// The host is told separately, on a goroutine the request did not wait on,
-	// and the connector token it is told is the provider's own.
-	tunnelSpec := waitForTunnelSpec(t, fakeT, 1, 10*time.Second)
-	if !tunnelSpec.Enabled || tunnelSpec.Provider != model.CloudflareTunnel ||
-		tunnelSpec.Token != tunnelProvider.token {
-		t.Errorf("the agent was sent %+v, want the cloudflare tunnel on with the connector token", tunnelSpec)
-	}
-	if len(tunnelSpec.Hostnames) != 1 || tunnelSpec.Hostnames[0] != "shop.e2e.test" {
-		t.Errorf("the agent was told it serves %v, want the host's one domain", tunnelSpec.Hostnames)
-	}
-
-	// And it reads back the same way everywhere: over the API, through MCP,
-	// and on the host's own page.
-	status, body = doRequest(t, http.MethodGet, server.URL+tunnelPath, readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("get tunnel status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &tunnelState); err != nil {
-		t.Fatalf("decode tunnel state: %v", err)
-	}
-	if !tunnelState.Attached || tunnelState.CredentialID == "" {
-		t.Errorf("tunnel state = %+v, want it attached, naming the credential", tunnelState)
-	}
-
-	listTunnelsRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_tunnels"})
-	if err != nil {
-		t.Fatalf("CallTool(list_tunnels): %v", err)
-	}
-	if listTunnelsRes.IsError {
-		t.Fatalf("list_tunnels: IsError, content = %v", listTunnelsRes.Content)
-	}
-	var listing model.TunnelListing
-	structured, err = json.Marshal(listTunnelsRes.StructuredContent)
-	if err != nil {
-		t.Fatalf("marshal list_tunnels structured content: %v", err)
-	}
-	if err := json.Unmarshal(structured, &listing); err != nil {
-		t.Fatalf("unmarshal list_tunnels structured content: %v", err)
-	}
-	if len(listing.Credentials) != 1 || listing.Credentials[0].Name != "cf" {
-		t.Fatalf("list_tunnels credentials = %+v, want the one that was added", listing.Credentials)
-	}
-	if len(listing.Hosts) != 1 || listing.Hosts[0].HostID != host.ID || !listing.Hosts[0].Attached {
-		t.Fatalf("list_tunnels hosts = %+v, want the attached host", listing.Hosts)
-	}
-	if strings.Contains(string(structured), "cf-api-token") {
-		t.Errorf("list_tunnels carries the account token: %s", structured)
-	}
-
-	hostPage = getWithSession(t, server.URL+"/hosts/"+host.Name, session)
-	for _, want := range []string{"cloudflare tunnel cf", "shop.e2e.test"} {
-		if !strings.Contains(hostPage, want) {
-			t.Errorf("the host page does not mention %q", want)
-		}
-	}
-
-	// Detaching takes the host's own connector down first and then gives the
-	// provider back what it was holding.
-	status, body = doRequest(t, http.MethodDelete, server.URL+tunnelPath, actToken, nil)
-	if status != http.StatusNoContent {
-		t.Fatalf("detach tunnel status = %d, body %s", status, body)
-	}
-	tunnelSpec = waitForTunnelSpec(t, fakeT, 2, 10*time.Second)
-	if tunnelSpec.Enabled {
-		t.Errorf("the agent was sent %+v, want the tunnel off", tunnelSpec)
-	}
-	providerDeadline := time.Now().Add(10 * time.Second)
-	for {
-		_, deleted, _, _, dnsGone := tunnelProvider.calls()
-		if len(deleted) == 1 && deleted[0] == tunnelProvider.tunnelID && len(dnsGone) == 1 {
-			break
-		}
-		if !time.Now().Before(providerDeadline) {
-			t.Fatalf("the provider was not asked to delete the tunnel and its records: %v, %v", deleted, dnsGone)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-
-	// The account credential outlives one host's tunnel: it serves a fleet.
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/tunnel-credentials", readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("list tunnel credentials status = %d, body %s", status, body)
-	}
-	var credentials []model.TunnelCredential
-	if err := json.Unmarshal(body, &credentials); err != nil {
-		t.Fatalf("decode tunnel credentials: %v", err)
-	}
-	if len(credentials) != 1 || credentials[0].Name != "cf" {
-		t.Fatalf("tunnel credentials = %+v, want the account still there", credentials)
-	}
-
-	// How the host took both commands arrived as events, not as responses.
-	events = pollUntil[[]model.Event](t, server.URL+"/api/events?kind=tunnel_configured", readToken,
-		10*time.Second, func(es []model.Event) bool { return len(es) >= 2 })
-	if events[0].Severity != model.Info || !strings.Contains(events[0].Message, host.Name) {
-		t.Errorf("tunnel_configured = %+v, want an info event naming the host", events[0])
-	}
-
-	// 15b. Wildcard domains and instant addresses, over the same HTTP paths:
-	// giving the host a wildcard domain and letting the deploy already
-	// exercised above finish again gives storefront an address of its own,
-	// without disturbing the real domain it already had.
-	wildcardPath := "/api/hosts/" + host.Name + "/wildcard"
-	status, body = doRequest(t, http.MethodPost, server.URL+wildcardPath, actToken,
-		[]byte(`{"domain": "apps.e2e-web-1.e2e.test"}`))
-	if status != http.StatusOK {
-		t.Fatalf("set wildcard status = %d, body %s", status, body)
-	}
-	var wildcard struct {
-		Domain string `json:"domain"`
-	}
-	if err := json.Unmarshal(body, &wildcard); err != nil {
-		t.Fatalf("decode wildcard: %v", err)
-	}
-	if wildcard.Domain != "apps.e2e-web-1.e2e.test" {
-		t.Fatalf("wildcard = %+v, want the domain just set", wildcard)
-	}
-	status, body = doRequest(t, http.MethodGet, server.URL+wildcardPath, readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("get wildcard status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &wildcard); err != nil {
-		t.Fatalf("decode wildcard: %v", err)
-	}
-	if wildcard.Domain != "apps.e2e-web-1.e2e.test" {
-		t.Fatalf("get wildcard = %+v, want what was just set", wildcard)
-	}
-
-	fakeD.next("3333333333333333333333333333333333333333", map[string]string{"web": "nginx@sha256:three"})
-	status, body = doRequest(t, http.MethodPost, server.URL+deployPath, actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("third deploy status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &queued); err != nil {
-		t.Fatalf("decode queued deployments: %v", err)
-	}
-	pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+queued[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-
-	// The instant address travels to the agent the same way any other domain
-	// does, alongside the real one that was already there.
-	proxySpec = waitForProxySpec(t, fakeP, 5, 10*time.Second)
-	wantInstant := "storefront-production.apps.e2e-web-1.e2e.test"
-	routes = map[string]model.ProxyRoute{}
-	for _, r := range proxySpec.Routes {
-		routes[r.Domain] = r
-	}
-	if _, ok := routes["shop.e2e.test"]; !ok {
-		t.Errorf("the agent was sent %+v, want the real domain still among the routes", proxySpec.Routes)
-	}
-	if got := routes[wantInstant]; got.Service != "storefront" || got.Port != model.InstantPort {
-		t.Errorf("%s travelled as %+v, want the application's own name on port %d", wantInstant, got, model.InstantPort)
-	}
-
-	status, body = doRequest(t, http.MethodGet, server.URL+domainsPath, readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("list domains after the wildcard status = %d, body %s", status, body)
-	}
-	if err := json.Unmarshal(body, &listed); err != nil {
-		t.Fatalf("decode domains: %v", err)
-	}
-	var instant model.Domain
-	found = false
-	for _, d := range listed {
-		if d.Domain == wantInstant {
-			instant, found = d, true
-		}
-	}
-	if !found {
-		t.Fatalf("domains = %+v, want the instant address %q among them", listed, wantInstant)
-	}
-	if !instant.Instant {
-		t.Errorf("the instant address = %+v, want Instant true", instant)
-	}
-
-	hostPage = getWithSession(t, server.URL+"/hosts/"+host.Name, session)
-	if !strings.Contains(hostPage, wantInstant) {
-		t.Errorf("the host page does not mention the instant address %q", wantInstant)
-	}
-
-	// 16. Cloud provisioning, over the same HTTP path, against the fake
-	// provider wired into svc's Config above: a credential, a server
-	// provisioned on it (immediately "running" -- the fake answers with no
-	// delay, so this step does not wait on the 30s ticker), and a delete
-	// that removes the host it created.
-	credBody, err := json.Marshal(map[string]any{"provider": "hetzner", "name": "e2e-prod", "token": "e2e-provider-token"})
-	if err != nil {
-		t.Fatalf("marshal credential body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/cloud/credentials", actToken, credBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create cloud credential status = %d, body = %s", status, body)
-	}
-	var credential model.CloudCredential
-	if err := json.Unmarshal(body, &credential); err != nil {
-		t.Fatalf("decode cloud credential: %v", err)
-	}
-	if strings.Contains(string(body), "e2e-provider-token") {
-		t.Fatalf("the created credential returned its token: %s", body)
-	}
-
-	serverBody, err := json.Marshal(map[string]any{
-		"credential": credential.ID, "name": "e2e-cloud-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	})
-	if err != nil {
-		t.Fatalf("marshal cloud server body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/cloud/servers", actToken, serverBody)
-	if status != http.StatusCreated {
-		t.Fatalf("provision cloud server status = %d, body = %s", status, body)
-	}
-	var cloudServer model.CloudServer
-	if err := json.Unmarshal(body, &cloudServer); err != nil {
-		t.Fatalf("decode cloud server: %v", err)
-	}
-	if cloudServer.HostID == "" {
-		t.Fatal("provisioned server has no host_id")
-	}
-
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/hosts/"+cloudServer.HostID, readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("get the provisioned host status = %d, body = %s", status, body)
-	}
-
-	status, body = doRequest(t, http.MethodDelete, server.URL+"/api/cloud/servers/"+cloudServer.ID, actToken, nil)
-	if status != http.StatusNoContent {
-		t.Fatalf("delete cloud server status = %d, body = %s", status, body)
-	}
-
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/hosts/"+cloudServer.HostID, readToken, nil)
-	if status != http.StatusNotFound {
-		t.Fatalf("get the deleted server's host status = %d, want 404, body = %s", status, body)
-	}
-
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/cloud/servers/"+cloudServer.ID, readToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("get the deleted cloud server status = %d, body = %s", status, body)
-	}
-	if err := json.Unmarshal(body, &cloudServer); err != nil {
-		t.Fatalf("decode deleted cloud server: %v", err)
-	}
-	if cloudServer.Status != model.CloudServerDeleted {
-		t.Fatalf("deleted server status = %q, want %q", cloudServer.Status, model.CloudServerDeleted)
-	}
-
-	// 16b. A server placed in a project and an environment, read back over MCP, and rebooted over MCP: the provider
-	// is asked once with its own id, and the action and server_rebooted events name what happened.
-	placedBody, err := json.Marshal(map[string]any{
-		"credential": credential.ID, "name": "e2e-cloud-2", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-		"project": "access-shop", "environment": "production",
-	})
-	if err != nil {
-		t.Fatalf("marshal placed cloud server body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/cloud/servers", actToken, placedBody)
-	if status != http.StatusCreated {
-		t.Fatalf("provision placed cloud server status = %d, body = %s", status, body)
-	}
-	var placed model.CloudServer
-	if err := json.Unmarshal(body, &placed); err != nil {
-		t.Fatalf("decode placed cloud server: %v", err)
-	}
-	if placed.ProjectID != shop.ID || placed.EnvironmentID == "" {
-		t.Fatalf("placed server = project %q environment %q, want project %q and an environment",
-			placed.ProjectID, placed.EnvironmentID, shop.ID)
-	}
-	getPlaced, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "get_cloud_server", Arguments: map[string]any{"server": "e2e-cloud-2"},
-	})
-	if err != nil || getPlaced.IsError {
-		t.Fatalf("CallTool(get_cloud_server): %v, %+v", err, getPlaced)
-	}
-	if text := getPlaced.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, shop.ID) ||
-		!strings.Contains(text, placed.EnvironmentID) {
-		t.Errorf("get_cloud_server = %s, want both placement ids", text)
-	}
-	// The fake answers running at once, but the ticker has not run; the row is creating until it does.
-	if err := org.SetCloudServerStatus(e2eCtx, placed.ID, model.CloudServerRunning, "203.0.113.50"); err != nil {
-		t.Fatalf("SetCloudServerStatus: %v", err)
-	}
-	rebootRes, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "reboot_server", Arguments: map[string]any{"server": "e2e-cloud-2"},
-	})
-	if err != nil || rebootRes.IsError {
-		t.Fatalf("CallTool(reboot_server): %v, %+v", err, rebootRes)
-	}
-	cloudProvider.mu.Lock()
-	rebooted := append([]string(nil), cloudProvider.rebooted...)
-	cloudProvider.mu.Unlock()
-	if len(rebooted) != 1 || rebooted[0] != placed.ProviderID {
-		t.Errorf("provider reboots = %v, want [%s]", rebooted, placed.ProviderID)
-	}
-	pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action&limit=200", readToken, 10*time.Second,
-		func(events []model.Event) bool {
-			for _, e := range events {
-				if strings.Contains(e.Message, "cloud server e2e-cloud-2 reboot requested by") {
-					return true
-				}
-			}
-			return false
-		})
-	pollUntil[[]model.Event](t, server.URL+"/api/events?kind=server_rebooted", readToken, 10*time.Second,
-		func(events []model.Event) bool {
-			return len(events) == 1 && strings.Contains(events[0].Message, "cloud server e2e-cloud-2 reboot accepted")
-		})
-
-	// 17. Managed databases, over the same HTTP path an operator uses: a
-	// storage target, a database brought up through the deploy path, its
-	// connection URL shown once and revealed once more, a backup, a
-	// verification and a restore -- each answered before the host has done
-	// the work, and each finished by the agent on the other end.
-	const targetSecret = "e2e-storage-secret"
-	targetBody := []byte(`{"name":"e2e-offsite","endpoint":"https://s3.example.test","region":"eu-central-1",` +
-		`"bucket":"e2e-dumps","access_key_id":"AKIAE2E","secret_access_key":"` + targetSecret + `","path_style":true}`)
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/storage-targets", actToken, targetBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create storage target = %d, want 201; body %s", status, body)
-	}
-	if strings.Contains(string(body), targetSecret) {
-		t.Errorf("the storage target response carries the secret access key: %s", body)
-	}
-
-	const databasesPath = "/api/projects/e2e-shop/environments/production/databases"
-	dbBody := []byte(`{"name":"orders","engine":"postgresql","host":"` + host.Name + `"}`)
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath, actToken, dbBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create database = %d, want 201; body %s", status, body)
-	}
-	var created struct {
-		model.Database
-		ConnectionURL string `json:"connection_url"`
-	}
-	if err := json.Unmarshal(body, &created); err != nil {
-		t.Fatalf("decode the created database: %v", err)
-	}
-	if created.Status != model.DatabaseCreating {
-		t.Errorf("the database answered %q, want %q", created.Status, model.DatabaseCreating)
-	}
-	if !strings.HasPrefix(created.ConnectionURL, "postgresql://orders:") {
-		t.Fatalf("connection url = %q, want a postgresql URL for orders", created.ConnectionURL)
-	}
-	password := strings.TrimSuffix(strings.TrimPrefix(created.ConnectionURL, "postgresql://orders:"), "@")
-	if at := strings.Index(password, "@"); at >= 0 {
-		password = password[:at]
-	}
-
-	running := pollUntil[[]model.Database](t, server.URL+databasesPath, readToken, 10*time.Second,
-		func(dbs []model.Database) bool {
-			return len(dbs) == 1 && dbs[0].Status != model.DatabaseCreating
-		})
-	if running[0].Status != model.DatabaseRunning {
-		t.Fatalf("the database is %q, want running", running[0].Status)
-	}
-
-	// The database went out as a deploy carrying a compose file the hub
-	// wrote, with the password in the variables that become the .env rather
-	// than in the compose file itself.
-	deploys, _ = fakeD.sent()
-	var dbDeploy model.DeploySpec
-	for _, d := range deploys {
-		if d.ApplicationID == created.ID {
-			dbDeploy = d
-		}
-	}
-	if dbDeploy.Compose == "" {
-		t.Fatalf("no deploy carried the database's compose file; the agent saw %d deploys", len(deploys))
-	}
-	for _, want := range []string{
-		"image: \"postgres:19-alpine\"",
-		"container_name: \"" + model.DatabaseContainer(created.ID) + "\"",
-		"name: \"" + model.DatabaseVolume(created.ID) + "\"",
-		"${MACHINATOR_DATABASE_PASSWORD}",
-	} {
-		if !strings.Contains(dbDeploy.Compose, want) {
-			t.Errorf("the generated compose file does not carry %q:\n%s", want, dbDeploy.Compose)
-		}
-	}
-	if strings.Contains(dbDeploy.Compose, password) {
-		t.Errorf("the generated compose file carries the password in clear:\n%s", dbDeploy.Compose)
-	}
-	if dbDeploy.Variables["MACHINATOR_DATABASE_PASSWORD"] != password {
-		t.Errorf("the deploy's variables = %v, want the database's own password", dbDeploy.Variables)
-	}
-
-	// A listing never carries the URL, a plain read carries an empty one, and
-	// revealing it takes the act scope.
-	status, body = doRequest(t, http.MethodGet, server.URL+databasesPath, readToken, nil)
-	if status != http.StatusOK || strings.Contains(string(body), password) {
-		t.Errorf("the database listing = %d, body %s: it must not carry the password", status, body)
-	}
-	status, body = doRequest(t, http.MethodGet, server.URL+databasesPath+"/orders", readToken, nil)
-	if status != http.StatusOK || strings.Contains(string(body), password) {
-		t.Errorf("reading one database = %d, body %s: it must not carry the password", status, body)
-	}
-	status, _ = doRequest(t, http.MethodGet, server.URL+databasesPath+"/orders?reveal=true", readToken, nil)
-	if status != http.StatusForbidden {
-		t.Errorf("revealing with a read-only token = %d, want 403", status)
-	}
-	status, body = doRequest(t, http.MethodGet, server.URL+databasesPath+"/orders?reveal=true", actToken, nil)
-	if status != http.StatusOK || !strings.Contains(string(body), password) {
-		t.Fatalf("revealing with the act token = %d, body %s", status, body)
-	}
-
-	// The backup: queued, carried out by the agent, and recorded.
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath+"/orders/backup", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("backup = %d, want 202; body %s", status, body)
-	}
-	var queuedBackup model.Backup
-	if err := json.Unmarshal(body, &queuedBackup); err != nil {
-		t.Fatalf("decode the queued backup: %v", err)
-	}
-	if queuedBackup.Status != model.BackupRunning {
-		t.Errorf("the backup answered %q, want %q", queuedBackup.Status, model.BackupRunning)
-	}
-	backups := pollUntil[[]model.Backup](t, server.URL+databasesPath+"/orders/backups", readToken, 10*time.Second,
-		func(bs []model.Backup) bool { return len(bs) == 1 && bs[0].Status != model.BackupRunning })
-	if backups[0].Status != model.BackupSucceeded {
-		t.Fatalf("the backup is %q, log %q", backups[0].Status, backups[0].Log)
-	}
-	if backups[0].SizeBytes != backupSize {
-		t.Errorf("the backup recorded %d bytes, want the agent's %d", backups[0].SizeBytes, backupSize)
-	}
-	sentBackups, _ := fakeB.sent()
-	if len(sentBackups) != 1 {
-		t.Fatalf("the agent ran %d backups, want 1", len(sentBackups))
-	}
-	// The target's own credential travels in clear, exactly as an
-	// application's variables do: the agent signs its own request and cannot
-	// open a ciphertext the hub sealed.
-	if sentBackups[0].Storage.SecretAccessKey != targetSecret || sentBackups[0].Storage.Bucket != "e2e-dumps" {
-		t.Errorf("the agent was sent %+v, want the storage target in clear", sentBackups[0].Storage)
-	}
-	if sentBackups[0].Container != model.DatabaseContainer(created.ID) || sentBackups[0].Key != backups[0].Key {
-		t.Errorf("the agent was sent %+v, want the database's container and the row's key", sentBackups[0])
-	}
-	if sentBackups[0].Password != password {
-		t.Error("the agent was sent a different password from the one the connection url carries")
-	}
-
-	// The verification: the same dump into a scratch container, and the row
-	// moves to verified only because the copy answered.
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/backups/"+backups[0].ID+"/verify", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("verify = %d, want 202; body %s", status, body)
-	}
-	verified := pollUntil[[]model.Backup](t, server.URL+databasesPath+"/orders/backups", readToken, 10*time.Second,
-		func(bs []model.Backup) bool { return len(bs) == 1 && bs[0].Status == model.BackupVerified })
-	if verified[0].Status != model.BackupVerified {
-		t.Fatalf("the backup is %q, want verified", verified[0].Status)
-	}
-	_, restores := fakeB.sent()
-	if len(restores) != 1 || !restores[0].Verify {
-		t.Fatalf("the agent was sent %+v, want one restore with verify set", restores)
-	}
-
-	// The restore: the same command with the flag off, which is what makes
-	// the real restore one that has already been shown to work.
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/backups/"+backups[0].ID+"/restore", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("restore = %d, want 202; body %s", status, body)
-	}
-	realRestore := false
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
-		if _, rs := fakeB.sent(); len(rs) == 2 && !rs[1].Verify {
-			realRestore = true
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !realRestore {
-		t.Error("the agent never received a restore with verify unset")
-	}
-
-	// An application in the same environment now deploys with the database's
-	// connection URL, without anyone having wired one up.
-	status, body = doRequest(t, http.MethodPost, server.URL+deployPath, actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("deploy after the database = %d, want 202; body %s", status, body)
-	}
-	var afterDatabase []model.Deployment
-	if err := json.Unmarshal(body, &afterDatabase); err != nil {
-		t.Fatalf("decode the queued deployments: %v", err)
-	}
-	pollUntil[model.Deployment](t, server.URL+"/api/deployments/"+afterDatabase[0].ID, readToken,
-		10*time.Second, func(d model.Deployment) bool { return d.Status.Done() })
-	deploys, _ = fakeD.sent()
-	last = deploys[len(deploys)-1]
-	if got := last.Variables["DATABASE_URL_ORDERS"]; !strings.HasPrefix(got, "postgresql://orders:") {
-		t.Errorf("the application was deployed with DATABASE_URL_ORDERS = %q, want the database's connection url", got)
-	}
-
-	// And a model sees the database through MCP, with no URL anywhere in it.
-	listDatabasesRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_databases"})
-	if err != nil {
-		t.Fatalf("CallTool(list_databases): %v", err)
-	}
-	if listDatabasesRes.IsError {
-		t.Fatalf("list_databases: IsError, content = %v", listDatabasesRes.Content)
-	}
-	mcpDatabases, err := json.Marshal(listDatabasesRes.StructuredContent)
-	if err != nil {
-		t.Fatalf("marshal list_databases structured content: %v", err)
-	}
-	if !strings.Contains(string(mcpDatabases), `"name":"orders"`) {
-		t.Errorf("list_databases = %s, want the database among them", mcpDatabases)
-	}
-	if strings.Contains(string(mcpDatabases), password) {
-		t.Errorf("list_databases carries the password: %s", mcpDatabases)
-	}
-
-	// 17b. A Redis database's password is in no event and no backup log: it is created, backed up and fails a
-	// restore, and everything the hub wrote about it is read back. Every collector here is a fake, so this is all
-	// the test can carry; the command lines are the audit test's and the Docker tests'.
-	redisBody := []byte(`{"name":"cache","engine":"redis","host":"` + host.Name + `"}`)
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath, actToken, redisBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create redis database = %d, want 201; body %s", status, body)
-	}
-	var redisCreated struct {
-		model.Database
-		ConnectionURL string `json:"connection_url"`
-	}
-	if err := json.Unmarshal(body, &redisCreated); err != nil {
-		t.Fatalf("decode the created redis database: %v", err)
-	}
-	redisURL, err := url.Parse(redisCreated.ConnectionURL)
-	if err != nil {
-		t.Fatalf("parse the redis connection url: %v", err)
-	}
-	redisPassword, _ := redisURL.User.Password()
-	if len(redisPassword) < 16 {
-		t.Fatalf("the redis connection url %q carries no generated password", redisCreated.ConnectionURL)
-	}
-	pollUntil[[]model.Database](t, server.URL+databasesPath, readToken, 10*time.Second,
-		func(dbs []model.Database) bool {
-			for _, d := range dbs {
-				if d.ID == redisCreated.ID {
-					return d.Status != model.DatabaseCreating
-				}
-			}
-			return false
-		})
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath+"/cache/backup", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("redis backup = %d, want 202; body %s", status, body)
-	}
-	redisBackups := pollUntil[[]model.Backup](t, server.URL+databasesPath+"/cache/backups", readToken, 10*time.Second,
-		func(bs []model.Backup) bool { return len(bs) == 1 && bs[0].Status != model.BackupRunning })
-	fakeB.mu.Lock()
-	fakeB.failRestore = "backup: redis did not answer OK"
-	fakeB.mu.Unlock()
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/backups/"+redisBackups[0].ID+"/restore", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("redis restore = %d, want 202; body %s", status, body)
-	}
-	pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action&limit=1000", readToken, 10*time.Second,
-		func(es []model.Event) bool {
-			for _, e := range es {
-				if e.Subject == "cache" && strings.Contains(e.Message, "failed") {
-					return true
-				}
-			}
-			return false
-		})
-	var written []byte
-	for _, path := range []string{"/api/events?limit=1000", databasesPath + "/cache/backups"} {
-		status, body = doRequest(t, http.MethodGet, server.URL+path, readToken, nil)
-		if status != http.StatusOK {
-			t.Fatalf("GET %s = %d", path, status)
-		}
-		written = append(written, body...)
-	}
-	if !strings.Contains(string(written), "cache") {
-		t.Fatal("the events and backups read back say nothing about the database")
-	}
-	if strings.Contains(string(written), redisPassword) {
-		t.Error("the redis database's password is in an event or a backup log")
-	}
-
-	// 17c. A MariaDB database over the same path: created with its own image and root password variable, backed up as
-	// mariadb, and destroyed, which the agent sees as one remove_database naming the container.
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath, actToken,
-		[]byte(`{"name":"ledger","engine":"mariadb","host":"`+host.Name+`"}`))
-	if status != http.StatusCreated {
-		t.Fatalf("create mariadb database = %d, want 201; body %s", status, body)
-	}
-	var mariaCreated struct {
-		model.Database
-		ConnectionURL string `json:"connection_url"`
-	}
-	if err := json.Unmarshal(body, &mariaCreated); err != nil {
-		t.Fatalf("decode the created mariadb database: %v", err)
-	}
-	if !strings.HasPrefix(mariaCreated.ConnectionURL, "mysql://root:") {
-		t.Errorf("the mariadb connection url = %q, want a mysql:// url for root", mariaCreated.ConnectionURL)
-	}
-	pollUntil[[]model.Database](t, server.URL+databasesPath, readToken, 10*time.Second,
-		func(dbs []model.Database) bool {
-			for _, d := range dbs {
-				if d.ID == mariaCreated.ID {
-					return d.Status == model.DatabaseRunning
-				}
-			}
-			return false
-		})
-	deploys, _ = fakeD.sent()
-	var mariaDeploy model.DeploySpec
-	for _, d := range deploys {
-		if d.ApplicationID == mariaCreated.ID {
-			mariaDeploy = d
-		}
-	}
-	for _, want := range []string{"image: \"mariadb:11.8\"", `MARIADB_ROOT_PASSWORD: "${MACHINATOR_DATABASE_PASSWORD}"`} {
-		if !strings.Contains(mariaDeploy.Compose, want) {
-			t.Errorf("the mariadb compose file does not carry %q:\n%s", want, mariaDeploy.Compose)
-		}
-	}
-	sentBefore, _ := fakeB.sent()
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath+"/ledger/backup", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("mariadb backup = %d, want 202; body %s", status, body)
-	}
-	pollUntil[[]model.Backup](t, server.URL+databasesPath+"/ledger/backups", readToken, 10*time.Second,
-		func(bs []model.Backup) bool { return len(bs) == 1 && bs[0].Status != model.BackupRunning })
-	sentAfter, _ := fakeB.sent()
-	if len(sentAfter) != len(sentBefore)+1 || sentAfter[len(sentAfter)-1].Engine != model.EngineMariaDB {
-		t.Errorf("the agent was not sent a mariadb backup: %+v", sentAfter)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+databasesPath+"/ledger/destroy", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("destroy = %d, want 202; body %s", status, body)
-	}
-	pollUntil[[]model.Database](t, server.URL+databasesPath, readToken, 10*time.Second,
-		func(dbs []model.Database) bool {
-			for _, d := range dbs {
-				if d.ID == mariaCreated.ID {
-					return false
-				}
-			}
-			return true
-		})
-	fakeD.mu.Lock()
-	removed := append([]string(nil), fakeD.removed...)
-	fakeD.mu.Unlock()
-	if len(removed) != 1 || removed[0] != mariaCreated.ID {
-		t.Errorf("the agent removed %v, want the one mariadb database %s", removed, mariaCreated.ID)
-	}
-
-	// 18. Runbooks: a plan an AI operator wrote and asked to run, a person's
-	// approval through the dashboard, and the steps carried out in order on
-	// the real host through the real agent.
-	//
-	// Deviation: the fake agent's own Docker collector always fails a
-	// prune (see fakeDocker.Prune), so the third step fails on the host.
-	// That is the stop-at-the-first-failure path end to end -- the restart
-	// before it is what proves a step reached the host, and the result
-	// recorded for the cleanup is what the host itself said.
-	restartsBefore := len(fakeS.restarts())
-	verbsBefore := len(fakeS.verbs())
-	runbookBody := []byte(`{"name": "site-down", "description": "when the storefront stops answering",
-		"steps": [{"kind": "restart_unit", "host": "` + host.Name + `", "unit": "nginx.service"},
-		          {"kind": "stop_unit", "host": "` + host.Name + `", "unit": "nginx.service"},
-		          {"kind": "run_cleanup", "host": "` + host.Name + `", "kinds": ["images"]}]}`)
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/runbooks", actToken, runbookBody)
-	if status != http.StatusCreated {
-		t.Fatalf("POST /api/runbooks: status %d, body %s", status, body)
-	}
-	var runbook model.Runbook
-	if err := json.Unmarshal(body, &runbook); err != nil {
-		t.Fatalf("decode runbook: %v", err)
-	}
-	// Neither step said anything about approval, so both ask for it.
-	for i, step := range runbook.Steps {
-		if !step.NeedsApproval {
-			t.Errorf("step %d does not need approval; a plan that did not mention it must", i+1)
-		}
-	}
-
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/runbooks/"+runbook.ID+"/run", actToken, nil)
-	if status != http.StatusAccepted {
-		t.Fatalf("POST /api/runbooks/%s/run: status %d, body %s", runbook.ID, status, body)
-	}
-	var runbookRun model.RunbookRun
-	if err := json.Unmarshal(body, &runbookRun); err != nil {
-		t.Fatalf("decode runbook run: %v", err)
-	}
-	if runbookRun.Status != model.RunPendingApproval {
-		t.Fatalf("run status = %q, want %q", runbookRun.Status, model.RunPendingApproval)
-	}
-
-	// The token that asked for the run cannot allow it. That is the gate:
-	// an AI operator proposes, a person decides.
-	status, body = doRequest(t, http.MethodPost,
-		server.URL+"/api/runbook-runs/"+runbookRun.ID+"/approve", actToken, nil)
-	if status != http.StatusForbidden {
-		t.Fatalf("POST approve with a token: status %d, body %s", status, body)
-	}
-	if got := len(fakeS.restarts()) + len(fakeS.verbs()); got != restartsBefore+verbsBefore {
-		t.Fatalf("the host was asked to act before anyone approved: %d calls, want %d",
-			got, restartsBefore+verbsBefore)
-	}
-
-	// A person signs in and approves through the dashboard, which is one of
-	// the two doors that work.
 	operator, operatorPassword, err := st.CreateUser(context.Background(),
 		store.NewUser{Email: "operator@e2e.test", Name: "E2E Operator"})
 	if err != nil {
@@ -3380,57 +1701,6 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("AddMembership: %v", err)
 	}
 	operatorSession := signIn(t, server.URL, operator.Email, operatorPassword)
-	// A viewer may look at the page and may not decide on it.
-	if got := postWithSession(t, server.URL+"/runbook-runs/"+runbookRun.ID+"/approve", session); got != http.StatusForbidden {
-		t.Fatalf("approve as a viewer: status %d, want 403", got)
-	}
-	if got := postWithSession(t, server.URL+"/runbook-runs/"+runbookRun.ID+"/approve", operatorSession); got != http.StatusSeeOther {
-		t.Fatalf("approve as an operator: status %d, want 303", got)
-	}
-
-	finishedRun := pollUntil[model.RunbookRun](t, server.URL+"/api/runbook-runs/"+runbookRun.ID, readToken,
-		20*time.Second, func(r model.RunbookRun) bool {
-			return r.Status == model.RunSucceeded || r.Status == model.RunFailed
-		})
-	if finishedRun.ApprovedBy != operator.Email {
-		t.Errorf("approved_by = %q, want the person who allowed it", finishedRun.ApprovedBy)
-	}
-	if finishedRun.Status != model.RunFailed || len(finishedRun.Results) != 3 {
-		t.Fatalf("run = %+v, want it failed after all three steps ran", finishedRun)
-	}
-	if !finishedRun.Results[0].OK || !strings.Contains(finishedRun.Results[0].Output, "Restarted nginx.service") {
-		t.Errorf("first result = %+v, want the restart the host answered with", finishedRun.Results[0])
-	}
-	if !finishedRun.Results[1].OK || finishedRun.Results[1].Step.Kind != model.StepStopUnit {
-		t.Errorf("second result = %+v, want the stop the host carried out", finishedRun.Results[1])
-	}
-	if finishedRun.Results[2].OK || !strings.Contains(finishedRun.Results[2].Output, "prune not available in this fake") {
-		t.Errorf("third result = %+v, want the cleanup the host refused", finishedRun.Results[2])
-	}
-	if got := fakeS.verbs(); len(got) != verbsBefore+1 || got[len(got)-1] != "stop nginx.service" {
-		t.Errorf("verbs = %v, want exactly one more, stop nginx.service", got)
-	}
-	if got := fakeS.restarts(); len(got) != restartsBefore+1 || got[len(got)-1] != "nginx.service" {
-		t.Errorf("restarts = %v, want exactly one more, of nginx.service", got)
-	}
-
-	// Both ends of the run are in the event log the same sink writes.
-	runbookEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=runbook_failed", readToken,
-		10*time.Second, func(events []model.Event) bool { return len(events) == 1 })
-	if !strings.Contains(runbookEvents[0].Message, "run_cleanup") {
-		t.Errorf("runbook_failed message = %q, want the step it stopped at", runbookEvents[0].Message)
-	}
-	pending := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=runbook_pending", readToken,
-		10*time.Second, func(events []model.Event) bool { return len(events) == 1 })
-	if pending[0].Severity != model.Warning {
-		t.Errorf("runbook_pending severity = %q, want warning", pending[0].Severity)
-	}
-
-	// The dashboard page is the other half of the person's door.
-	runbooksPage := getWithSession(t, server.URL+"/runbooks", operatorSession)
-	if !strings.Contains(runbooksPage, runbook.Name) {
-		t.Errorf("the runbooks page does not mention %q", runbook.Name)
-	}
 
 	// The alerts page: the operator closes what step 8f left of the gone containers, and reads why the other stays.
 	closePath := func(subject string) string { return fmt.Sprintf("/alerts/%d/close", exited[subject]) }
@@ -3511,28 +1781,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("ssh host units = %+v, want the fixture's two", sshUnits)
 	}
 
-	// 22. Restarting a unit on the SSH host travels the same command queue
-	// step 3 exercised for the agent host: 200, ok, the fixture recorded
-	// the restart, and an action event names the token.
+	// 22. A restart on the SSH host is refused as it is on the agent's.
 	status, body = doRequest(t, http.MethodPost,
 		server.URL+"/api/hosts/"+sshRecord.Name+"/units/nginx.service/restart", actToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("restart status = %d, body = %s", status, body)
-	}
-	var sshRestartResult model.CommandResult
-	if err := json.Unmarshal(body, &sshRestartResult); err != nil {
-		t.Fatalf("decode restart result: %v", err)
-	}
-	if !sshRestartResult.OK {
-		t.Errorf("restart result = %+v, want ok", sshRestartResult)
-	}
-	if got := sshHost.Restarted(t); !slices.Contains(got, "nginx.service") {
-		t.Errorf("fixture restarts = %v, want nginx.service among them", got)
-	}
-	sshActionEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action", readToken, 10*time.Second,
-		func(es []model.Event) bool { return len(es) > 0 && es[0].HostID == sshRecord.ID })
-	if sshActionEvents[0].Actor != "actor" {
-		t.Errorf("ssh host action event actor = %q, want %q", sshActionEvents[0].Actor, "actor")
+	if status != http.StatusForbidden || len(sshHost.Restarted(t)) != 0 {
+		t.Errorf("restart = %d %s, restarted %v; want 403 and nothing", status, body, sshHost.Restarted(t))
 	}
 
 	// 23. MCP sees the same mode the API did in step 20: get_host on the
@@ -3627,229 +1880,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("the agent's tail was asked for %+v, want one call with 5 lines", got)
 	}
 
-	// 23. A web terminal travels the same system in both directions: a person
-	// opens one from the host page, the agent opens the stream carrying the
-	// output and a second request carrying the keystrokes, what is typed into
-	// the page reaches the shell and what the shell prints comes back. Nothing
-	// here is reachable with a token: the two dashboard routes and the host's
-	// own endpoint are the whole of it.
-	// The host's own shell needs a reach of every project, so it is an owner's and not an operator's.
-	shellOwner, shellPassword, err := st.CreateUser(context.Background(),
-		store.NewUser{Email: "shell-owner@e2e.test", Name: "E2E Owner"})
-	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
+	// 25. Nothing above reached the host but reads.
+	if restarts, verbs := fakeS.restarts(), fakeS.verbs(); len(restarts)+len(verbs) != 0 {
+		t.Errorf("the host was asked to restart %v and to %v", restarts, verbs)
 	}
-	if _, err := st.AddMembership(context.Background(), orgID, shellOwner.ID, model.RoleOwner); err != nil {
-		t.Fatalf("AddMembership: %v", err)
-	}
-	terminalSession := signIn(t, server.URL, shellOwner.Email, shellPassword)
-	status, terminalPage := postFormWithSession(t, server.URL+"/hosts/"+host.Name+"/terminal", url.Values{}, terminalSession)
-	if status != http.StatusOK {
-		t.Fatalf("open a terminal: status = %d, body = %s", status, terminalPage)
-	}
-	named := terminalIDPattern.FindStringSubmatch(terminalPage)
-	if named == nil {
-		t.Fatalf("the terminal page names no session; body: %s", terminalPage)
-	}
-	terminalID := named[1]
-	terminalStream := regexp.MustCompile(`/ui/stream\?stream=([0-9a-f]+)`).FindStringSubmatch(terminalPage)
-	if terminalStream == nil {
-		t.Fatalf("the terminal page watches no stream; body: %s", terminalPage)
-	}
-
-	// The page's own connection, opened exactly as the layout does: it is both
-	// the feed the output arrives on and what holds the session open, so
-	// letting go of it is what ends the shell on the host.
-	terminalCtx, endTerminal := context.WithCancel(context.Background())
-	defer endTerminal()
-	terminalReq, err := http.NewRequestWithContext(terminalCtx, http.MethodGet,
-		server.URL+"/ui/stream?stream="+terminalStream[1], nil)
-	if err != nil {
-		t.Fatalf("NewRequest(/ui/stream): %v", err)
-	}
-	terminalReq.AddCookie(terminalSession)
-	terminalResp, err := http.DefaultClient.Do(terminalReq)
-	if err != nil {
-		t.Fatalf("GET /ui/stream: %v", err)
-	}
-	defer terminalResp.Body.Close()
-	if terminalResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /ui/stream: status %d", terminalResp.StatusCode)
-	}
-	terminalFrames := bufio.NewReader(terminalResp.Body)
-
-	// waitForFrame reads until a frame carries want, so each assertion below
-	// says which half of the terminal did not arrive.
-	waitForFrame := func(want string) {
-		t.Helper()
-		deadline := time.Now().Add(20 * time.Second)
-		for time.Now().Before(deadline) {
-			line, err := terminalFrames.ReadString('\n')
-			if err != nil {
-				t.Fatalf("reading the terminal's frames while waiting for %q: %v", want, err)
-			}
-			if strings.Contains(line, want) {
-				return
-			}
-		}
-		t.Fatalf("no frame carrying %q arrived", want)
-	}
-	waitForFrame("e2e-shell")
-
-	if status, body := postFormWithSession(t, server.URL+"/ui/terminals/"+terminalID+"/input",
-		url.Values{"line": {"uptime"}}, terminalSession); status != http.StatusNoContent {
-		t.Fatalf("send a line: status = %d, body = %s", status, body)
-	}
-	// The fake shell echoes what is typed into it, which is what a pty does:
-	// seeing it come back proves the keystrokes reached the host over its own
-	// request and the output came back over the stream.
-	waitForFrame("uptime")
-
-	if opened, container := fakeTerm.wasOpened(); !opened || container != "" {
-		t.Errorf("the host was asked for a terminal in %q, want one on the host itself", container)
-	}
-
-	openedEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=terminal_opened", readToken,
-		10*time.Second, func(events []model.Event) bool { return len(events) == 1 })
-	if openedEvents[0].Actor != shellOwner.Email {
-		t.Errorf("terminal_opened actor = %q, want the person who opened it", openedEvents[0].Actor)
-	}
-
-	if status, body := postFormWithSession(t, server.URL+"/ui/terminals/"+terminalID+"/close",
-		url.Values{}, terminalSession); status != http.StatusNoContent {
-		t.Fatalf("close the terminal: status = %d, body = %s", status, body)
-	}
-	waitForFrame(`"end":true`)
-	closedEvents := pollUntil[[]model.Event](t, server.URL+"/api/events?kind=terminal_closed", readToken,
-		10*time.Second, func(events []model.Event) bool { return len(events) == 1 })
-	if !strings.Contains(closedEvents[0].Message, "closed") {
-		t.Errorf("terminal_closed message = %q, want it to say what ended the session", closedEvents[0].Message)
-	}
-
-	// There is no door for a token, in either direction: the dashboard's own
-	// routes are not under /api/*, and the host's endpoint takes a host token.
-	if status, _ := doRequest(t, http.MethodPost, server.URL+"/api/hosts/"+host.Name+"/terminal", actToken, nil); status != http.StatusNotFound {
-		t.Errorf("POST /api/hosts/{host}/terminal with an act token: status = %d, want 404", status)
-	}
-	if status, _ := doRequest(t, http.MethodGet,
-		server.URL+"/api/agent/terminals/"+terminalID+"/input", actToken, nil); status != http.StatusUnauthorized {
-		t.Errorf("the agent's terminal endpoint with an API token: status = %d, want 401", status)
-	}
-
-	// 26. Previews, over the same HTTP and MCP paths an operator and an agent use: an owner turns them on with
-	// set_preview_settings, a signed pull_request event creates one and deploys it at the head commit, the list shows
-	// its address, and the closed event takes it away again. Then the same with no webhook at all: GitHub lists an
-	// open pull request, the poll creates the preview, and once GitHub says it is closed the poll removes it.
-	keyPEM, err := os.ReadFile("../hub/api/testdata/github-app.pem")
-	if err != nil {
-		t.Fatalf("read the app key: %v", err)
-	}
-	const hookSecret = "e2e-preview-hook-secret"
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/git-sources", actToken, mustJSON(t, map[string]any{
-		"name": "e2e-forge", "kind": "github_app", "app_id": "123456", "installation_id": "789",
-		"private_key": string(keyPEM), "webhook_secret": hookSecret,
-	}))
-	if status != http.StatusCreated {
-		t.Fatalf("create the GitHub App source: status %d, body %s", status, body)
-	}
-	var forge model.GitSource
-	if err := json.Unmarshal(body, &forge); err != nil {
-		t.Fatalf("decode the source: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath, actToken, mustJSON(t, map[string]any{
-		"name": "gallery", "kind": "compose", "hosts": []string{host.Name}, "source_id": forge.ID,
-		"source": map[string]any{
-			"kind": "compose", "ref": "main", "url": "https://github.com/acme/shop.git", "path": "compose.yml",
-		},
-	}))
-	if status != http.StatusCreated {
-		t.Fatalf("create the previewed application: status %d, body %s", status, body)
-	}
-	callActTool := func(name string, args map[string]any) *mcp.CallToolResult {
-		t.Helper()
-		res, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
-		if err != nil {
-			t.Fatalf("CallTool(%s): %v", name, err)
-		}
-		return res
-	}
-	enabled := callActTool("set_preview_settings", map[string]any{
-		"project": "e2e-shop", "environment": "production", "application": "gallery",
-		"enabled": true, "host": host.Name, "max_count": 2,
-	})
-	if enabled.IsError {
-		t.Fatalf("set_preview_settings: %v", enabled.Content)
-	}
-	previewsURL := server.URL + "/api/previews"
-	hookURL := server.URL + api.GitHubHookPath + forge.ID
-	head := strings.Repeat("a", 40)
-	fakeGH.set([]string{pullObject(21, "open", "feature-x", head)}, map[int]string{21: pullObject(21, "open", "feature-x", head)})
-	opened := []byte(`{"action":"opened","repository":{"full_name":"acme/shop"},"pull_request":` +
-		pullObject(21, "open", "feature-x", head) + `}`)
-	if status, body := postGitHubEvent(t, hookURL, "pull_request", hookSecret, opened); status != http.StatusAccepted {
-		t.Fatalf("the opened event: status %d, body %s", status, body)
-	}
-	openedList := pollUntil[[]model.Preview](t, previewsURL, readToken, 20*time.Second, func(ps []model.Preview) bool {
-		return len(ps) == 1 && ps[0].URL != ""
-	})
-	pr21 := openedList[0]
-	if pr21.Kind != model.PreviewPullRequest || pr21.Number != 21 || pr21.Commit != head ||
-		pr21.Status != model.PreviewActive || !strings.Contains(pr21.URL, ".apps.e2e-web-1.e2e.test") {
-		t.Errorf("the preview of pull request 21 is %+v", pr21)
-	}
-	var pr21Deploy model.DeploySpec
-	for _, spec := range mustSlice(fakeD.sent()) {
-		if spec.ApplicationName == pr21.Name {
-			pr21Deploy = spec
-		}
-	}
-	if pr21Deploy.ApplicationName == "" || pr21Deploy.Environment != "preview" || pr21Deploy.Ref != head {
-		t.Errorf("the agent was sent %+v for the preview, want it in the preview environment at the head commit", pr21Deploy)
-	}
-
-	fakeGH.set(nil, map[int]string{21: pullObject(21, "closed", "feature-x", head)})
-	closedBody := []byte(`{"action":"closed","repository":{"full_name":"acme/shop"},"pull_request":` +
-		pullObject(21, "closed", "feature-x", head) + `}`)
-	if status, body := postGitHubEvent(t, hookURL, "pull_request", hookSecret, closedBody); status != http.StatusAccepted {
-		t.Fatalf("the closed event: status %d, body %s", status, body)
-	}
-	pollUntil[[]model.Preview](t, previewsURL, readToken, 20*time.Second, func(ps []model.Preview) bool {
-		return len(ps) == 0
-	})
-	if removed := fakeD.removals(); len(removed) != 1 || removed[0].ApplicationName != pr21.Name ||
-		removed[0].Environment != "preview" || len(removed[0].Variables) != 0 {
-		t.Errorf("the agent was asked to remove %+v, want the preview alone and no variable", removed)
-	}
-
-	// The same with no webhook: the poll finds the open pull request, and later the closed one.
-	const poll = 22
-	fakeGH.set([]string{pullObject(poll, "open", "polled", strings.Repeat("b", 40))},
-		map[int]string{poll: pullObject(poll, "open", "polled", strings.Repeat("b", 40))})
-	polled := pollUntil[[]model.Preview](t, previewsURL, readToken, 20*time.Second, func(ps []model.Preview) bool {
-		return len(ps) == 1 && ps[0].Number == poll && ps[0].URL != ""
-	})
-	fakeGH.set(nil, map[int]string{poll: pullObject(poll, "closed", "polled", strings.Repeat("b", 40))})
-	pollUntil[[]model.Preview](t, previewsURL, readToken, 20*time.Second, func(ps []model.Preview) bool {
-		return len(ps) == 0
-	})
-	if removed := fakeD.removals(); len(removed) != 2 || removed[1].ApplicationName != polled[0].Name {
-		t.Errorf("the agent was asked to remove %+v, want the polled preview second", removed)
-	}
-	fakeGH.mu.Lock()
-	minted := fakeGH.tokens
-	fakeGH.mu.Unlock()
-	if minted == 0 {
-		t.Errorf("the poll never exchanged a token")
-	}
-	for _, e := range pollUntil[[]model.Event](t, server.URL+"/api/events?kind=action", readToken, 10*time.Second,
-		func([]model.Event) bool { return true }) {
-		if strings.Contains(e.Message, "ghs_e2e_installation_token") || strings.Contains(e.Message, hookSecret) {
-			t.Errorf("an event holds a secret: %+v", e)
-		}
+	if deploys, rollbacks := fakeD.sent(); len(deploys)+len(rollbacks) != 0 {
+		t.Errorf("the host was asked to deploy %v, %v", deploys, rollbacks)
 	}
 }
-
-// mustSlice is the deploys half of fakeDeployer.sent, so a step that only
-// cares about what was deployed reads one value rather than discarding the
-// rollbacks at every call site.
-func mustSlice(deploys, _ []model.DeploySpec) []model.DeploySpec { return deploys }

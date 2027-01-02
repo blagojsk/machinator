@@ -1,8 +1,6 @@
 package api
 
 import (
-	"errors"
-	"io"
 	"net/http"
 
 	"github.com/blagojsk/machinator/internal/hub"
@@ -42,12 +40,7 @@ func (a *api) deployApplication(w http.ResponseWriter, r *http.Request) {
 	var req deployRequest
 	// The body is optional and has always been: a deploy of what the
 	// application points at names nothing.
-	if r.ContentLength != 0 {
-		if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, "body: "+err.Error())
-			return
-		}
-	}
+	decodeAct(w, r, &req)
 	rows, err := a.svc.Deploy(r.Context(), principalFrom(r.Context()), app, req.Ref, "")
 	if err != nil {
 		a.writeRequestError(w, err)
@@ -66,12 +59,7 @@ func (a *api) rollbackApplication(w http.ResponseWriter, r *http.Request) {
 	var req rollbackRequest
 	// The body is optional: no body at all means the previous succeeded
 	// deployment, which is what a rollback usually means.
-	if r.ContentLength != 0 {
-		if err := decodeJSON(w, r, &req); err != nil && !errors.Is(err, io.EOF) {
-			writeError(w, http.StatusBadRequest, "body: "+err.Error())
-			return
-		}
-	}
+	decodeAct(w, r, &req)
 	rows, err := a.svc.Rollback(r.Context(), principalFrom(r.Context()), app, req.To, "")
 	if err != nil {
 		a.writeRequestError(w, err)
@@ -143,27 +131,8 @@ func (a *api) createHook(w http.ResponseWriter, r *http.Request) {
 // line `mach app hook` prints for whoever configures the sender.
 const HookPath = "/api/hooks/"
 
-// deployHook handles POST /api/hooks/{application_id}. It carries no bearer
-// token at all: the credential is the signature over the body, which is why
-// this endpoint is registered outside the API's own allowlist, exactly as
-// /api/agent/* is -- a git host pushes from wherever it runs.
-//
-// Every refusal is 404. An unknown application, one with no hook, a missing
-// signature and a wrong one all answer the same, so this endpoint cannot be
-// used to find out which applications a hub holds.
+// deployHook handles POST /api/hooks/{application_id}. It carries no bearer token, so it answers every request alike,
+// before any lookup: nobody learns which applications a hub holds.
 func (a *api) deployHook(w http.ResponseWriter, r *http.Request) {
-	// The raw bytes, before any decoding: the signature is over exactly what
-	// was sent, and re-encoding a parsed body would sign something else.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
-	rows, err := a.svc.HookDeploy(r.Context(), r.PathValue("application_id"),
-		r.Header.Get(hub.HookSignatureHeader()), body)
-	if err != nil {
-		a.writeServiceError(w, err)
-		return
-	}
-	writeList(w, http.StatusAccepted, rows)
+	a.writeServiceError(w, hub.ErrMonitorOnly)
 }

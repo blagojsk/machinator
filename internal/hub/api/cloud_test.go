@@ -149,45 +149,30 @@ func TestCloudCredentialLifecycle(t *testing.T) {
 	}
 }
 
-func TestCloudServerLifecycle(t *testing.T) {
+func (h *cloudTestHub) addServer(t *testing.T, cred model.CloudCredential) model.CloudServer {
+	t.Helper()
+	server, err := h.org.AddCloudServer(t.Context(), model.CloudServer{
+		CredentialID: cred.ID, Provider: cred.Provider, ProviderID: "srv-1", Name: "web-1",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	})
+	if err != nil {
+		t.Fatalf("AddCloudServer: %v", err)
+	}
+	return server
+}
+
+func TestCloudServersAreRead(t *testing.T) {
 	h := newCloudTestHub(t)
 	cred := decode[model.CloudCredential](t, h.do("POST", "/api/cloud/credentials", h.actToken, map[string]string{
 		"provider": "hetzner", "name": "prod", "token": "sk-secret",
 	}))
-
-	createResp := h.do("POST", "/api/cloud/servers", h.actToken, map[string]string{
-		"credential": cred.ID, "name": "web-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	})
-	if createResp.StatusCode != http.StatusCreated {
-		t.Fatalf("create: status = %d, want %d, body = %s", createResp.StatusCode, http.StatusCreated, body(t, createResp))
+	server := h.addServer(t, cred)
+	if got := decode[model.CloudServer](t, h.do("GET", "/api/cloud/servers/"+server.ID, h.readToken, nil)); got.ID != server.ID {
+		t.Errorf("get = %+v, want id %q", got, server.ID)
 	}
-	created := decode[model.CloudServer](t, createResp)
-	if created.Status != model.CloudServerCreating {
-		t.Fatalf("created = %+v, want status creating", created)
-	}
-
-	getResp := h.do("GET", "/api/cloud/servers/"+created.ID, h.actToken, nil)
-	if getResp.StatusCode != http.StatusOK {
-		t.Fatalf("get: status = %d, body = %s", getResp.StatusCode, body(t, getResp))
-	}
-	if got := decode[model.CloudServer](t, getResp); got.ID != created.ID {
-		t.Fatalf("get = %+v, want id %q", got, created.ID)
-	}
-
-	list := decode[[]model.CloudServer](t, h.do("GET", "/api/cloud/servers", h.actToken, nil))
-	if len(list) != 1 || list[0].ID != created.ID {
-		t.Fatalf("list = %+v", list)
-	}
-
-	delResp := h.do("DELETE", "/api/cloud/servers/"+created.ID, h.actToken, nil)
-	if delResp.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete: status = %d, want %d, body = %s", delResp.StatusCode, http.StatusNoContent, body(t, delResp))
-	}
-	delResp.Body.Close()
-
-	after := decode[model.CloudServer](t, h.do("GET", "/api/cloud/servers/"+created.ID, h.actToken, nil))
-	if after.Status != model.CloudServerDeleted {
-		t.Fatalf("after delete = %+v, want status deleted", after)
+	list := decode[[]model.CloudServer](t, h.do("GET", "/api/cloud/servers", h.readToken, nil))
+	if len(list) != 1 || list[0].ID != server.ID {
+		t.Errorf("list = %+v, want the one server", list)
 	}
 }
 
@@ -199,9 +184,7 @@ func TestCloudRequiresActScope(t *testing.T) {
 	cred := decode[model.CloudCredential](t, h.do("POST", "/api/cloud/credentials", h.actToken, map[string]string{
 		"provider": "hetzner", "name": "prod", "token": "sk-secret",
 	}))
-	server := decode[model.CloudServer](t, h.do("POST", "/api/cloud/servers", h.actToken, map[string]string{
-		"credential": cred.ID, "name": "web-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	}))
+	server := h.addServer(t, cred)
 
 	tests := []struct {
 		name, method, path string
@@ -227,41 +210,6 @@ func TestCloudRequiresActScope(t *testing.T) {
 	}
 }
 
-// TestProvisionRefusedWithoutPublicURL drives a plain newTestHub, which
-// builds its Service with no PublicURL configured, and checks that
-// provisioning answers a clear error rather than creating anything.
-func TestProvisionRefusedWithoutPublicURL(t *testing.T) {
-	h := newTestHub(t)
-	resp := h.do("POST", "/api/cloud/servers", h.actToken, map[string]string{
-		"credential": "does-not-matter", "name": "web-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	})
-	defer resp.Body.Close()
-	msg := errorMessage(t, resp)
-	if !strings.Contains(msg, "MACHINATOR_HUB_PUBLIC_URL") && !strings.Contains(msg, "public-url") {
-		t.Fatalf("error = %q, want it to name the missing public URL", msg)
-	}
-}
-
-// TestProvisionServerAnswers502ForAProviderOutage covers writeMappedError's
-// own case for a cloud.Error the provider answered with a rate limit or a
-// server failure: the caller's input was fine, so this must never be told
-// as the 400 every other rejected provision call gets.
-func TestProvisionServerAnswers502ForAProviderOutage(t *testing.T) {
-	h := newCloudTestHub(t)
-	cred := decode[model.CloudCredential](t, h.do("POST", "/api/cloud/credentials", h.actToken, map[string]string{
-		"provider": "hetzner", "name": "prod", "token": "sk-secret",
-	}))
-	h.provider.createErr = &cloud.Error{Provider: "hetzner", Status: http.StatusServiceUnavailable, Message: "server unavailable"}
-
-	resp := h.do("POST", "/api/cloud/servers", h.actToken, map[string]string{
-		"credential": cred.ID, "name": "web-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	})
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadGateway {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadGateway, body(t, resp))
-	}
-}
-
 // TestCloudCrossOrganizationIsNotFound is the tenancy wall for the new
 // endpoints: a token from another organization gets 404, never 403, for a
 // credential or a server it does not hold.
@@ -270,9 +218,7 @@ func TestCloudCrossOrganizationIsNotFound(t *testing.T) {
 	cred := decode[model.CloudCredential](t, h.do("POST", "/api/cloud/credentials", h.actToken, map[string]string{
 		"provider": "hetzner", "name": "prod", "token": "sk-secret",
 	}))
-	server := decode[model.CloudServer](t, h.do("POST", "/api/cloud/servers", h.actToken, map[string]string{
-		"credential": cred.ID, "name": "web-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	}))
+	server := h.addServer(t, cred)
 
 	otherOrg, err := h.st.AddOrganization(context.Background(), "other")
 	if err != nil {
@@ -327,181 +273,4 @@ func TestCloudEmptyListsAreNotNull(t *testing.T) {
 			}
 		})
 	}
-}
-
-// placedHub is a cloud hub with a credential and two projects, shop and billing.
-func placedHub(t *testing.T) (*cloudTestHub, model.CloudCredential, model.Project, model.Project) {
-	t.Helper()
-	h := newCloudTestHub(t)
-	cred := decode[model.CloudCredential](t, h.do("POST", "/api/cloud/credentials", h.actToken, map[string]string{
-		"provider": "hetzner", "name": "prod", "token": "sk-secret",
-	}))
-	shop, err := h.org.AddProject(context.Background(), "shop", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	billing, err := h.org.AddProject(context.Background(), "billing", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h, cred, shop, billing
-}
-
-func environmentOf(t *testing.T, h *cloudTestHub, project model.Project, name string) model.Environment {
-	t.Helper()
-	envs, err := h.org.ListEnvironments(context.Background(), project.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range envs {
-		if e.Name == name {
-			return e
-		}
-	}
-	t.Fatalf("no environment %q in %s", name, project.Name)
-	return model.Environment{}
-}
-
-func TestProvisionServerPlacement(t *testing.T) {
-	h, cred, shop, billing := placedHub(t)
-	prod := environmentOf(t, h, shop, "production")
-	billingProd := environmentOf(t, h, billing, "production")
-	other, err := h.st.AddOrganization(context.Background(), "other")
-	if err != nil {
-		t.Fatal(err)
-	}
-	foreign, err := h.st.Org(other.ID).AddProject(context.Background(), "theirs", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	provision := func(name string, extra map[string]string) *http.Response {
-		req := map[string]string{
-			"credential": cred.ID, "name": name, "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-		}
-		for k, v := range extra {
-			req[k] = v
-		}
-		return h.do("POST", "/api/cloud/servers", h.actToken, req)
-	}
-
-	tests := []struct {
-		name       string
-		extra      map[string]string
-		status     int
-		wantError  string
-		project    string
-		wantEnvIDs string
-	}{
-		{"unplaced", nil, http.StatusCreated, "", "", ""},
-		{"a project and an environment, by name", map[string]string{"project": "shop", "environment": "production"},
-			http.StatusCreated, "", shop.ID, prod.ID},
-		{"a project alone, by id", map[string]string{"project": shop.ID}, http.StatusCreated, "", shop.ID, ""},
-		{"an environment alone", map[string]string{"environment": "production"},
-			http.StatusBadRequest, "an environment needs its project", "", ""},
-		{"another organization's project", map[string]string{"project": foreign.ID},
-			http.StatusNotFound, "not found", "", ""},
-		{"an environment of another project", map[string]string{"project": "shop", "environment": billingProd.ID},
-			http.StatusNotFound, "not found", "", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			hostsBefore, _ := h.org.ListHosts(context.Background())
-			resp := provision("web-"+strings.ReplaceAll(tt.name, " ", "-"), tt.extra)
-			if resp.StatusCode != tt.status {
-				t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, tt.status, body(t, resp))
-			}
-			if tt.wantError != "" {
-				if msg := errorMessage(t, resp); msg != tt.wantError {
-					t.Errorf("error = %q, want %q", msg, tt.wantError)
-				}
-				hostsAfter, _ := h.org.ListHosts(context.Background())
-				if len(hostsAfter) != len(hostsBefore) {
-					t.Error("a refused provision created a host")
-				}
-				return
-			}
-			created := decode[model.CloudServer](t, resp)
-			if created.ProjectID != tt.project || created.EnvironmentID != tt.wantEnvIDs {
-				t.Errorf("answered %q/%q, want %q/%q", created.ProjectID, created.EnvironmentID, tt.project, tt.wantEnvIDs)
-			}
-			got := decode[model.CloudServer](t, h.do("GET", "/api/cloud/servers/"+created.ID, h.actToken, nil))
-			if got.ProjectID != tt.project || got.EnvironmentID != tt.wantEnvIDs {
-				t.Errorf("GET answered %q/%q, want %q/%q", got.ProjectID, got.EnvironmentID, tt.project, tt.wantEnvIDs)
-			}
-		})
-	}
-
-	t.Run("every read carries both keys, empty for an unplaced server", func(t *testing.T) {
-		raw := body(t, h.do("GET", "/api/cloud/servers", h.actToken, nil))
-		for _, key := range []string{`"project_id":""`, `"environment_id":""`} {
-			if !strings.Contains(raw, key) {
-				t.Errorf("list %s lacks %s", raw, key)
-			}
-		}
-	})
-}
-
-func TestRebootCloudServer(t *testing.T) {
-	h, cred, _, _ := placedHub(t)
-	ctx := context.Background()
-	server := decode[model.CloudServer](t, h.do("POST", "/api/cloud/servers", h.actToken, map[string]string{
-		"credential": cred.ID, "name": "web-1", "region": "fsn1", "size": "cx22", "image": "ubuntu-24.04",
-	}))
-
-	t.Run("a server that is still creating answers 409 with its status", func(t *testing.T) {
-		resp := h.do("POST", "/api/cloud/servers/"+server.ID+"/reboot", h.actToken, nil)
-		if resp.StatusCode != http.StatusConflict {
-			t.Fatalf("status = %d, body = %s", resp.StatusCode, body(t, resp))
-		}
-		if msg := errorMessage(t, resp); msg != "cloud server web-1 is creating, not running" {
-			t.Errorf("error = %q", msg)
-		}
-		if len(h.provider.rebooted) != 0 {
-			t.Error("the provider was asked")
-		}
-	})
-
-	if err := h.org.SetCloudServerStatus(ctx, server.ID, model.CloudServerRunning, "203.0.113.9"); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Run("a running server answers 202 with the server", func(t *testing.T) {
-		resp := h.do("POST", "/api/cloud/servers/"+server.ID+"/reboot", h.actToken, nil)
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("status = %d, body = %s", resp.StatusCode, body(t, resp))
-		}
-		got := decode[model.CloudServer](t, resp)
-		if got.ID != server.ID || got.Status != model.CloudServerRunning {
-			t.Errorf("answered %+v", got)
-		}
-		if len(h.provider.rebooted) != 1 || h.provider.rebooted[0] != server.ProviderID {
-			t.Errorf("provider reboots = %v, want [%s]", h.provider.rebooted, server.ProviderID)
-		}
-	})
-
-	t.Run("a server found by name", func(t *testing.T) {
-		resp := h.do("POST", "/api/cloud/servers/web-1/reboot", h.actToken, nil)
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("status = %d, body = %s", resp.StatusCode, body(t, resp))
-		}
-		resp.Body.Close()
-	})
-
-	t.Run("a provider outage answers 502", func(t *testing.T) {
-		h.provider.rebootErr = &cloud.Error{Provider: "hetzner", Status: http.StatusServiceUnavailable, Message: "busy"}
-		defer func() { h.provider.rebootErr = nil }()
-		resp := h.do("POST", "/api/cloud/servers/"+server.ID+"/reboot", h.actToken, nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusBadGateway {
-			t.Fatalf("status = %d, want 502", resp.StatusCode)
-		}
-	})
-
-	t.Run("a server that does not exist answers 404", func(t *testing.T) {
-		resp := h.do("POST", "/api/cloud/servers/nothing/reboot", h.actToken, nil)
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404", resp.StatusCode)
-		}
-	})
 }

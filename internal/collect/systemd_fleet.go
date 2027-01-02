@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,7 +59,12 @@ func NewSystemdWith(r Runner, o SystemdOptions) *Systemd {
 	return &Systemd{run: r, opts: o}
 }
 
-// ParseUnitGlobs splits a comma-separated list of path.Match globs and refuses one that is malformed.
+// escapedByte finds a doubled backslash, or the single one systemd writes before a byte's two hex digits.
+var escapedByte = regexp.MustCompile(`\\\\|\\x[0-9a-f]{2}`)
+
+// ParseUnitGlobs splits a comma-separated list of path.Match globs and refuses one that is malformed. A unit's name is
+// taken as systemd prints it: the backslash of an escaped byte, as in dev-a\x2db.service, stands for itself, where
+// path.Match alone would read it as an escape and match nothing.
 func ParseUnitGlobs(list string) ([]string, error) {
 	var globs []string
 	for _, g := range strings.Split(list, ",") {
@@ -66,29 +72,19 @@ func ParseUnitGlobs(list string) ([]string, error) {
 		if g == "" {
 			continue
 		}
+		given := g
+		g = escapedByte.ReplaceAllStringFunc(g, func(m string) string {
+			if m == `\\` {
+				return m
+			}
+			return `\` + m
+		})
 		if _, err := path.Match(g, ""); err != nil {
-			return nil, fmt.Errorf("unit glob %q: %w", g, err)
+			return nil, fmt.Errorf("unit glob %q: %w", given, err)
 		}
 		globs = append(globs, g)
 	}
 	return globs, nil
-}
-
-// ParseActUnits splits a comma-separated list of the exact unit names a monitor-only agent may act on. A name that
-// model.ValidName refuses, a glob among them, or one that is not a service is an error naming it.
-func ParseActUnits(list string) ([]string, error) {
-	var units []string
-	for _, u := range strings.Split(list, ",") {
-		u = strings.TrimSpace(u)
-		if u == "" {
-			continue
-		}
-		if !model.ValidName(u) || !strings.HasSuffix(u, ".service") {
-			return nil, fmt.Errorf("%q is not an exact unit name ending in .service", u)
-		}
-		units = append(units, u)
-	}
-	return units, nil
 }
 
 // ParseTimers splits a comma-separated list of name.timer=maxage entries. A bare name means DefaultTimerMaxAge.

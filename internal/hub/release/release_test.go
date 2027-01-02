@@ -8,11 +8,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -324,4 +330,108 @@ func TestEvictExpiredBinaries(t *testing.T) {
 	if _, ok := src.binaries["v0.2.0/linux/amd64"]; !ok {
 		t.Error("fresh entry v0.2.0/linux/amd64 was evicted along with the expired one")
 	}
+}
+
+// slowBody is a download that takes total to arrive.
+type slowBody struct {
+	io.Reader
+	total time.Duration
+	ctx   context.Context
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if b.total > 0 {
+		select {
+		case <-time.After(b.total):
+			b.total = 0
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+	}
+	return b.Reader.Read(p)
+}
+
+func (b *slowBody) Close() error { return nil }
+
+// slowGitHub is a release whose tarball takes download to arrive, answered without a socket so synctest's clock runs.
+func slowGitHub(t *testing.T, download time.Duration, tarballs *atomic.Int32) http.RoundTripper {
+	t.Helper()
+	const name = "machinator_0.3.1_linux_amd64.tar.gz"
+	tarball := makeTarball(t, "pretend binary")
+	return roundTripper(func(r *http.Request) (*http.Response, error) {
+		answer := func(body []byte, after time.Duration) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK,
+				Body: &slowBody{Reader: bytes.NewReader(body), total: after, ctx: r.Context()}}, nil
+		}
+		switch path.Base(r.URL.Path) {
+		case "v0.3.1":
+			return answer([]byte(`{"assets":[{"id":1,"name":"`+name+
+				`"},{"id":2,"name":"machinator_0.3.1_checksums.txt"}]}`), 0)
+		case "1":
+			tarballs.Add(1)
+			return answer(tarball, download)
+		default:
+			return answer([]byte(sha256Hex(tarball)+"  "+name+"\n"), 0)
+		}
+	})
+}
+
+type roundTripper func(*http.Request) (*http.Response, error)
+
+func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestASlowDownloadOutlivesItsCaller(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var tarballs atomic.Int32
+		src := New(Config{HTTPClient: &http.Client{Transport: slowGitHub(t, 2*time.Minute, &tarballs)}})
+
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if _, _, err := src.AgentBinary(ctx, "v0.3.1", "amd64"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the first caller got %v, want its own deadline", err)
+		}
+		time.Sleep(2 * time.Minute)
+		data, _, err := src.AgentBinary(t.Context(), "v0.3.1", "amd64")
+		if err != nil || string(data) != "pretend binary" {
+			t.Fatalf("the next caller got %q, %v, want the binary", data, err)
+		}
+		if n := tarballs.Load(); n != 1 {
+			t.Errorf("the tarball was downloaded %d times, want once", n)
+		}
+	})
+}
+
+func TestADownloadIsGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var tarballs atomic.Int32
+		var logs bytes.Buffer
+		src := New(Config{HTTPClient: &http.Client{Transport: slowGitHub(t, time.Hour, &tarballs)},
+			Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+		start := time.Now()
+		if _, _, err := src.AgentBinary(t.Context(), "v0.3.1", "amd64"); !errors.Is(err, ErrTooSlow) {
+			t.Fatalf("err = %v, want ErrTooSlow", err)
+		}
+		if took := time.Since(start); took != DownloadTimeout {
+			t.Errorf("given up after %s, want %s", took, DownloadTimeout)
+		}
+		if !strings.Contains(logs.String(), "took longer than") {
+			t.Errorf("log = %q, want it to say the download was too slow", logs.String())
+		}
+	})
+}
+
+func TestASlowListIsGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		src := New(Config{HTTPClient: &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK,
+				Body: &slowBody{Reader: strings.NewReader("[]"), total: time.Hour, ctx: r.Context()}}, nil
+		})}})
+		start := time.Now()
+		if _, err := src.Versions(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want a deadline", err)
+		}
+		if took := time.Since(start); took != metadataTimeout {
+			t.Errorf("given up after %s, want %s", took, metadataTimeout)
+		}
+	})
 }

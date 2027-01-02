@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,12 @@ const cacheTTL = 10 * time.Minute
 // never anywhere near this.
 const maxAssetSize = 256 << 20
 
+// metadataTimeout bounds one answer that is a page of JSON, and the wait for any answer's headers.
+const metadataTimeout = 30 * time.Second
+
+// DownloadTimeout bounds the download of one release's assets, for a hub on a slow connection.
+const DownloadTimeout = 10 * time.Minute
+
 // userAgent is sent on every request: the GitHub API refuses an
 // unauthenticated request with none at all.
 const userAgent = "machinator-hub/release"
@@ -51,13 +58,17 @@ const userAgent = "machinator-hub/release"
 // which the API answers with 404.
 var ErrNotFound = errors.New("release: not found")
 
+// ErrTooSlow is returned when a release's assets did not arrive within DownloadTimeout.
+var ErrTooSlow = fmt.Errorf("release: the download took longer than %s", DownloadTimeout)
+
 // Config builds a [Source]. Every field but Repo has a working zero value.
 type Config struct {
 	Repo       string           // "owner/repo"; "" means DefaultRepo
 	Token      string           // sent as "Authorization: token <Token>" when set; required for a private repository
-	HTTPClient *http.Client     // nil means a client with a 30s timeout
+	HTTPClient *http.Client     // nil means one that waits 30s for an answer's headers
 	APIBase    string           // "" means https://api.github.com; a test points this at an httptest server
 	Now        func() time.Time // nil means time.Now
+	Logger     *slog.Logger     // nil means no log; it gets a failed download, whose caller may be gone
 }
 
 // Source lists and downloads machinator releases from GitHub, with its own
@@ -68,6 +79,7 @@ type Source struct {
 	http    *http.Client
 	apiBase string
 	now     func() time.Time
+	log     *slog.Logger
 
 	mu         sync.Mutex
 	versions   []string
@@ -104,7 +116,9 @@ func New(cfg Config) *Source {
 	}
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.ResponseHeaderTimeout = metadataTimeout
+		client = &http.Client{Transport: transport}
 	}
 	base := cfg.APIBase
 	if base == "" {
@@ -114,12 +128,17 @@ func New(cfg Config) *Source {
 	if now == nil {
 		now = time.Now
 	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
 	return &Source{
 		repo:     repo,
 		token:    cfg.Token,
 		http:     client,
 		apiBase:  strings.TrimRight(base, "/"),
 		now:      now,
+		log:      logger,
 		binaries: make(map[string]cachedBinary),
 		inflight: make(map[string]*binaryCall),
 	}
@@ -175,6 +194,9 @@ func (s *Source) AgentBinary(ctx context.Context, version, arch string) ([]byte,
 // for that fetch instead of starting its own, which is what keeps a fleet
 // of agents asking about the same release in the same minute costing GitHub
 // one call rather than one per agent, cold cache included.
+//
+// The fetch outlives the caller that started it: an agent gives up long
+// before a slow download ends, and its next try finds the binary here.
 func (s *Source) Binary(ctx context.Context, version, osName, arch string) ([]byte, string, error) {
 	key := version + "/" + osName + "/" + arch
 	if c, ok := s.cachedBinary(key); ok {
@@ -182,22 +204,34 @@ func (s *Source) Binary(ctx context.Context, version, osName, arch string) ([]by
 	}
 
 	s.mu.Lock()
-	if call, ok := s.inflight[key]; ok {
-		s.mu.Unlock()
-		select {
-		case <-call.done:
-			return call.data, call.sha256, call.err
-		case <-ctx.Done():
-			return nil, "", ctx.Err()
-		}
+	call, ok := s.inflight[key]
+	if !ok {
+		call = &binaryCall{done: make(chan struct{})}
+		s.inflight[key] = call
+		go s.fetchInto(context.WithoutCancel(ctx), call, key, version, osName, arch)
 	}
-	call := &binaryCall{done: make(chan struct{})}
-	s.inflight[key] = call
 	s.mu.Unlock()
 
+	select {
+	case <-call.done:
+		return call.data, call.sha256, call.err
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
+}
+
+// fetchInto runs the fetch call stands for and caches what it brought before it lets the waiting callers go.
+func (s *Source) fetchInto(ctx context.Context, call *binaryCall, key, version, osName, arch string) {
+	ctx, cancel := context.WithTimeoutCause(ctx, DownloadTimeout, ErrTooSlow)
+	defer cancel()
 	data, sum, err := s.fetchBinary(ctx, version, osName, arch)
+	if err != nil && context.Cause(ctx) == ErrTooSlow {
+		err = fmt.Errorf("%w: %w", ErrTooSlow, err)
+	}
+	if err != nil {
+		s.log.Warn("release: download failed", "version", version, "os", osName, "arch", arch, "error", err)
+	}
 	call.data, call.sha256, call.err = data, sum, err
-	close(call.done)
 
 	s.mu.Lock()
 	delete(s.inflight, key)
@@ -206,8 +240,7 @@ func (s *Source) Binary(ctx context.Context, version, osName, arch string) ([]by
 	}
 	s.evictExpiredBinaries()
 	s.mu.Unlock()
-
-	return data, sum, err
+	close(call.done)
 }
 
 func (s *Source) cachedBinary(key string) (cachedBinary, bool) {
@@ -355,6 +388,8 @@ func (s *Source) get(ctx context.Context, url, accept string) (*http.Response, e
 
 // getJSON GETs url and decodes its body into v.
 func (s *Source) getJSON(ctx context.Context, url string, v any) error {
+	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	defer cancel()
 	resp, err := s.get(ctx, url, "application/vnd.github+json")
 	if err != nil {
 		return fmt.Errorf("release: GET %s: %w", url, err)

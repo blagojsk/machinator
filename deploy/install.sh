@@ -6,9 +6,8 @@
 # disk, so running it again is how you change anything.
 #
 # `agent` also takes --bin-dir and --config-dir to install an agent beside a
-# hub on the same host, --units, --timers and --monitor-only for a host that is
-# only watched, --user, --docker-proxy and --act-units to run that agent without
-# root, --no-start to leave the agent as it is, stopped or running, and --token -
+# hub on the same host, --units and --timers for what it reports, --user and
+# --docker-proxy to run it without root, --no-start to leave the agent as it is, stopped or running, and --token -
 # to read the token from standard input instead of argv.
 #
 # POSIX sh on purpose: this runs on whatever /bin/sh a fresh VPS has, before
@@ -43,11 +42,11 @@ usage() {
 Usage:
   $PROG agent --hub <url> [--token <token|-> | --env-file <path>] [--version <v>] [--interval 10s]
               [--docker /var/run/docker.sock|none] [--source <url-or-path>]
-              [--github-token <token>] [--with-pack] [--relay]
+              [--github-token <token>] [--with-pack]
               [--bin-dir /usr/local/bin] [--config-dir /etc/machinator]
               [--units <globs>] [--timers <name.timer=maxage,...>]
-              [--certs <name[@host:port],...>] [--monitor-only] [--no-start]
-              [--user <name> [--docker-proxy] [--act-units <name.service,...>]]
+              [--certs <name[@host:port],...>] [--no-start]
+              [--user <name> [--docker-proxy]]
   $PROG hub [--version <v>] [--listen 127.0.0.1:8080] [--dir /opt/machinator]
             [--install-docker] [--source <url-or-path>] [--github-token <token>] [--with-backup]
   $PROG --help
@@ -68,11 +67,6 @@ together with --source, since that path never talks to GitHub.
 /usr/local/bin, verified against the SHA-256 published beside it. Only an
 application of kind buildpack needs it; a Dockerfile or a static site is
 built by Docker, which the host already has.
---relay prepares this host to relay for hosts that have no public address:
-it creates the machinator-relay user, whose only privilege is forwarding a
-Unix socket, the directory those sockets are bound in, and the sshd block
-that allows it. The hub writes that user's authorized_keys itself, through a
-configure_relay command; nothing here installs a key.
 --env-file reads MACHINATOR_AGENT_TOKEN and MACHINATOR_GITHUB_TOKEN from NAME=value lines of a file, without
 sourcing it, so neither is on a command line; it cannot be combined with --token.
 --token - reads the token from the first line of standard input, so it is
@@ -81,21 +75,19 @@ never on a command line. --bin-dir and --config-dir move the binary (and the
 every existing install where it is. --units (comma-separated globs) and
 --timers (comma-separated name.timer=maxage) and --certs (comma-separated
 name[@host:port]) are written to agent.env as MACHINATOR_AGENT_UNITS,
-MACHINATOR_AGENT_TIMERS and MACHINATOR_AGENT_CERTS. --monitor-only makes the
-agent refuse every command but the log kinds and drops the bin dir from the
-unit's writable paths. A path or list holding whitespace, a quote, a
+MACHINATOR_AGENT_TIMERS and MACHINATOR_AGENT_CERTS. A path or list holding whitespace, a quote, a
 backslash or \$ is refused, since systemd reads agent.env literally.
 The agent token is optional: without one in --token or in --env-file, the one <config-dir>/agent.env already
 holds is kept. With no such token the install exits 2, unless --no-start is given, which writes it empty.
 --no-start writes the binary, agent.env and the unit and reloads systemd, and does not enable, start or restart
 machinator-agent. A Docker proxy that is on is still restarted.
 --user runs the agent as its own system user instead of root, created when it does not exist, in its own group
-only; it needs --monitor-only and one of --docker none and --docker-proxy. agent.env is then 0640 root:<name>.
+only; it needs one of --docker none and --docker-proxy. agent.env is then 0640 root:<name>.
 --docker-proxy lets that agent read containers through "machinator docker-proxy", a read-only proxy of Docker's
 socket: it writes the proxy's user, socket and service units, and enables and starts neither. A proxy that is
 already on is restarted at every install, with --no-start too.
---act-units (exact unit names ending in .service) writes the polkit rule that lets the --user user start, stop
-and restart those units, and the agent the same list; it needs polkit 0.106 or later.
+The agent only monitors: it reports and sends logs, and changes nothing on this host. --monitor-only is accepted and
+changes nothing. --act-units and --relay of earlier versions are accepted and ignored with a warning.
 EOF
 }
 
@@ -507,7 +499,7 @@ resolve_agent_token() {
 		usage_die "no agent token: give --token or MACHINATOR_AGENT_TOKEN in --env-file; $1/agent.env holds none"
 }
 
-# valid_user_name NAME: the name reaches a sed program, a polkit rule, file paths and unit files.
+# valid_user_name NAME: the name reaches a sed program, file paths and unit files.
 valid_user_name() (
 	LC_ALL=C
 	case $1 in
@@ -515,41 +507,6 @@ valid_user_name() (
 	esac
 	[ "${#1}" -le 32 ]
 )
-
-# valid_unit_list LIST: comma-separated exact unit names, each one model.ValidName accepts, ending in .service.
-valid_unit_list() (
-	LC_ALL=C
-	case $1 in
-	'' | ,* | *, | *,,*) exit 1 ;;
-	esac
-	IFS=,
-	set -f
-	for u in $1; do
-		case $u in
-		[!A-Za-z0-9]* | *[!A-Za-z0-9._@:-]*) exit 1 ;;
-		*.service) ;;
-		*) exit 1 ;;
-		esac
-		[ "${#u}" -le 256 ] || exit 1
-	done
-)
-
-# polkit_at_least_106: polkit answers "0.105" up to the release it renumbered, and a bare "121" or later after it.
-polkit_at_least_106() {
-	have pkaction || return 1
-	polkit_version=$(pkaction --version 2>/dev/null | awk '{ print $NF; exit }')
-	polkit_major=${polkit_version%%.*}
-	polkit_minor=0
-	case $polkit_version in
-	*.*)
-		polkit_minor=${polkit_version#*.}
-		polkit_minor=${polkit_minor%%.*}
-		;;
-	esac
-	case $polkit_major in '' | *[!0-9]*) return 1 ;; esac
-	case $polkit_minor in '' | *[!0-9]*) return 1 ;; esac
-	[ "$polkit_major" -gt 0 ] || [ "$polkit_minor" -ge 106 ]
-}
 
 # check_service_user NAME refuses, before anything is written, a user the installer could not create or must not
 # run a service as.
@@ -566,23 +523,20 @@ check_service_user() {
 	fi
 }
 
-# preflight_watched USER DOCKER_PROXY ACT_UNITS ROOT holds every refusal of a --user install that depends on the
+# preflight_watched USER DOCKER_PROXY ROOT holds every refusal of a --user install that depends on the
 # host; ROOT is empty outside the tests.
 preflight_watched() {
 	check_service_user "$1"
 	# systemd gives an existing StateDirectory, and all that is in it, to the unit's user.
-	state_dir=$4/var/lib/$1
+	state_dir=$3/var/lib/$1
 	if [ -e "$state_dir" ] || [ -L "$state_dir" ]; then
 		[ "$(ls -ld "$state_dir" | awk '{ print $3 }')" = "$1" ] ||
 			die "/var/lib/$1 exists and is not $1's; give another user or remove it"
 	fi
 	if [ -n "$2" ]; then
 		getent group docker >/dev/null 2>&1 || die "--docker-proxy needs Docker: no group docker"
-		[ -S "$4/var/run/docker.sock" ] || die "--docker-proxy needs Docker: no socket /var/run/docker.sock"
+		[ -S "$3/var/run/docker.sock" ] || die "--docker-proxy needs Docker: no socket /var/run/docker.sock"
 		check_service_user machinator-docker-proxy
-	fi
-	if [ -n "$3" ]; then
-		polkit_at_least_106 && [ -d "$4/etc/polkit-1/rules.d" ] || die "--act-units needs polkit 0.106 or later"
 	fi
 }
 
@@ -614,8 +568,8 @@ write_agent_env() {
 			[ -z "$units" ] || printf 'MACHINATOR_AGENT_UNITS=%s\n' "$units"
 			[ -z "$timers" ] || printf 'MACHINATOR_AGENT_TIMERS=%s\n' "$timers"
 			[ -z "$certs" ] || printf 'MACHINATOR_AGENT_CERTS=%s\n' "$certs"
-			[ -z "$monitor_only" ] || printf 'MACHINATOR_AGENT_MONITOR_ONLY=true\n'
-			[ -z "$act_units" ] || printf 'MACHINATOR_AGENT_ACT_UNITS=%s\n' "$act_units"
+			# For an older binary put back in place: this one monitors whatever it says.
+			printf 'MACHINATOR_AGENT_MONITOR_ONLY=true\n'
 			[ -z "$2" ] || printf 'MACHINATOR_AGENT_STATE_DIR=/var/lib/%s\n' "$2"
 		} >"$env_file_out"
 	)
@@ -626,25 +580,6 @@ write_agent_env() {
 		chown root:root "$env_file_out"
 		chmod 0600 "$env_file_out"
 	fi
-}
-
-# write_polkit_rule NAME LIST RULES_DIR lets NAME start, stop and restart the units of LIST, which passed
-# valid_unit_list, and answers nothing else.
-write_polkit_rule() {
-	rule_file=$3/49-$1.rules
-	rule_units=$(printf '%s' "$2" | sed 's/,/", "/g')
-	{
-		printf '// Written by machinator install.sh: %s may start, stop and restart these units.\n' "$1"
-		printf 'polkit.addRule(function(action, subject) {\n'
-		printf '\tif (action.id == "org.freedesktop.systemd1.manage-units" && subject.user == "%s" &&\n' "$1"
-		printf '\t\t["%s"].indexOf(action.lookup("unit")) >= 0 &&\n' "$rule_units"
-		printf '\t\t["start", "stop", "restart"].indexOf(action.lookup("verb")) >= 0) {\n'
-		printf '\t\treturn polkit.Result.YES;\n'
-		printf '\t}\n'
-		printf '});\n'
-	} >"$rule_file"
-	chown root:root "$rule_file"
-	chmod 0644 "$rule_file"
 }
 
 # write_proxy_units BIN_DIR NAME UNIT_DIR writes the read-only Docker proxy's socket, which only root and NAME's
@@ -717,32 +652,25 @@ remove_proxy_units() {
 	done
 }
 
-# remove_polkit_rules KEEP RULES_DIR removes every rule this script wrote but the user KEEP's, so that no user of an
-# earlier install keeps a right this one did not give.
+# remove_polkit_rules RULES_DIR removes the rules an earlier version of this script wrote, which let an agent's user
+# start, stop and restart units.
 remove_polkit_rules() {
-	for old_rule in "$2"/49-*.rules; do
-		[ "$old_rule" != "$2/49-$1.rules" ] || continue
+	for old_rule in "$1"/49-*.rules; do
 		if [ -f "$old_rule" ] && grep -q '^// Written by machinator install\.sh: ' "$old_rule"; then
 			rm -f "$old_rule"
 		fi
 	done
 }
 
-# write_watched_files BIN_DIR NAME DOCKER_PROXY ACT_UNITS UNIT_DIR RULES_DIR writes what a --user install was
-# asked for and removes what an earlier one left that was not asked for this time. An install without --user, NAME
-# empty, only removes.
+# write_watched_files BIN_DIR NAME DOCKER_PROXY UNIT_DIR RULES_DIR writes the proxy's units when they were asked for,
+# and removes what an earlier install left.
 write_watched_files() {
 	if [ -n "$3" ]; then
-		write_proxy_units "$1" "$2" "$5"
+		write_proxy_units "$1" "$2" "$4"
 	else
-		remove_proxy_units "$5"
+		remove_proxy_units "$4"
 	fi
-	if [ -n "$4" ]; then
-		write_polkit_rule "$2" "$4" "$6"
-		remove_polkit_rules "$2" "$6"
-	else
-		remove_polkit_rules "" "$6"
-	fi
+	remove_polkit_rules "$5"
 }
 
 # start_agent NO_START restarts an active agent and enables and starts an inactive one; with NO_START, neither.
@@ -757,14 +685,13 @@ start_agent() {
 	fi
 }
 
-# warn_deploy_tools MONITOR_ONLY names the tools of a deploy, which the agent does not ship, that this host lacks.
-# None is fatal, since monitoring works without them, but a deploy would fail with nothing to say why. An agent that
-# only monitors refuses a deploy anyway.
-warn_deploy_tools() {
-	[ -z "$1" ] || return 0
-	have git || echo "warning: git not found; deploys will fail until it is installed"
-	docker compose version >/dev/null 2>&1 ||
-		echo "warning: docker compose not found; deploys will fail until the compose plugin is installed"
+# warn_ignored ACT_UNITS RELAY names each flag of an earlier version that was given and does nothing any more.
+warn_ignored() {
+	[ -z "$1" ] || echo "--act-units is ignored: machinator only monitors" >&2
+	[ -n "$2" ] || return 0
+	echo "--relay is ignored: machinator only monitors" >&2
+	! id machinator-relay >/dev/null 2>&1 ||
+		echo "the user machinator-relay, its home and its sshd block are an earlier install's; remove them by hand" >&2
 }
 
 cmd_agent() {
@@ -783,7 +710,6 @@ cmd_agent() {
 	units=""
 	timers=""
 	certs=""
-	monitor_only=""
 	no_start=""
 	run_user=""
 	docker_proxy=""
@@ -867,7 +793,6 @@ cmd_agent() {
 			shift 2
 			;;
 		--monitor-only)
-			monitor_only=1
 			shift
 			;;
 		--no-start)
@@ -885,7 +810,7 @@ cmd_agent() {
 			;;
 		--act-units)
 			[ $# -ge 2 ] || usage_die "--act-units requires a value"
-			act_units=$2
+			act_units=1
 			shift 2
 			;;
 		--help | -h)
@@ -911,7 +836,6 @@ cmd_agent() {
 	refuse_unsafe --units "$units"
 	refuse_unsafe --timers "$timers"
 	refuse_unsafe --certs "$certs"
-	refuse_unsafe --act-units "$act_units"
 	if [ -n "$run_user" ]; then
 		valid_user_name "$run_user" ||
 			usage_die "--user must be a user name of a-z, 0-9, _ and -, at most 32 characters"
@@ -921,25 +845,19 @@ cmd_agent() {
 		if [ -n "$docker_given" ] && [ "$docker_sock" != "none" ]; then
 			usage_die "--user takes --docker none or --docker-proxy"
 		fi
-		missing=""
-		[ -n "$monitor_only" ] || missing="--monitor-only"
-		[ -n "$docker_given$docker_proxy" ] || missing="${missing:+$missing and }--docker none or --docker-proxy"
-		[ -z "$missing" ] || usage_die "--user needs $missing"
+		[ -n "$docker_given$docker_proxy" ] || usage_die "--user needs --docker none or --docker-proxy"
 		[ -z "$docker_proxy" ] || [ -z "$docker_given" ] || usage_die "--docker-proxy cannot be given with --docker"
 	else
 		[ -z "$docker_proxy" ] || usage_die "--docker-proxy needs --user"
-		[ -z "$act_units" ] || usage_die "--act-units needs --user"
 	fi
-	[ -z "$act_units" ] || valid_unit_list "$act_units" ||
-		usage_die "--act-units takes comma-separated unit names ending in .service, with no glob"
 	[ "$docker_sock" = "none" ] && docker_sock=""
+	warn_ignored "$act_units" "$relay"
 
 	require_root
 	require_linux
 	have systemctl || die "agent mode requires systemd (systemctl not found)"
-	[ -z "$run_user" ] || preflight_watched "$run_user" "$docker_proxy" "$act_units" ""
+	[ -z "$run_user" ] || preflight_watched "$run_user" "$docker_proxy" ""
 	resolve_agent_token "$config_dir" "$token" "$no_start"
-	warn_deploy_tools "$monitor_only"
 
 	arch=$(detect_arch)
 	version=$(resolve_version "$version" "$source" "$github_token")
@@ -960,16 +878,11 @@ cmd_agent() {
 	chmod 0755 "$config_dir"
 	write_agent_env "$config_dir" "$run_user"
 
-	write_agent_unit "$bin_dir" "$config_dir" "$monitor_only" "$run_user" "$docker_proxy" /etc/systemd/system
-	write_watched_files "$bin_dir" "$run_user" "$docker_proxy" "$act_units" \
-		/etc/systemd/system /etc/polkit-1/rules.d
+	write_agent_unit "$bin_dir" "$config_dir" "$run_user" "$docker_proxy" /etc/systemd/system
+	write_watched_files "$bin_dir" "$run_user" "$docker_proxy" /etc/systemd/system /etc/polkit-1/rules.d
 	systemctl daemon-reload
 	[ -z "$docker_proxy" ] || settle_proxy
 	start_agent "$no_start"
-
-	if [ -n "$relay" ]; then
-		install_relay
-	fi
 
 	echo
 	if [ -n "$no_start" ]; then
@@ -982,93 +895,7 @@ cmd_agent() {
 	echo "reporting to $hub_url"
 }
 
-# install_relay prepares this host to relay for hosts with no public address:
-# the machinator-relay user a reverse tunnel connects as, the directory its
-# forwarded sockets are bound in, and the sshd block that lets it forward one
-# socket and do nothing else.
-#
-# No key is installed here. The hub writes that user's authorized_keys through
-# a configure_relay command, whole file at a time, so the set of hosts allowed
-# to relay through this one is the hub's to say and never drifts from what it
-# thinks it is.
-install_relay() {
-	relay_user=machinator-relay
-	relay_home=/home/$relay_user
-	# Kept byte-for-byte in step with model.RelaySocketDir, which is what the
-	# hub names in a configure_tunnel and what the proxy container mounts.
-	relay_sockets=/var/lib/machinator/relay
-
-	if id "$relay_user" >/dev/null 2>&1; then
-		echo "user $relay_user already exists"
-	elif have useradd; then
-		# A real home and a nologin shell: sshd needs the home for
-		# authorized_keys, and `ssh -N` requests no session at all, so a shell
-		# that refuses one costs the tunnel nothing and closes the account.
-		useradd --create-home --home-dir "$relay_home" --shell /usr/sbin/nologin "$relay_user" 2>/dev/null ||
-			useradd --create-home --home-dir "$relay_home" --shell /sbin/nologin "$relay_user"
-		echo "created user $relay_user"
-	else
-		die "--relay needs useradd to create the $relay_user user"
-	fi
-
-	mkdir -p "$relay_home/.ssh"
-	touch "$relay_home/.ssh/authorized_keys"
-	chown -R "$relay_user:$relay_user" "$relay_home/.ssh"
-	chmod 0700 "$relay_home/.ssh"
-	chmod 0600 "$relay_home/.ssh/authorized_keys"
-
-	# Where sshd binds the socket each host behind NAT forwards from, owned by
-	# the user that binds it. The proxy container mounts this directory, which
-	# is how the Caddy on this host reaches a socket at all — a port on the
-	# loopback address would be the host's loopback and not the container's.
-	mkdir -p "$relay_sockets"
-	chown "$relay_user:$relay_user" "$relay_sockets"
-	chmod 0755 "$relay_sockets"
-
-	# A drop-in where sshd reads one, and the main file otherwise. Appended to
-	# rather than rewritten either way, and only once: a Match block runs to
-	# the end of the file, so a second copy would be dead text under the first.
-	if [ -d /etc/ssh/sshd_config.d ]; then
-		relay_conf=/etc/ssh/sshd_config.d/machinator-relay.conf
-	else
-		relay_conf=/etc/ssh/sshd_config
-	fi
-	if grep -q "^Match User $relay_user" "$relay_conf" 2>/dev/null; then
-		echo "sshd already has a $relay_user block in $relay_conf"
-	else
-		cat >>"$relay_conf" <<RELAY_SSHD_EOF
-
-# Written by machinator: the account hosts with no public address forward
-# their proxy through. What they forward to is a Unix socket under
-# $relay_sockets and never a port — but sshd gates a socket forward on
-# AllowTcpForwarding too, so "remote" is as narrow as this can be: only a
-# forward the client asks this host to listen for, never one out of it. With
-# GatewayPorts at its default no, even that would land on the loopback address.
-# StreamLocalBindUnlink lets a reconnecting host rebind the socket it left
-# behind.
-Match User $relay_user
-    AllowTcpForwarding remote
-    AllowStreamLocalForwarding remote
-    StreamLocalBindUnlink yes
-    GatewayPorts no
-    AllowAgentForwarding no
-    X11Forwarding no
-    PermitTTY no
-    PermitTunnel no
-RELAY_SSHD_EOF
-		echo "added a $relay_user block to $relay_conf"
-	fi
-
-	# One of the two names the unit goes by, whichever this distribution uses.
-	# A reload that fails is reported and not fatal: the block is on disk
-	# either way, and a person can apply it.
-	systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null ||
-		echo "warning: could not reload sshd; reload it to let $relay_user forward"
-
-	echo "this host can now relay; attach one with: mach host tunnel attach HOST --relay $(hostname)"
-}
-
-# write_agent_unit BIN_DIR CONFIG_DIR MONITOR_ONLY USER DOCKER_PROXY UNIT_DIR installs the systemd unit.
+# write_agent_unit BIN_DIR CONFIG_DIR USER DOCKER_PROXY UNIT_DIR installs the systemd unit.
 # This heredoc is kept byte-for-byte identical to
 # deploy/machinator-agent.service — `make install-check` diffs the two —
 # because the unit shipped in the repository is the one people read to
@@ -1078,19 +905,12 @@ RELAY_SSHD_EOF
 write_agent_unit() {
 	unit_bin=$1
 	unit_config=$2
-	unit_monitor=$3
-	unit_user=$4
-	unit_proxy=$5
-	unit_dir=$6
-	if [ -n "$unit_monitor" ]; then
-		unit_rw='\1'
-	else
-		unit_rw="\\1 $unit_bin"
-	fi
+	unit_user=$3
+	unit_proxy=$4
+	unit_dir=$5
 	unit_sed="s|^ExecStart=/usr/local/bin/machinator agent\$|ExecStart=$unit_bin/machinator agent|;
 s|^EnvironmentFile=/etc/machinator/agent.env\$|EnvironmentFile=$unit_config/agent.env|;
-s|^# Put \(.*\) in /etc/machinator/agent.env,|# Put \1 in $unit_config/agent.env,|;
-s|^ReadWritePaths=\(.*\) /usr/local/bin\$|ReadWritePaths=$unit_rw|"
+s|^# Put \(.*\) in /etc/machinator/agent.env,|# Put \1 in $unit_config/agent.env,|"
 	if [ -n "$unit_user" ]; then
 		unit_after=d
 		unit_paths=/run/dbus/system_bus_socket
@@ -1130,17 +950,9 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-# /run/dbus/system_bus_socket is how `systemctl` reaches systemd itself.
-# Verified on an Ubuntu host under this exact hardening: unit
-# collection, container collection and a restart all worked with ProtectSystem
-# strict and only these two paths writable.
-# A bin dir at the end of this line is where a self_update command writes its
-# replacement binary beside the running one, then renames it in; a
-# monitor-only install leaves it off.
-ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket /usr/local/bin
-# /var/lib/machinator, created and made writable by systemd, is where a
-# deploy keeps each application's checkout and its .env: ProtectSystem=strict
-# would otherwise make the whole of /var read-only to this unit.
+# The sockets below are how the agent reads Docker and systemd. Its own binary is read-only to it: it updates nothing.
+ReadWritePaths=/var/run/docker.sock /run/dbus/system_bus_socket
+# /var/lib/machinator, created by systemd, is where the agent keeps os-updates.json.
 StateDirectory=machinator
 
 [Install]

@@ -31,10 +31,7 @@ func (a *api) updateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req updateRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "body: "+err.Error())
-		return
-	}
+	decodeAct(w, r, &req)
 	result, err := a.svc.UpdateAgent(r.Context(), principalFrom(r.Context()), host, req.Version)
 	if err != nil {
 		a.writeServiceError(w, err)
