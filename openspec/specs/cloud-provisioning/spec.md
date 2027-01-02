@@ -356,8 +356,8 @@ It SHALL be refused, before the provider is asked and before any event is writte
 | a server whose status is not `running` | 409 `cloud server <name> is <status>, not running` |
 | a token restricted to a project | 403 `forbidden: token is restricted to a project` |
 
-A `running` server always has its credential, since a credential cannot be deleted while a server that is
-not `deleted` names it, so no refusal is specified for a missing one.
+A `running` server may have lost its credential, which can be removed while a server names it (`monitor-only`). No
+refusal is specified for a missing one, since no reboot reaches the provider any more.
 
 It exists because every other verb machinator has needs the agent on the host to carry it out, and a host that
 has stopped answering is precisely the host whose agent cannot. `restart_unit` cannot reach a kernel that has

@@ -192,7 +192,7 @@ follows:
 | `POST /api/hosts/{host}/wildcard` | act | `{"domain": "..."}` as it now reads; body `{domain}`, empty clears it |
 | `GET /api/tunnel-credentials` | read | `[TunnelCredential]`, sorted by name; never a token or a private key |
 | `POST /api/tunnel-credentials` | act | the created `TunnelCredential` (201); body `{provider, name, account_id, zone_id, token}` |
-| `DELETE /api/tunnel-credentials/{id}` | act | 204, by id or name; 400 while a host is still reached through it |
+| `DELETE /api/tunnel-credentials/{id}` | act | 204, by id or name; a host still reached through it is detached |
 | `GET /api/hosts/{host}/tunnel` | read | `TunnelState` — `{host_id, attached, provider, credential_id, credential_name, relay_host_id, relay_host_name, relay_socket, hostname, hostnames}` |
 | `POST /api/hosts/{host}/tunnel` | act | the `TunnelState` as it now reads; body `{credential}` or `{relay}`, exactly one of the two |
 | `DELETE /api/hosts/{host}/tunnel` | act | 204; 400 on a host that is not reached through one |
