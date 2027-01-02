@@ -1,7 +1,7 @@
 ## 1. The check
 
-- [x] 1.1 `check-module-path.sh` and its test, in `make quick`. Verified by the test's eight cases, and by its failure
-      on master as it is: `v2.0.0 needs a module path that ends in /v2`.
+- [x] 1.1 `check-module-path.sh` and its test, in `make quick`. Verified by the test, and by its failure on master as
+      it is: `v2.0.0 needs a module path that ends in /v2`.
 
 ## 2. The path
 
