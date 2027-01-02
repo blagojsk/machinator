@@ -22,7 +22,7 @@ func (f fakeReleases) AgentBinary(context.Context, string, string) ([]byte, stri
 	return nil, "", nil
 }
 
-// TestHostReadTools drives list_releases, mount_metrics and get_proxy: each
+// TestHostReadTools drives list_releases and mount_metrics: each
 // answers what its route answers, a host of another organization is not
 // found, and each has the refusal its route has.
 func TestHostReadTools(t *testing.T) {
@@ -82,18 +82,6 @@ func TestHostReadTools(t *testing.T) {
 			name: "mount_metrics refuses a window it cannot read", tool: "mount_metrics",
 			args:    map[string]any{"host": host.Name, "path": "/", "since": "yesterday"},
 			wantErr: "since",
-		},
-		{
-			name: "get_proxy answers the host's proxy state", tool: "get_proxy",
-			args: map[string]any{"host": host.Name},
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				f.sameAsRoute(t, res, "/api/hosts/web1/proxy")
-			},
-		},
-		{
-			name: "get_proxy of another organization's host", tool: "get_proxy",
-			args:    map[string]any{"host": otherHost.ID},
-			wantErr: "not found: host",
 		},
 	})
 

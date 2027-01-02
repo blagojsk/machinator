@@ -85,8 +85,8 @@ func TestHandlerAuthenticated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(tools.Tools) != 155 {
-		t.Errorf("len(tools) = %d, want 155", len(tools.Tools))
+	if want := len(linesOf(staysFile)); len(tools.Tools) != want {
+		t.Errorf("len(tools) = %d, want %d", len(tools.Tools), want)
 	}
 
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "status"})

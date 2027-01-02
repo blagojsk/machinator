@@ -16,6 +16,7 @@ import (
 	"github.com/blagojsk/machinator/internal/hub/api"
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -98,6 +99,46 @@ func (f *fixture) runToolCases(t *testing.T, cs *mcp.ClientSession, actor string
 			}
 		})
 	}
+}
+
+// earlier stores the rows of an earlier release, with the two projects on host and the rest on a new host relay-1.
+func (f *fixture) earlier(t *testing.T, host model.Host) storetest.Earlier {
+	t.Helper()
+	relay, _, err := f.org.AddHost(context.Background(), "relay-1")
+	if err != nil {
+		t.Fatalf("AddHost: %v", err)
+	}
+	return storetest.EarlierRelease(t, f.st, f.orgID, host.ID, relay.ID)
+}
+
+// neighbourProject stores a project of another organization, with one environment and one application, all named by the
+// ids it returns in that order.
+func (f *fixture) neighbourProject(t *testing.T, orgID string) (project, env, app string) {
+	t.Helper()
+	project, env, app = "feed0001", "feed0002", "feed0003"
+	storetest.Exec(t, f.st, `INSERT INTO projects (id, org_id, name, created_at) VALUES ($1, $2, 'theirs', now())`,
+		project, orgID)
+	storetest.Exec(t, f.st, `INSERT INTO environments (id, org_id, project_id, name, created_at)
+		VALUES ($1, $2, $3, 'production', now())`, env, orgID, project)
+	storetest.Exec(t, f.st, `INSERT INTO applications (id, org_id, project_id, environment_id, name, kind, source, hosts,
+		created_at, updated_at) VALUES ($1, $2, $3, $4, 'web', 'compose', '{}', '{}', now(), now())`,
+		app, orgID, project, env)
+	return project, env, app
+}
+
+// onlineHost adds a host and reports it once, which is what every command to
+// it requires.
+func (f *fixture) onlineHost(t *testing.T, name string) model.Host {
+	t.Helper()
+	host, _, err := f.org.AddHost(context.Background(), name)
+	if err != nil {
+		t.Fatalf("AddHost(%q): %v", name, err)
+	}
+	report := model.Report{Host: model.HostInfo{Hostname: name}, Sample: model.Sample{At: time.Now()}}
+	if _, err := f.svc.Ingest(context.Background(), host, report); err != nil {
+		t.Fatalf("Ingest: %v", err)
+	}
+	return host
 }
 
 // otherOrgPrincipal makes a second organization and returns an act token's

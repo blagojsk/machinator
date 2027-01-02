@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -118,5 +119,63 @@ func TestProjectAccessReadsTheProjectsOwnContainers(t *testing.T) {
 				t.Errorf("containers = %s, want what a token of every project gets: %s", got, everyone)
 			}
 		})
+	}
+}
+
+// A kept answer still has every key it had, with what the rows of an earlier release hold for a feature that went.
+func TestAKeptAnswerKeepsTheKeysOfAFeatureThatWent(t *testing.T) {
+	h := newTestHub(t)
+	rows := h.earlier(t)
+	h.stackReport(t, composeContainer("one-app", "running", rows.One.ApplicationStack, "web"),
+		composeContainer("one-db", "running", rows.One.DatabaseStack, "db"))
+	relay := decode[model.Host](t, h.do("GET", "/api/hosts/relay-1", h.readToken, nil)).ID
+	const preview = "/api/projects/shop/environments/preview/applications/storefront-pr-7"
+	for _, tc := range []struct {
+		path string
+		want map[string]any
+	}{
+		{"/api/hosts/web-1", map[string]any{"proxy_enabled": true, "proxy_email": "ops@example.test",
+			"wildcard_domain": "apps.example.test", "tunnel_id": "c6eb52b1", "tunnel_hostname": "web-1.example.test",
+			"tunnel_provider_id": "cf-1"}},
+		{applicationPath(rows.Two), map[string]any{"source_id": "4d13281c", "registry_id": rows.Registry,
+			"build_host_id": relay, "base_dir": "services/api", "watch_paths": []any{"services/api"}, "preview_of": "",
+			"settings": map[string]any{}}},
+		{preview, map[string]any{"source_id": rows.GitSource, "preview_of": rows.One.Application}},
+		{"/api/hosts/web-1/stacks/" + rows.One.ApplicationStack, map[string]any{"owner": "application"}},
+		{"/api/hosts/web-1/stacks/" + rows.One.DatabaseStack, map[string]any{"owner": "database"}},
+	} {
+		got := decode[map[string]any](t, h.do("GET", tc.path, h.readToken, nil))
+		for key, want := range tc.want {
+			if value, ok := got[key]; !ok || !reflect.DeepEqual(value, want) {
+				t.Errorf("GET %s: %s = %v, want %v", tc.path, key, value, want)
+			}
+		}
+	}
+}
+
+// A viewer of a project reads it and is refused every change to it, whatever the scopes of the token.
+func TestAViewerOfAProjectMayNotChangeIt(t *testing.T) {
+	h := newTestHub(t)
+	shop := h.earlier(t).One
+	viewer := h.memberToken(t, shop.Project)
+	storetest.Exec(t, h.st, `UPDATE tokens SET scopes = '{read,act}' WHERE name = 'member'`)
+	storetest.Exec(t, h.st, `UPDATE project_members SET role = 'viewer' WHERE project_id = $1`, shop.Project)
+
+	project := "/api/projects/" + shop.Project
+	for _, route := range []struct{ method, path string }{
+		{"DELETE", project}, {"DELETE", project + "/environments/" + shop.Environment},
+		{"DELETE", applicationPath(shop)}, {"PUT", "/api/tags/project/" + shop.Project + "/billing"},
+		{"DELETE", "/api/tags/project/" + shop.Project + "/payments"},
+	} {
+		resp := h.do(route.method, route.path, viewer, nil)
+		status := resp.StatusCode
+		if got := errorMessage(t, resp); status != http.StatusForbidden || got != "forbidden" {
+			t.Errorf("%s %s = %d %q, want 403 forbidden", route.method, route.path, status, got)
+		}
+	}
+	resp := h.do("GET", applicationPath(shop), viewer, nil)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("reading the application = %d, want 200", resp.StatusCode)
 	}
 }

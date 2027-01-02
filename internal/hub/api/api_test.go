@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/release"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
@@ -252,10 +251,10 @@ func TestTwoDoors(t *testing.T) {
 		t.Fatalf("api token on /api/agent/report: status = %d, want %d", resp2.StatusCode, http.StatusUnauthorized)
 	}
 
-	resp3 := h.do("GET", "/api/agent/release/v0.3.1/amd64", h.readToken, nil)
+	resp3 := h.do("GET", "/api/agent/commands", h.readToken, nil)
 	defer resp3.Body.Close()
 	if resp3.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("api token on /api/agent/release: status = %d, want %d", resp3.StatusCode, http.StatusUnauthorized)
+		t.Fatalf("api token on /api/agent/commands: status = %d, want %d", resp3.StatusCode, http.StatusUnauthorized)
 	}
 
 	resp4 := h.do("GET", "/api/releases", h.hostSecret, nil)
@@ -285,9 +284,8 @@ func TestVersion(t *testing.T) {
 
 func TestForbidden(t *testing.T) {
 	h := newTestHub(t)
-	h.report(t)
 
-	resp := h.do("POST", "/api/hosts/web-1/units/nginx.service/restart", h.readToken, nil)
+	resp := h.do("DELETE", "/api/checks/1", h.readToken, nil)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusForbidden)
@@ -319,17 +317,11 @@ func TestOrgBoundaryIsNotFound(t *testing.T) {
 		{"listeners", "GET", "/api/hosts/" + h.bHost.Name + "/listeners"},
 		{"units", "GET", "/api/hosts/" + h.bHost.Name + "/units"},
 		{"unit logs", "GET", "/api/hosts/" + h.bHost.Name + "/units/nginx.service/logs"},
-		{"restart unit", "POST", "/api/hosts/" + h.bHost.Name + "/units/nginx.service/restart"},
-		{"update agent", "POST", "/api/hosts/" + h.bHost.Name + "/update"},
+		{"unit tail", "POST", "/api/hosts/" + h.bHost.Name + "/units/nginx.service/tail"},
 		{"containers", "GET", "/api/hosts/" + h.bHost.Name + "/containers"},
 		{"container metrics", "GET", "/api/hosts/" + h.bHost.Name + "/containers/app/metrics"},
 		{"container logs", "GET", "/api/hosts/" + h.bHost.Name + "/containers/app/logs"},
-		{"restart container", "POST", "/api/hosts/" + h.bHost.Name + "/containers/app/restart"},
-		{"list cleanup schedules", "GET", "/api/hosts/" + h.bHost.Name + "/cleanup"},
-		{"create cleanup schedule", "POST", "/api/hosts/" + h.bHost.Name + "/cleanup"},
-		{"run cleanup", "POST", "/api/hosts/" + h.bHost.Name + "/cleanup/run"},
-		{"get wildcard", "GET", "/api/hosts/" + h.bHost.Name + "/wildcard"},
-		{"set wildcard", "POST", "/api/hosts/" + h.bHost.Name + "/wildcard"},
+		{"container tail", "POST", "/api/hosts/" + h.bHost.Name + "/containers/app/tail"},
 		{"check results", "GET", "/api/checks/" + checkID + "/results"},
 		{"delete check", "DELETE", "/api/checks/" + checkID},
 		{"events by host", "GET", "/api/events?host=" + h.bHost.Name},
@@ -656,13 +648,24 @@ func TestExportEvents(t *testing.T) {
 	})
 }
 
-func TestRestartUnknownHost(t *testing.T) {
+func TestTailUnknownHost(t *testing.T) {
 	h := newTestHub(t)
 
-	resp := h.do("POST", "/api/hosts/does-not-exist/units/nginx.service/restart", h.actToken, nil)
+	resp := h.do("POST", "/api/hosts/does-not-exist/units/nginx.service/tail", h.actToken, nil)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusNotFound, body(t, resp))
+	}
+}
+
+func TestLogsOfAnInvalidUnitNameAre400(t *testing.T) {
+	h := newTestHub(t)
+	h.report(t)
+
+	resp := h.do("GET", "/api/hosts/web-1/units/--root/logs", h.readToken, nil)
+	status := resp.StatusCode
+	if got := errorMessage(t, resp); status != http.StatusBadRequest || !strings.Contains(got, "invalid name") {
+		t.Errorf("status = %d, error = %q, want 400 invalid name", status, got)
 	}
 }
 
@@ -677,6 +680,10 @@ func TestMetrics(t *testing.T) {
 	samples := decode[[]model.Sample](t, metricsResp)
 	if len(samples) == 0 {
 		t.Fatal("samples is empty, want at least one")
+	}
+
+	if got := decode[[]model.Sample](t, h.do("GET", "/api/hosts/web-1/metrics", h.readToken, nil)); len(got) == 0 {
+		t.Error("samples without since and step is empty, want at least one")
 	}
 
 	resp := h.do("GET", "/api/hosts/web-1/metrics?since=garbage", h.readToken, nil)
@@ -1169,30 +1176,17 @@ func TestWrongMethod(t *testing.T) {
 }
 
 // fakeReleases is a hub.ReleaseSource a test builds by hand rather than
-// reaching GitHub: one version, and one architecture's binary, with a fixed
-// SHA-256 the test already knows so it can assert the header against it.
+// reaching GitHub.
 type fakeReleases struct {
 	versions []string
-	binary   []byte
-	sha256   string
-	err      error
 }
 
 func (f *fakeReleases) Versions(context.Context) ([]string, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
 	return f.versions, nil
 }
 
-func (f *fakeReleases) AgentBinary(_ context.Context, version, arch string) ([]byte, string, error) {
-	if f.err != nil {
-		return nil, "", f.err
-	}
-	if version != "v0.3.1" || arch != "amd64" {
-		return nil, "", store.ErrNotFound
-	}
-	return f.binary, f.sha256, nil
+func (f *fakeReleases) AgentBinary(context.Context, string, string) ([]byte, string, error) {
+	return nil, "", store.ErrNotFound
 }
 
 func TestReleasesUnavailableWithoutASource(t *testing.T) {
@@ -1202,18 +1196,6 @@ func TestReleasesUnavailableWithoutASource(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusServiceUnavailable, body(t, resp))
-	}
-}
-
-func TestAgentReleaseSaysTheDownloadWasTooSlow(t *testing.T) {
-	h := newTestHub(t, func(c *hub.Config) { c.Releases = &fakeReleases{err: release.ErrTooSlow} })
-	resp := h.do("GET", "/api/agent/release/v0.3.1/amd64", h.hostSecret, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want %d", resp.StatusCode, http.StatusServiceUnavailable)
-	}
-	if text := body(t, resp); !strings.Contains(text, hub.ErrReleaseTooSlow.Error()) {
-		t.Errorf("body = %s, want %q", text, hub.ErrReleaseTooSlow)
 	}
 }
 
@@ -1272,60 +1254,5 @@ func TestListReleasesMarksNothingCurrentOffATag(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestAgentReleaseStreamsWithChecksumHeader(t *testing.T) {
-	binary := []byte("pretend agent binary")
-	fake := &fakeReleases{binary: binary, sha256: "deadbeef"}
-	h := newTestHub(t, func(c *hub.Config) { c.Releases = fake })
-
-	resp := h.do("GET", "/api/agent/release/v0.3.1/amd64", h.hostSecret, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("status = %d, want 200, body = %s", resp.StatusCode, body(t, resp))
-	}
-	if got := resp.Header.Get(model.ReleaseSHA256Header); got != "deadbeef" {
-		t.Errorf("checksum header = %q, want %q", got, "deadbeef")
-	}
-	got, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read body: %v", err)
-	}
-	if string(got) != string(binary) {
-		t.Errorf("body = %q, want %q", got, binary)
-	}
-}
-
-func TestAgentReleaseUnknownVersionIs404(t *testing.T) {
-	fake := &fakeReleases{}
-	h := newTestHub(t, func(c *hub.Config) { c.Releases = fake })
-
-	resp := h.do("GET", "/api/agent/release/v9.9.9/amd64", h.hostSecret, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusNotFound, body(t, resp))
-	}
-}
-
-func TestAgentReleaseInvalidVersionIs400(t *testing.T) {
-	fake := &fakeReleases{}
-	h := newTestHub(t, func(c *hub.Config) { c.Releases = fake })
-
-	resp := h.do("GET", "/api/agent/release/not-a-version/amd64", h.hostSecret, nil)
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusBadRequest, body(t, resp))
-	}
-}
-
-func TestUpdateAgentRequiresAct(t *testing.T) {
-	h := newTestHub(t)
-	h.report(t)
-
-	resp := h.do("POST", "/api/hosts/web-1/update", h.readToken, map[string]string{"version": "v0.3.1"})
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d, body = %s", resp.StatusCode, http.StatusForbidden, body(t, resp))
 	}
 }

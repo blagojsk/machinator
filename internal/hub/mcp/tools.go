@@ -39,8 +39,6 @@ type toolset struct {
 	svc       *hub.Service
 	principal model.Principal
 	log       *slog.Logger
-	clock     Clock
-	feed      Feed
 	registry  *Registry
 	server    *mcp.Server
 }
@@ -84,14 +82,7 @@ func (t *toolset) toolErr(err error, what string) error {
 		return known
 	}
 	t.log.Error("mcpserver: tool call failed", "what", what, "error", err)
-	message := "internal error"
-	switch {
-	case errors.Is(err, store.ErrNoSecretsKey):
-		message = "no secrets key configured"
-	case errors.Is(err, store.ErrDecrypt):
-		message = "could not decrypt a stored value"
-	}
-	return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: message}
+	return &jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "internal error"}
 }
 
 // knownErr is the tool error a sentinel Service returns becomes, or nil when
@@ -102,12 +93,8 @@ func knownErr(err error, what string) error {
 		return fmt.Errorf("not found: %s", what)
 	case errors.Is(err, model.ErrInvalidName):
 		return errors.New("invalid name")
-	case errors.Is(err, model.ErrInvalidVersion):
-		return errors.New("invalid version")
 	case errors.Is(err, hub.ErrInvalidSince), errors.Is(err, hub.ErrTokenRestricted),
 		errors.Is(err, hub.ErrNeedsEveryProject), errors.Is(err, hub.ErrNeedsContainerProject):
-		return errors.New(err.Error())
-	case errors.Is(err, hub.ErrEnvironmentNeedsProject), errors.Is(err, hub.ErrServerNotRunning):
 		return errors.New(err.Error())
 	case errors.Is(err, hub.ErrIncidentSubjectRequired):
 		return errors.New(err.Error())
@@ -117,20 +104,13 @@ func knownErr(err error, what string) error {
 		return errors.New("host unreachable: not reporting")
 	case errors.Is(err, hub.ErrCommandTimeout):
 		return errors.New("timed out waiting for the host")
-	case errors.Is(err, store.ErrRunbookInFlight):
-		return errors.New(err.Error())
 	case errors.Is(err, hub.ErrReleasesUnavailable):
 		return errors.New(err.Error())
-	case errors.Is(err, hub.ErrNoHosts), errors.Is(err, hub.ErrNoOnlineHost),
-		errors.Is(err, hub.ErrNothingToRollBackTo), errors.Is(err, hub.ErrRestoreInFlight),
-		errors.Is(err, hub.ErrDatabaseRemoving), errors.Is(err, hub.ErrDatabaseCreating),
-		errors.Is(err, hub.ErrStackReapplying), errors.Is(err, hub.ErrForbidden),
-		errors.Is(err, hub.ErrOrganizationDisabled), errors.Is(err, hub.ErrReleaseNotFound),
-		errors.Is(err, hub.ErrApprovalIsAPersons), errors.Is(err, hub.ErrApprovalNeedsOperator):
+	case errors.Is(err, hub.ErrForbidden), errors.Is(err, hub.ErrOrganizationDisabled):
 		// The call asked for something that cannot be done, or not by this caller: a result a model can read and
 		// decide on, exactly as "not found" is.
 		return errors.New(err.Error())
-	case hub.IsRefusal(err), hub.IsProviderOutage(err), hub.IsAlertRefusal(err):
+	case hub.IsRefusal(err), hub.IsAlertRefusal(err):
 		return errors.New(err.Error())
 	default:
 		return nil
@@ -375,7 +355,7 @@ type unitLogsIn struct {
 
 const descUnitLogs = "Fetch the last lines of a systemd unit's journal from the host, live. Narrow with since " +
 	"and match to search further back than the trailing lines alone would reach. Use this to see why a unit " +
-	"failed before deciding whether restart_unit is the right next step."
+	"failed."
 
 // unitLogs resolves host and fetches the unit's trailing journal lines.
 func (t *toolset) unitLogs(ctx context.Context, _ *mcp.CallToolRequest, in unitLogsIn) (*mcp.CallToolResult, model.CommandResult, error) {
@@ -384,31 +364,6 @@ func (t *toolset) unitLogs(ctx context.Context, _ *mcp.CallToolRequest, in unitL
 		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
 	}
 	res, err := t.svc.UnitLogs(ctx, host, in.Unit, hub.LogQuery{Lines: in.Lines, Since: in.Since, Match: in.Match})
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("unit %q on host %q", in.Unit, in.Host))
-	}
-	return nil, res, nil
-}
-
-// restartUnitIn is restart_unit's argument: which unit on which host.
-type restartUnitIn struct {
-	Host string `json:"host" jsonschema:"the host's id or name"`
-	Unit string `json:"unit" jsonschema:"the systemd unit to restart, e.g. nginx.service"`
-}
-
-const descRestartUnit = "Restart a systemd unit on a host and record who asked for it. Requires the act scope. " +
-	"Use this once unit_logs shows the failure is one a restart can clear, not as a way to find out whether it is."
-
-// restartUnit checks the act scope, resolves host, and restarts the unit.
-func (t *toolset) restartUnit(ctx context.Context, _ *mcp.CallToolRequest, in restartUnitIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.CommandResult{}, err
-	}
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	res, err := t.svc.RestartUnit(ctx, t.caller(ctx), host, in.Unit)
 	if err != nil {
 		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("unit %q on host %q", in.Unit, in.Host))
 	}
@@ -507,7 +462,7 @@ type containerLogsIn struct {
 
 const descContainerLogs = "Fetch the last lines of a Docker container's combined stdout and stderr from the " +
 	"host, live. Narrow with since and match to search further back than the trailing lines alone would reach. " +
-	"Use this to see why a container exited before deciding whether restart_container is the right next step."
+	"Use this to see why a container exited."
 
 // containerLogs resolves host and fetches the container's trailing log
 // lines.
@@ -524,119 +479,6 @@ func (t *toolset) containerLogs(ctx context.Context, _ *mcp.CallToolRequest, in 
 	return nil, res, nil
 }
 
-// restartContainerIn is restart_container's argument: which container on
-// which host.
-type restartContainerIn struct {
-	Host      string `json:"host" jsonschema:"the host's id or name"`
-	Container string `json:"container" jsonschema:"the container's name or id to restart"`
-}
-
-const descRestartContainer = "Restart a Docker container on a host and record who asked for it. Requires the " +
-	"act scope. Use this once container_logs shows the failure is one a restart can clear, not as a way to find " +
-	"out whether it is."
-
-// restartContainer checks the act scope, resolves host, and restarts the
-// container.
-func (t *toolset) restartContainer(ctx context.Context, _ *mcp.CallToolRequest, in restartContainerIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.CommandResult{}, err
-	}
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	res, err := t.svc.RestartContainer(ctx, t.caller(ctx), host, in.Container)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("container %q on host %q", in.Container, in.Host))
-	}
-	return nil, res, nil
-}
-
-// unitVerbIn is the argument of the four unit lifecycle tools: which unit on which host.
-type unitVerbIn struct {
-	Host string `json:"host" jsonschema:"the host's id or name"`
-	Unit string `json:"unit" jsonschema:"the systemd unit, e.g. nginx.service"`
-}
-
-// containerVerbIn is the argument of the two container lifecycle tools: which container on which host.
-type containerVerbIn struct {
-	Host      string `json:"host" jsonschema:"the host's id or name"`
-	Container string `json:"container" jsonschema:"the container's name or id"`
-}
-
-const (
-	descStartUnit = "Start a systemd unit on a host and record who asked for it. Requires the act scope. " +
-		"It does not change whether the unit starts at boot; enable_unit does."
-	descStopUnit = "Stop a running systemd unit on a host and record who asked for it. Requires the act scope. " +
-		"An enabled unit comes back at the next boot: stopping does not disable it, so call disable_unit as " +
-		"well to keep it down."
-	descEnableUnit = "Enable a systemd unit so it starts at boot, and record who asked for it. Requires the act " +
-		"scope. It does not start the unit now; start_unit does."
-	descDisableUnit = "Disable a systemd unit so it no longer starts at boot, and record who asked for it. " +
-		"Requires the act scope. A unit that is running keeps running: call stop_unit as well to stop it now."
-	descStartContainer = "Start a stopped Docker container on a host and record who asked for it. Requires the " +
-		"act scope. A container that is already running answers ok."
-	descStopContainer = "Stop a running Docker container on a host, after a 10 second grace period, and record " +
-		"who asked for it. Requires the act scope. A container that is already stopped answers ok; a stopped " +
-		"container still raises container_exited."
-)
-
-// unitVerb is the body the four unit lifecycle tools share: the act scope first, then the host, then act.
-func (t *toolset) unitVerb(ctx context.Context, in unitVerbIn, act func(context.Context, model.Principal, model.Host, string) (model.CommandResult, error)) (*mcp.CallToolResult, model.CommandResult, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.CommandResult{}, err
-	}
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	res, err := act(ctx, t.caller(ctx), host, in.Unit)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("unit %q on host %q", in.Unit, in.Host))
-	}
-	return nil, res, nil
-}
-
-// containerVerb is unitVerb for the two container lifecycle tools.
-func (t *toolset) containerVerb(ctx context.Context, in containerVerbIn, act func(context.Context, model.Principal, model.Host, string) (model.CommandResult, error)) (*mcp.CallToolResult, model.CommandResult, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.CommandResult{}, err
-	}
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	res, err := act(ctx, t.caller(ctx), host, in.Container)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("container %q on host %q", in.Container, in.Host))
-	}
-	return nil, res, nil
-}
-
-func (t *toolset) startUnit(ctx context.Context, _ *mcp.CallToolRequest, in unitVerbIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	return t.unitVerb(ctx, in, t.svc.StartUnit)
-}
-
-func (t *toolset) stopUnit(ctx context.Context, _ *mcp.CallToolRequest, in unitVerbIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	return t.unitVerb(ctx, in, t.svc.StopUnit)
-}
-
-func (t *toolset) enableUnit(ctx context.Context, _ *mcp.CallToolRequest, in unitVerbIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	return t.unitVerb(ctx, in, t.svc.EnableUnit)
-}
-
-func (t *toolset) disableUnit(ctx context.Context, _ *mcp.CallToolRequest, in unitVerbIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	return t.unitVerb(ctx, in, t.svc.DisableUnit)
-}
-
-func (t *toolset) startContainer(ctx context.Context, _ *mcp.CallToolRequest, in containerVerbIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	return t.containerVerb(ctx, in, t.svc.StartContainer)
-}
-
-func (t *toolset) stopContainer(ctx context.Context, _ *mcp.CallToolRequest, in containerVerbIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	return t.containerVerb(ctx, in, t.svc.StopContainer)
-}
-
 // eventsIn is list_events' argument: every filter is optional, which is what
 // makes the zero value "the newest events, whatever they are about".
 type eventsIn struct {
@@ -646,36 +488,8 @@ type eventsIn struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"maximum events to return, newest first; defaults to 100"`
 }
 
-// updateAgentIn is update_agent's argument: which host, and which version.
-type updateAgentIn struct {
-	Host    string `json:"host" jsonschema:"the host's id or name"`
-	Version string `json:"version" jsonschema:"the release version to update the agent to, e.g. v0.3.1"`
-}
-
-const descUpdateAgent = "Update a host's agent to a released version and record who asked for it. Requires the " +
-	"act scope. The agent restarts once the download and swap succeed; its new version shows up on the host's " +
-	"next report, as an agent_updated event."
-
-// updateAgent checks the act scope, resolves host, and asks its agent to
-// update to in.Version.
-func (t *toolset) updateAgent(ctx context.Context, _ *mcp.CallToolRequest, in updateAgentIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.CommandResult{}, err
-	}
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	res, err := t.svc.UpdateAgent(ctx, t.caller(ctx), host, in.Version)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("update host %q to %q", in.Host, in.Version))
-	}
-	return nil, res, nil
-}
-
 const descListEvents = "List the fleet's event log, newest first: state changes, threshold crossings and " +
-	"actions taken, optionally filtered by host and kind. Use this to see what has happened recently, or to " +
-	"confirm a restart was recorded."
+	"actions taken, optionally filtered by host and kind. Use this to see what has happened recently."
 
 // listEvents resolves host, when one was given, and returns the filtered
 // event log.
@@ -720,58 +534,6 @@ type checkResultsIn struct {
 
 const descCheckResults = "Return one check's probe history since a point in time, oldest first. Use this to see " +
 	"how long a check has been down, or how flaky it has been, once list_checks has pointed at it."
-
-const descListCleanup = "List a host's Docker cleanup schedules, each with its kinds, how often it runs, its " +
-	"disk threshold if it has one, and when it last ran. Use this before run_cleanup to see what is already " +
-	"scheduled, or to explain why disk usage dropped on its own."
-
-// listCleanup resolves host and returns its cleanup schedules.
-func (t *toolset) listCleanup(ctx context.Context, _ *mcp.CallToolRequest, in hostIn) (*mcp.CallToolResult, []model.CleanupSchedule, error) {
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, nil, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	schedules, err := t.svc.ListCleanupSchedules(ctx, t.caller(ctx), host.ID)
-	if err != nil {
-		return nil, nil, t.toolErr(err, fmt.Sprintf("cleanup schedules for host %q", in.Host))
-	}
-	return nil, schedules, nil
-}
-
-// runCleanupIn is run_cleanup's argument: the host, and which kinds of
-// Docker resource to prune -- "all", or any of images, containers, volumes
-// and build-cache.
-type runCleanupIn struct {
-	Host  string   `json:"host" jsonschema:"the host's id or name"`
-	Kinds []string `json:"kinds" jsonschema:"what to prune: \"all\", or any of images, containers, volumes, build-cache"`
-}
-
-const descRunCleanup = "Run a Docker cleanup on a host right now, over the given kinds, and record who asked for " +
-	"it. Requires the act scope. Use this when disk_high has pointed at a host and list_cleanup shows nothing " +
-	"scheduled soon enough on its own."
-
-// runCleanup checks the act scope, resolves host, and runs a docker_prune
-// command over kinds. An unrecognised kind is returned as a plain error
-// rather than through toolErr, the way requireAct's own refusal is: it is a
-// mistake in the call, not a failure the log needs to see.
-func (t *toolset) runCleanup(ctx context.Context, _ *mcp.CallToolRequest, in runCleanupIn) (*mcp.CallToolResult, model.CommandResult, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.CommandResult{}, err
-	}
-	kinds := make([]model.PruneKind, len(in.Kinds))
-	for i, k := range in.Kinds {
-		kinds[i] = model.PruneKind(k)
-	}
-	host, err := t.svc.ResolveHost(ctx, t.caller(ctx), in.Host)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("host %q", in.Host))
-	}
-	res, err := t.svc.RunCleanup(ctx, t.caller(ctx), host, kinds)
-	if err != nil {
-		return nil, model.CommandResult{}, t.toolErr(err, fmt.Sprintf("cleanup on host %q", in.Host))
-	}
-	return nil, res, nil
-}
 
 // checkResults resolves check and returns its probes since the requested
 // window.
@@ -952,7 +714,7 @@ func (t *toolset) listAlertRules(ctx context.Context, _ *mcp.CallToolRequest, _ 
 type createAlertRuleIn struct {
 	Name       string  `json:"name" jsonschema:"a name for the rule, unique in the organization"`
 	Host       string  `json:"host,omitempty" jsonschema:"limit the rule to this host's id or name; omit to watch every host in the organization"`
-	Metric     string  `json:"metric" jsonschema:"cpu_percent, memory_percent, disk_max_percent, load1, or an engine metric such as postgresql.connections_used_percent or nginx.waiting"`
+	Metric     string  `json:"metric" jsonschema:"cpu_percent, memory_percent, disk_max_percent or load1"`
 	Op         string  `json:"op" jsonschema:"gt or lt"`
 	Threshold  float64 `json:"threshold"`
 	ForSeconds int     `json:"for_seconds,omitempty" jsonschema:"how long the condition must hold before the rule fires; 0 fires on the first breach"`
