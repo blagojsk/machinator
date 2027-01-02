@@ -221,11 +221,16 @@ The agent and the hub SHALL read these variables, each with the flag of the same
 |---|---|---|---|
 | `MACHINATOR_AGENT_UNITS` | `--units` | empty | comma-separated `path.Match` globs; when set, only matching service units are reported |
 | `MACHINATOR_AGENT_TIMERS` | `--timers` | empty | comma-separated `name.timer=maxage` pairs; each listed timer is reported as a unit row |
-| `MACHINATOR_AGENT_MONITOR_ONLY` | `--monitor-only` | `false` | the agent refuses every command kind but the four log kinds |
+| `MACHINATOR_AGENT_MONITOR_ONLY` | `--monitor-only` | none | accepted and ignored, whatever its value: every agent refuses every command kind but the four log kinds |
+| `MACHINATOR_AGENT_ACT_UNITS` | `--act-units` | none | accepted and ignored, whatever its value |
 | `MACHINATOR_HUB_RESTART_QUIET` | `--restart-quiet` | `1h` | how long a unit or container must go without a restart before its restart alert resolves |
 
 An invalid glob, an invalid `maxage`, or a timer name that does not end in `.timer` SHALL refuse to start the agent,
 naming the value.
+
+An ignored variable or flag that asks for acting, `MACHINATOR_AGENT_MONITOR_ONLY` set to anything but true or empty or
+`MACHINATOR_AGENT_ACT_UNITS` set to anything but empty, SHALL be logged once as a warning at start that names it, and
+SHALL NOT keep the agent from starting.
 
 In `MACHINATOR_AGENT_UNITS` and `MACHINATOR_HUB_APP_UNITS`, a unit whose name systemd prints with an escaped byte SHALL
 match when its name is given as printed, as in `dev-a\x2db.service`, and with the backslash doubled.
@@ -237,6 +242,11 @@ match when its name is given as printed, as in `dev-a\x2db.service`, and with th
 #### Scenario: A bad timer entry
 - **WHEN** the agent starts with `MACHINATOR_AGENT_TIMERS=shop-backup=26h`
 - **THEN** it exits with a usage error naming `shop-backup`
+
+#### Scenario: An agent configured to act starts
+- **WHEN** the agent starts with `MACHINATOR_AGENT_MONITOR_ONLY=false` or `maybe`, or with
+  `MACHINATOR_AGENT_ACT_UNITS=shop*.service`
+- **THEN** it starts, logs one warning naming the variable, and refuses every command but the log kinds
 
 ### Requirement: A hub variable requires a second factor of every person
 
@@ -383,22 +393,6 @@ SHALL generate it where the `.env` lacks it and keep every value already there.
 - **WHEN** `POSTGRES_HUB_PASSWORD` holds an `@` or a `/`
 - **THEN** `db-role` fails naming the variable and the characters allowed, and the hub does not start
 
-### Requirement: The agent reads the units it may act on from MACHINATOR_AGENT_ACT_UNITS
-
-The agent SHALL read this variable, with the flag of the same meaning:
-
-| Variable | Flag | Default | Meaning |
-|---|---|---|---|
-| `MACHINATOR_AGENT_ACT_UNITS` | `--act-units` | empty | comma-separated exact unit names a monitor-only agent may start, stop and restart |
-
-A name that is a glob, does not end in `.service` or that `model.ValidName` refuses, or the variable set without
-`MACHINATOR_AGENT_MONITOR_ONLY=true`, SHALL refuse to start the agent, naming the value. `deploy/agent.env.example`
-SHALL carry the variable, commented out.
-
-#### Scenario: A glob in the list
-- **WHEN** the agent starts with `MACHINATOR_AGENT_ACT_UNITS=shop*.service`
-- **THEN** it exits with a usage error naming `shop*.service`
-
 ### Requirement: The agent reads whether its Docker socket must be the read-only proxy
 
 The agent SHALL read this variable, with the flag of the same meaning:
@@ -407,7 +401,6 @@ The agent SHALL read this variable, with the flag of the same meaning:
 |---|---|---|---|
 | `MACHINATOR_AGENT_DOCKER_READ_ONLY` | `--docker-read-only` | `false` | the socket `MACHINATOR_AGENT_DOCKER` names is used only when it answers as `machinator docker-proxy` |
 
-Set to `true` without `MACHINATOR_AGENT_MONITOR_ONLY=true`, it SHALL refuse to start the agent, naming the variable.
 When it is `true`, the agent SHALL count Docker as available only when `GET /_ping` on that socket answers `200` with
 the header `Machinator-Docker-Proxy: read-only`. The rule SHALL be kept inside `collect.Docker`, in the one function
 every request passes through, and not by its callers: before any request other than the ping it SHALL have seen that
@@ -429,7 +422,7 @@ own socket by mistake reads nothing from it. `deploy/agent.env.example` SHALL ca
 
 #### Scenario: The switch without monitor-only
 - **WHEN** the agent starts with `MACHINATOR_AGENT_DOCKER_READ_ONLY=true` and `MACHINATOR_AGENT_MONITOR_ONLY` unset
-- **THEN** it exits with a usage error naming `MACHINATOR_AGENT_DOCKER_READ_ONLY`
+- **THEN** it starts, and uses the socket only when it answers as the proxy
 
 ### Requirement: The Docker proxy reads where Docker's socket is
 
