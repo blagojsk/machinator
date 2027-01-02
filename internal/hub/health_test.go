@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -201,21 +204,9 @@ func TestServiceApplicationHealth(t *testing.T) {
 				hosts = append(hosts, h)
 				ids = append(ids, h.ID)
 			}
-			project, err := f.AddProject(ctx, p, "shop", "")
-			if err != nil {
-				t.Fatalf("AddProject: %v", err)
-			}
-			env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
-			if err != nil {
-				t.Fatalf("ResolveEnvironment: %v", err)
-			}
-			app, err := f.AddApplication(ctx, p, model.Application{
-				ProjectID: project.ID, EnvironmentID: env.ID, Name: "storefront", Kind: model.KindCompose, Hosts: ids,
-			})
-			if err != nil {
-				t.Fatalf("AddApplication: %v", err)
-			}
-			set = tt.set(app.ID)
+			shop := f.earlier(t, hosts[0]).One
+			storetest.Exec(t, f.st, `UPDATE applications SET hosts = $1 WHERE id = $2`, ids, shop.Application)
+			set = tt.set(shop.Application)
 			for i, h := range hosts {
 				r := report()
 				r.Containers = set.containers[i]
@@ -231,7 +222,7 @@ func TestServiceApplicationHealth(t *testing.T) {
 			if set.failing || set.pending {
 				check, err := f.AddCheck(ctx, p, model.Check{
 					Name: "site", URL: "https://example.com", IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true,
-					ApplicationID: app.ID,
+					ApplicationID: shop.Application,
 				})
 				if err != nil {
 					t.Fatalf("AddCheck: %v", err)
@@ -243,14 +234,14 @@ func TestServiceApplicationHealth(t *testing.T) {
 					}
 				}
 			}
-			got, err := f.Application(ctx, p, app.ID)
+			got, err := f.Application(ctx, p, shop.Application)
 			if err != nil {
 				t.Fatalf("Application: %v", err)
 			}
 			if got.Health != tt.want {
 				t.Errorf("health = %q, want %q", got.Health, tt.want)
 			}
-			list, err := f.ListApplications(ctx, p, store.ApplicationFilter{})
+			list, err := f.ListApplications(ctx, p, store.ApplicationFilter{EnvironmentID: shop.Environment})
 			if err != nil || len(list) != 1 || list[0].Health != tt.want {
 				t.Errorf("ListApplications = %+v, %v, want one with health %q", list, err, tt.want)
 			}
@@ -262,7 +253,7 @@ func TestUpdateApplicationIgnoresHealthSent(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	p := f.principal("claude")
-	app, _ := f.healthApplication(t, "storefront")
+	app, _ := f.healthApplication(t)
 	app.Health = model.ApplicationHealthy
 	updated, err := f.UpdateApplication(ctx, p, app)
 	if err != nil {
@@ -297,35 +288,31 @@ func TestApplicationHealthReadsInBulk(t *testing.T) {
 	p := f.principal("claude")
 	host := f.addHost(t, "web-1")
 	f.ingest(t, host, report())
-	project, err := f.AddProject(ctx, p, "shop", "")
+	shop := f.earlier(t, host).One
+	db, err := pgx.Connect(ctx, f.dsn)
 	if err != nil {
-		t.Fatalf("AddProject: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
-	env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
+	defer func() { _ = db.Close(ctx) }()
 	add := func(n int) {
-		for i := 0; i < n; i++ {
-			_, err := f.AddApplication(ctx, p, model.Application{
-				ProjectID: project.ID, EnvironmentID: env.ID, Name: fmt.Sprintf("app-%d-%d", n, i),
-				Kind: model.KindCompose, Hosts: []string{host.ID},
-			})
-			if err != nil {
-				t.Fatalf("AddApplication: %v", err)
+		for i := range n {
+			const q = `INSERT INTO applications (id, org_id, project_id, environment_id, name, kind, source, hosts, created_at,
+				updated_at) VALUES ($1, $2, $3, $4, $5, 'compose', '{}', $6, $7, $7)`
+			if _, err := db.Exec(ctx, q, fmt.Sprintf("%08x", i), f.orgID, shop.Project, shop.Environment,
+				fmt.Sprintf("app-%d", i), []string{host.ID}, base); err != nil {
+				t.Fatalf("store application %d: %v", i, err)
 			}
 		}
 	}
 	listed := func(want int) int {
 		t.Helper()
 		before := counter.total()
-		apps, err := f.ListApplications(ctx, p, store.ApplicationFilter{})
+		apps, err := f.ListApplications(ctx, p, store.ApplicationFilter{EnvironmentID: shop.Environment})
 		if err != nil || len(apps) != want {
 			t.Fatalf("ListApplications = %d apps, %v, want %d", len(apps), err, want)
 		}
 		return counter.total() - before
 	}
-	add(1)
 	one := listed(1)
 	add(49)
 	if fifty := listed(50); fifty != one {

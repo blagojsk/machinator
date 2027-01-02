@@ -442,8 +442,7 @@ func printUsage(w io.Writer) {
 }
 
 // previewSentence is err, except that a refusal because a preview is involved is answered by its one sentence and
-// not by the store's wrapping of it: the three commands that change an application, and the three that delete one
-// or what is above one, all end in the store's check.
+// not by the store's wrapping of it: the three commands that change an application all end in the store's check.
 func previewSentence(err error) error {
 	for _, target := range []error{store.ErrIsPreview, store.ErrHasPreviews} {
 		if errors.Is(err, target) {

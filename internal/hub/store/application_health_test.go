@@ -168,17 +168,16 @@ func appOn(
 }
 
 func TestBoundChecks(t *testing.T) {
-	s, org := newStore(t)
+	s, _, org, rows := earlierStore(t)
 	ctx := context.Background()
-	project, env := projectWithProduction(t, org, "shop")
-	app := appOn(t, org, project, env, "storefront")
+	app := rows.One.Application
 
 	add := func(name string, bound, enabled bool, results ...bool) model.Check {
 		t.Helper()
 		c := check(name)
 		c.Enabled = enabled
 		if bound {
-			c.ApplicationID = app.ID
+			c.ApplicationID = app
 		}
 		created, err := org.AddCheck(ctx, c)
 		if err != nil {
@@ -200,8 +199,8 @@ func TestBoundChecks(t *testing.T) {
 
 	t.Run("a bound check round-trips", func(t *testing.T) {
 		got, err := org.CheckByID(ctx, up.ID)
-		if err != nil || got.ApplicationID != app.ID {
-			t.Errorf("CheckByID = %+v, %v, want application_id %q", got, err, app.ID)
+		if err != nil || got.ApplicationID != app {
+			t.Errorf("CheckByID = %+v, %v, want application_id %q", got, err, app)
 		}
 		list, err := org.ListChecks(ctx)
 		if err != nil {
@@ -209,7 +208,7 @@ func TestBoundChecks(t *testing.T) {
 		}
 		bound := 0
 		for _, c := range list {
-			if c.ApplicationID == app.ID {
+			if c.ApplicationID == app {
 				bound++
 			}
 		}
@@ -231,8 +230,8 @@ func TestBoundChecks(t *testing.T) {
 			if g.Reported {
 				reported++
 			}
-			if g.ApplicationID != app.ID {
-				t.Errorf("row = %+v, want application %q", g, app.ID)
+			if g.ApplicationID != app {
+				t.Errorf("row = %+v, want application %q", g, app)
 			}
 			if g.Down {
 				downs++

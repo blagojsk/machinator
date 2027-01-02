@@ -595,7 +595,7 @@ func TestPreviewsOnHostAndMarkAll(t *testing.T) {
 }
 
 // TestPreviewGuards is task 2.4 and 2.3 at the store: a preview's application is changed through its base, and
-// nothing above a live preview is deleted or renamed.
+// nothing above a live preview is renamed.
 func TestPreviewGuards(t *testing.T) {
 	ctx := context.Background()
 	rowOf := func(t *testing.T, f *previewFixture, id string) model.Application {
@@ -606,7 +606,7 @@ func TestPreviewGuards(t *testing.T) {
 		}
 		return a
 	}
-	t.Run("a preview's application is not updated, set or deleted", func(t *testing.T) {
+	t.Run("a preview's application is not updated or set", func(t *testing.T) {
 		f := newPreviewFixture(t)
 		p := f.create(t, 5)
 		before := rowOf(t, f, p.ApplicationID)
@@ -619,9 +619,6 @@ func TestPreviewGuards(t *testing.T) {
 		settings := model.RuntimeSettings{Services: map[string]model.ServiceSettings{"web-pr-5": ports}}
 		if _, err := f.org.SetApplicationSettings(ctx, p.ApplicationID, settings); !errors.Is(err, store.ErrIsPreview) {
 			t.Errorf("SetApplicationSettings = %v, want ErrIsPreview", err)
-		}
-		if err := f.org.DeleteApplication(ctx, p.ApplicationID); !errors.Is(err, store.ErrIsPreview) {
-			t.Errorf("DeleteApplication = %v, want ErrIsPreview", err)
 		}
 		after := rowOf(t, f, p.ApplicationID)
 		if before.Name != after.Name || before.UpdatedAt != after.UpdatedAt || len(after.Settings.Services) != 0 {
@@ -641,7 +638,6 @@ func TestPreviewGuards(t *testing.T) {
 	})
 	for _, status := range []string{"active", "removing", "dismissed", "expired", "none"} {
 		t.Run("deletes above a "+status+" preview", func(t *testing.T) {
-			live := status == "active" || status == "removing"
 			cases := []struct {
 				name string
 				del  func(f *previewFixture) error
@@ -667,20 +663,7 @@ func TestPreviewGuards(t *testing.T) {
 							f.org.FinishPreviewRemoval(ctx, p.ID)
 						}
 					}
-					err := c.del(f)
-					if live {
-						if !errors.Is(err, store.ErrHasPreviews) {
-							t.Fatalf("delete = %v, want ErrHasPreviews", err)
-						}
-						if _, err := f.org.PreviewByID(ctx, p.ID); err != nil {
-							t.Errorf("the preview is gone: %v", err)
-						}
-						if _, err := f.org.ApplicationByID(ctx, f.base.ID); err != nil {
-							t.Errorf("the base is gone: %v", err)
-						}
-						return
-					}
-					if err != nil {
+					if err := c.del(f); err != nil {
 						t.Fatalf("delete = %v, want nil", err)
 					}
 					if n := count(t, f.st, `SELECT COUNT(*) FROM previews`); n != 0 {

@@ -104,10 +104,11 @@ func cstring(b []byte) string {
 	return string(b)
 }
 
-// newCountedStore opens a store on a database of this test's own through a relay that counts its statements.
-func newCountedStore(t *testing.T) (*store.Store, *sqlCounter) {
+// newCountedStore opens a store on a database of this test's own, at dsn, through a relay that counts its statements.
+func newCountedStore(t *testing.T) (st *store.Store, dsn string, counter *sqlCounter) {
 	t.Helper()
-	target, err := url.Parse(storetest.DSN(t))
+	dsn = storetest.DSN(t)
+	target, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatalf("parse dsn: %v", err)
 	}
@@ -115,7 +116,7 @@ func newCountedStore(t *testing.T) (*store.Store, *sqlCounter) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	counter := &sqlCounter{addr: ln.Addr().String()}
+	counter = &sqlCounter{addr: ln.Addr().String()}
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -133,7 +134,7 @@ func newCountedStore(t *testing.T) (*store.Store, *sqlCounter) {
 	}()
 	through := *target
 	through.Host = counter.addr
-	st, err := store.Open(context.Background(), through.String())
+	st, err = store.Open(context.Background(), through.String())
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -142,14 +143,14 @@ func newCountedStore(t *testing.T) (*store.Store, *sqlCounter) {
 			t.Errorf("store.Close: %v", err)
 		}
 	})
-	return st, counter
+	return st, dsn, counter
 }
 
 // newCountedFixture is newFixture over a counted store, with a real notifier so the alerts events open are really
 // open.
 func newCountedFixture(t *testing.T) (*fixture, *sqlCounter) {
 	t.Helper()
-	st, counter := newCountedStore(t)
+	st, dsn, counter := newCountedStore(t)
 	c := &clock{now: base}
 	st.Clock = c.Now
 	org, err := st.AddOrganization(context.Background(), "fixture")
@@ -163,6 +164,6 @@ func newCountedFixture(t *testing.T) (*fixture, *sqlCounter) {
 	}
 	return &fixture{
 		Service: New(st, Config{Clock: c.Now}, &recordingNotifier{recorder: events, EventHandler: notifier}),
-		st:      st, org: st.Org(org.ID), orgID: org.ID, clock: c, events: events,
+		st:      st, org: st.Org(org.ID), orgID: org.ID, clock: c, events: events, dsn: dsn,
 	}, counter
 }

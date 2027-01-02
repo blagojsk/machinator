@@ -1,0 +1,77 @@
+host proxy enable
+host proxy disable
+host tunnel attach
+host tunnel detach
+host wildcard
+host update
+fleet update
+project add
+env add
+app add
+app set
+app deploy
+app rollback
+app deployments
+app hook
+app domain add
+app domain list
+app domain remove
+app settings show
+app settings set
+app task add
+app task list
+app task remove
+app task run
+app preview settings
+app preview list
+app preview add
+app preview remove
+source add
+source list
+source show
+source remove
+registry add
+registry list
+registry remove
+var set
+var list
+var unset
+var import
+tunnel credential add
+tunnel credential list
+tunnel credential remove
+cloud credential add
+cloud credential list
+cloud credential remove
+cloud server add
+cloud server list
+cloud server remove
+cloud options
+cleanup add
+cleanup list
+cleanup remove
+cleanup run
+db add
+db list
+db show
+db remove
+db destroy
+db backup
+db backups
+db verify
+db restore
+db schedule
+storage add
+storage list
+storage remove
+runbook add
+runbook list
+runbook show
+runbook remove
+runbook run
+runbook runs
+runbook approve
+runbook reject
+remote restart
+remote deploy
+remote deployments

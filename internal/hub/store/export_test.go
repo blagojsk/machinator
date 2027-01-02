@@ -162,6 +162,11 @@ func UnwrapKey(fileKey []byte, purpose string, generation int, wrapped []byte) (
 // DeriveOrgKey is the key one organization's values are sealed under, for a test that compares derivations.
 func DeriveOrgKey(master []byte, orgID string) ([]byte, error) { return orgSecretsKey(master, orgID) }
 
+// OpenSealed opens one organization's sealed value with the key in use.
+func (s *Store) OpenSealed(orgID string, sealed []byte) (string, error) {
+	return openValue(s.secretsKey, orgID, sealed)
+}
+
 // RingReloads counts how many times the ring read secrets_keys because an open failed.
 func (s *Store) RingReloads() int64 { return s.secretsKey.reloads.Load() }
 

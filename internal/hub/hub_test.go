@@ -106,6 +106,7 @@ type fixture struct {
 	orgID  string
 	clock  *clock
 	events *recorder
+	dsn    string // of a database storetest.Open did not open
 }
 
 // newFixture builds the fixture. Each tune runs over the config before the
@@ -737,24 +738,18 @@ func TestParseSince(t *testing.T) {
 
 func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 	ctx := context.Background()
-	f := newPlacementFixture(t)
-	owner := f.principals[0].p
+	f := newFixture(t)
+	rows := f.earlier(t, f.addHost(t, "web-1"))
+	owner := model.Principal{OrgID: f.orgID, User: &model.User{ID: "owner", Email: "owner"}, Role: model.RoleOwner,
+		Reach: model.ReachAll()}
 	member := model.Principal{OrgID: f.orgID, User: &model.User{ID: "m", Email: "m"}, Role: model.RoleOperator,
-		Reach: model.ReachProjects(map[string]model.Role{f.shop.ID: model.RoleOperator})}
+		Reach: model.ReachProjects(map[string]model.Role{rows.One.Project: model.RoleOperator})}
 	viewer := model.Principal{OrgID: f.orgID, User: &model.User{ID: "v", Email: "v"}, Role: model.RoleOperator,
-		Reach: model.ReachProjects(map[string]model.Role{f.shop.ID: model.RoleViewer})}
-	app := func(project model.Project, env model.Environment) model.Application {
-		a, err := f.svc.AddApplication(ctx, owner, model.Application{
-			ProjectID: project.ID, EnvironmentID: env.ID, Name: "web", Kind: model.KindImage})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a
-	}
-	shopApp, billingApp := app(f.shop, f.shopProd), app(f.billing, f.billingProd)
-	bound := func(name string, a model.Application) model.Check {
-		c, err := f.svc.AddCheck(ctx, owner, model.Check{Name: name, URL: "https://example.com", IntervalSeconds: 60,
-			TimeoutSeconds: 5, Enabled: true, ApplicationID: a.ID})
+		Reach: model.ReachProjects(map[string]model.Role{rows.One.Project: model.RoleViewer})}
+	shopApp, billingApp := rows.One.Application, rows.Two.Application
+	bound := func(name, app string) model.Check {
+		c, err := f.AddCheck(ctx, owner, model.Check{Name: name, URL: "https://example.com", IntervalSeconds: 60,
+			TimeoutSeconds: 5, Enabled: true, ApplicationID: app})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -762,7 +757,7 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 	}
 	billingCheck := bound("billing-check", billingApp)
 	events := func() int {
-		evs, err := f.svc.Events(ctx, owner, store.EventFilter{})
+		evs, err := f.Events(ctx, owner, store.EventFilter{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -772,7 +767,7 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 	t.Run("a member binds a check only to an application of a project it reaches", func(t *testing.T) {
 		for _, tc := range []struct {
 			name    string
-			app     model.Application
+			app     string
 			wantErr error
 		}{
 			{"a reached project", shopApp, nil},
@@ -780,8 +775,8 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				before := events()
-				_, err := f.svc.AddCheck(ctx, member, model.Check{Name: "m-" + tc.name, URL: "https://example.com",
-					IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true, ApplicationID: tc.app.ID})
+				_, err := f.AddCheck(ctx, member, model.Check{Name: "m-" + tc.name, URL: "https://example.com",
+					IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true, ApplicationID: tc.app})
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tc.wantErr)
 				}
@@ -794,7 +789,7 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 				}
 			})
 		}
-		all, err := f.svc.Checks(ctx, owner)
+		all, err := f.Checks(ctx, owner)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -808,21 +803,21 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 	t.Run("a viewer grant reads a bound check but cannot add or delete one", func(t *testing.T) {
 		shopCheck := bound("shop-check", shopApp)
 		before := events()
-		_, err := f.svc.AddCheck(ctx, viewer, model.Check{Name: "v-check", URL: "https://example.com",
-			IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true, ApplicationID: shopApp.ID})
+		_, err := f.AddCheck(ctx, viewer, model.Check{Name: "v-check", URL: "https://example.com",
+			IntervalSeconds: 60, TimeoutSeconds: 5, Enabled: true, ApplicationID: shopApp})
 		if !errors.Is(err, ErrForbidden) {
 			t.Errorf("AddCheck err = %v, want ErrForbidden", err)
 		}
-		if err := f.svc.DeleteCheck(ctx, viewer, shopCheck.ID); !errors.Is(err, ErrForbidden) {
+		if err := f.DeleteCheck(ctx, viewer, shopCheck.ID); !errors.Is(err, ErrForbidden) {
 			t.Errorf("DeleteCheck err = %v, want ErrForbidden", err)
 		}
 		if got := events(); got != before {
 			t.Errorf("a refused write recorded %d events", got-before)
 		}
-		if _, err := f.svc.ResolveCheck(ctx, viewer, shopCheck.Name); err != nil {
+		if _, err := f.ResolveCheck(ctx, viewer, shopCheck.Name); err != nil {
 			t.Errorf("ResolveCheck: %v", err)
 		}
-		if err := f.svc.DeleteCheck(ctx, member, shopCheck.ID); err != nil {
+		if err := f.DeleteCheck(ctx, member, shopCheck.ID); err != nil {
 			t.Errorf("an operator grant could not delete: %v", err)
 		}
 	})
@@ -830,7 +825,7 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 	t.Run("the fleet overview lists only failing checks of reached projects", func(t *testing.T) {
 		shopCheck := bound("shop-down", shopApp)
 		for _, c := range []model.Check{shopCheck, billingCheck} {
-			if err := f.org.AddCheckResult(ctx, model.CheckResult{CheckID: c.ID, At: time.Now(), OK: false}); err != nil {
+			if err := f.org.AddCheckResult(ctx, model.CheckResult{CheckID: c.ID, At: f.clock.Now(), OK: false}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -843,7 +838,7 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 			{"a member of shop", member, []string{"shop-down"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				ov, err := f.svc.FleetOverview(ctx, tc.p)
+				ov, err := f.FleetOverview(ctx, tc.p)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -860,7 +855,7 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 	})
 
 	t.Run("a check bound to another project's application is invisible to a member", func(t *testing.T) {
-		list, err := f.svc.Checks(ctx, member)
+		list, err := f.Checks(ctx, member)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -869,20 +864,20 @@ func TestChecksBoundToAnApplicationFollowProjectReach(t *testing.T) {
 				t.Errorf("Checks listed %+v", c)
 			}
 		}
-		if _, err := f.svc.ResolveCheck(ctx, member, billingCheck.Name); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.ResolveCheck(ctx, member, billingCheck.Name); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("ResolveCheck err = %v, want ErrNotFound", err)
 		}
-		if _, err := f.svc.CheckResults(ctx, member, billingCheck.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
+		if _, err := f.CheckResults(ctx, member, billingCheck.ID, time.Time{}); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("CheckResults err = %v, want ErrNotFound", err)
 		}
 		before := events()
-		if err := f.svc.DeleteCheck(ctx, member, billingCheck.ID); !errors.Is(err, store.ErrNotFound) {
+		if err := f.DeleteCheck(ctx, member, billingCheck.ID); !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("DeleteCheck err = %v, want ErrNotFound", err)
 		}
 		if got := events(); got != before {
 			t.Errorf("a refused delete wrote an event")
 		}
-		if _, err := f.svc.ResolveCheck(ctx, owner, billingCheck.Name); err != nil {
+		if _, err := f.ResolveCheck(ctx, owner, billingCheck.Name); err != nil {
 			t.Errorf("the owner lost the check: %v", err)
 		}
 	})
