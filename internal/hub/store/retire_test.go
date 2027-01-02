@@ -3,13 +3,15 @@ package store_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/blagojsk/machinator/v2/internal/hub/store"
 	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
@@ -21,8 +23,9 @@ import (
 type retiring struct {
 	st         *store.Store
 	dsn, admin string
-	first, two string // organization ids
-	values     int    // sealed values of the first; the second has one
+	conn       *pgx.Conn // as the superuser; every count goes through it, since the tests share the server's sessions
+	first, two string    // organization ids
+	values     int       // sealed values of the first; the second has one
 }
 
 func seedRetiring(t *testing.T) retiring {
@@ -39,6 +42,7 @@ func seedRetiring(t *testing.T) retiring {
 	}
 	u.Path = owned.Path
 	h.admin = u.String()
+	h.conn = connect(t, h.admin)
 
 	h.st = openWithKey(t, h.dsn, storetest.EarlierSecretsKey)
 	for name, id := range map[string]*string{"first": &h.first, "second": &h.two} {
@@ -50,7 +54,7 @@ func seedRetiring(t *testing.T) retiring {
 	}
 	host, relay := addHost(t, h.st.Org(h.first), "db-1"), addHost(t, h.st.Org(h.first), "relay-1")
 	storetest.EarlierReleaseAt(t, h.admin, h.first, host, relay)
-	runSQL(t, connect(t, h.admin), `INSERT INTO registries SELECT (r).* FROM (SELECT jsonb_populate_record(r,
+	runSQL(t, h.conn, `INSERT INTO registries SELECT (r).* FROM (SELECT jsonb_populate_record(r,
 		jsonb_build_object('id', 'second', 'org_id', '`+h.two+`')) AS r FROM registries r LIMIT 1) AS copied`)
 	for _, c := range orgColumns() {
 		h.values += h.count(t, `SELECT COUNT(*) FROM `+c.table+` WHERE octet_length(`+c.column+`) > 0`)
@@ -62,7 +66,7 @@ func seedRetiring(t *testing.T) retiring {
 func (h retiring) count(t *testing.T, query string) int {
 	t.Helper()
 	var n int
-	if err := connect(t, h.admin).QueryRow(context.Background(), query).Scan(&n); err != nil {
+	if err := h.conn.QueryRow(context.Background(), query).Scan(&n); err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
 	return n
@@ -115,7 +119,7 @@ func TestRetireSecretsKeyEmptiesEveryValueAndKeepsEveryRow(t *testing.T) {
 			if err := h.st.StartTOTPEnrolment(ctx, user, "JBSWY3DPEHPK3PXP", h.st.Clock()); err != nil {
 				t.Fatal(err)
 			}
-			runSQL(t, connect(t, h.admin), `INSERT INTO recovery_codes (user_id, code_hash) VALUES ('`+user+`', 'x')`)
+			runSQL(t, h.conn, `INSERT INTO recovery_codes (user_id, code_hash) VALUES ('`+user+`', 'x')`)
 			rows, before := h.tableRows(t), storetest.RowsAt(t, h.admin)
 
 			use, err := h.st.KeyUse(ctx)
@@ -154,7 +158,7 @@ func TestRetireSecretsKeyEmptiesEveryValueAndKeepsEveryRow(t *testing.T) {
 				t.Errorf("%d data keys, recovery codes and unconfirmed second factors are left", n)
 			}
 			for orgID, values := range map[string]int{h.first: h.values, h.two: 1} {
-				want := "secrets key retired; discarded " + strconv.Itoa(values) + " values, removed " + strconv.Itoa(dataKeys) + " data keys"
+				want := fmt.Sprintf("secrets key retired; discarded %d values, removed %d data keys", values, dataKeys)
 				if got := keyEvents(t, h.st, orgID); len(got) != 1 || got[0].Message != want || got[0].Actor != "someone" ||
 					got[0].Kind != model.EventAction {
 					t.Errorf("events of %s = %+v, want one action of someone: %s", orgID, got, want)
@@ -219,15 +223,15 @@ func TestRetireSecretsKeyRefusesAndChangesNothing(t *testing.T) {
 			t.Cleanup(release)
 		}, store.ErrRotationRunning.Error()},
 		{"a value stays", func(t *testing.T, h retiring) {
-			runSQL(t, connect(t, h.admin), `CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS
+			runSQL(t, h.conn, `CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS
 				'BEGIN RETURN OLD; END'`)
-			runSQL(t, connect(t, h.admin), `CREATE TRIGGER keep BEFORE UPDATE ON databases FOR EACH ROW
+			runSQL(t, h.conn, `CREATE TRIGGER keep BEFORE UPDATE ON databases FOR EACH ROW
 				EXECUTE FUNCTION keep()`)
 		}, "are still there"},
 		{"a row is not reached", func(t *testing.T, h retiring) {
-			runSQL(t, connect(t, h.admin), `CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql AS
+			runSQL(t, h.conn, `CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql AS
 				'BEGIN RETURN NULL; END'`)
-			runSQL(t, connect(t, h.admin), `CREATE TRIGGER skip BEFORE UPDATE ON databases FOR EACH ROW
+			runSQL(t, h.conn, `CREATE TRIGGER skip BEFORE UPDATE ON databases FOR EACH ROW
 				EXECUTE FUNCTION skip()`)
 		}, "and changed 0"},
 	} {
@@ -326,7 +330,7 @@ func TestARunningHubSealsNoSecondFactorOnceTheKeyIsGone(t *testing.T) {
 		if err := running.StartTOTPEnrolment(ctx, user, secret, running.Clock()); err != nil {
 			t.Fatal(err)
 		}
-		runSQL(t, connect(t, h.admin), `DELETE FROM secrets_keys`)
+		runSQL(t, h.conn, `DELETE FROM secrets_keys`)
 		codes := []string{"aaaaaaaaaaaaaaaa"}
 		if err := running.ConfirmTOTP(ctx, user, 7, codes, ""); !errors.Is(err, store.ErrNoSecretsKey) {
 			t.Errorf("ConfirmTOTP = %v, want ErrNoSecretsKey", err)
