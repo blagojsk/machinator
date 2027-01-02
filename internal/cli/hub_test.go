@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
 )
 
 // TestFailedStartupDoesNotRecordHostedMode is the guard for recording
@@ -92,99 +94,70 @@ func TestHubSMTPURL(t *testing.T) {
 	})
 }
 
-// TestHubRefusesWithoutSecretsKeyForEverySealedKind is the door check of useDirectKey for each kind of sealed
-// value the rotation inventory holds: a hub with only one of them and no key refuses and names it.
+// TestHubRefusesWithoutSecretsKeyForEverySealedKind is the door check of useDirectKey for each organization column of
+// the rotation inventory: a hub that holds only that kind of what an earlier release sealed, and has no key, refuses
+// and names it. Second factors are checkTwoFactorKey's, which has its own test.
 func TestHubRefusesWithoutSecretsKeyForEverySealedKind(t *testing.T) {
-	tests := []struct {
-		name string
-		kind string
-		seed func(t *testing.T, org *store.OrgStore, project model.Project, env model.Environment, hostID string)
+	sealed := []struct {
+		table, kind, column string
+		nullable            bool
+		rows                int
 	}{
-		{"a deploy hook secret", "deploy hook secrets", func(t *testing.T, org *store.OrgStore,
-			project model.Project, env model.Environment, _ string) {
-			app, err := org.AddApplication(context.Background(), model.Application{
-				ProjectID: project.ID, EnvironmentID: env.ID, Name: "web", Kind: model.KindCompose})
-			if err != nil {
-				t.Fatalf("AddApplication: %v", err)
-			}
-			if _, err := org.SetHookSecret(context.Background(), app.ID); err != nil {
-				t.Fatalf("SetHookSecret: %v", err)
-			}
-		}},
-		{"a managed database", "managed databases", func(t *testing.T, org *store.OrgStore,
-			project model.Project, env model.Environment, hostID string) {
-			_, err := org.AddDatabase(context.Background(), model.Database{
-				ProjectID: project.ID, EnvironmentID: env.ID, HostID: hostID,
-				Name: "orders", Engine: model.EnginePostgreSQL, Version: "18-alpine"}, "password")
-			if err != nil {
-				t.Fatalf("AddDatabase: %v", err)
-			}
-		}},
-		{"a storage target", "storage targets", func(t *testing.T, org *store.OrgStore, _ model.Project,
-			_ model.Environment, _ string) {
-			_, err := org.AddStorageTarget(context.Background(), model.StorageTarget{
-				Name: "s3", Endpoint: "https://s3.example.com", Region: "r", Bucket: "b", AccessKeyID: "k"}, "secret")
-			if err != nil {
-				t.Fatalf("AddStorageTarget: %v", err)
-			}
-		}},
-		{"an engine target URL", "engine target URLs", func(t *testing.T, org *store.OrgStore, _ model.Project,
-			_ model.Environment, hostID string) {
-			_, _, err := org.SetEngineTarget(context.Background(), store.EngineTargetInput{
-				HostID: hostID, Kind: model.EngineKindPostgreSQL, Name: "ext", URL: "postgres://u:p@h/db"})
-			if err != nil {
-				t.Fatalf("SetEngineTarget: %v", err)
-			}
-		}},
-		{"nothing sealed", "", func(*testing.T, *store.OrgStore, model.Project, model.Environment, string) {}},
+		{"variables", "variables", "value_ciphertext", false, 7},
+		{"cloud_credentials", "cloud credentials", "token_ciphertext", false, 1},
+		{"git_sources", "git sources", "config_ciphertext", false, 2},
+		{"registries", "registries", "secret_ciphertext", false, 1},
+		{"tunnel_credentials", "tunnel credentials", "config_ciphertext", false, 2},
+		{"databases", "managed databases", "credentials_ciphertext", false, 2},
+		{"storage_targets", "storage targets", "secret_ciphertext", false, 1},
+		{"engine_targets", "engine target URLs", "url_ciphertext", false, 2},
+		{"applications", "deploy hook secrets", "hook_secret", true, 1},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := context.Background()
-			dsn := storetest.DSN(t)
-			st, err := store.Open(ctx, dsn)
-			if err != nil {
-				t.Fatalf("store.Open: %v", err)
+	// onlyKind leaves the sealed rows of one table, or of none, and takes no row along that points at a removed one.
+	onlyKind := func(t *testing.T, table string) *store.Store {
+		t.Helper()
+		ctx := context.Background()
+		dsn := earlierDSN(t)
+		conn, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		statements := []string{`SET session_replication_role = replica`}
+		for _, other := range sealed {
+			switch {
+			case other.table == table:
+			case other.nullable:
+				statements = append(statements, "UPDATE "+other.table+" SET "+other.column+" = NULL")
+			default:
+				statements = append(statements, "DELETE FROM "+other.table)
 			}
-			if err := st.UseSecretsKey(randomKey(t)); err != nil {
-				t.Fatalf("UseSecretsKey: %v", err)
+		}
+		for _, statement := range statements {
+			if _, err := conn.Exec(ctx, statement); err != nil {
+				t.Fatalf("%s: %v", statement, err)
 			}
-			rec, err := st.AddOrganization(ctx, "sealed")
-			if err != nil {
-				t.Fatalf("AddOrganization: %v", err)
-			}
-			org := st.Org(rec.ID)
-			project, err := org.AddProject(ctx, "shop", "")
-			if err != nil {
-				t.Fatalf("AddProject: %v", err)
-			}
-			env, err := org.EnvironmentByName(ctx, project.ID, "production")
-			if err != nil {
-				t.Fatalf("EnvironmentByName: %v", err)
-			}
-			host, _, err := org.AddHost(ctx, "db-1")
-			if err != nil {
-				t.Fatalf("AddHost: %v", err)
-			}
-			tt.seed(t, org, project, env, host.ID)
-			_ = st.Close()
-
-			fresh, err := store.Open(ctx, dsn)
-			if err != nil {
-				t.Fatalf("store.Open: %v", err)
-			}
-			defer func() { _ = fresh.Close() }()
-			err = useDirectKey(ctx, fresh, "")
-			if tt.kind == "" {
-				if err != nil {
-					t.Fatalf("a hub holding nothing sealed refused: %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), "MACHINATOR_SECRETS_KEY") ||
-				!strings.Contains(err.Error(), "1 "+tt.kind) {
-				t.Errorf("useDirectKey = %v, want a refusal naming 1 %s", err, tt.kind)
+		}
+		st, err := store.Open(ctx, dsn)
+		if err != nil {
+			t.Fatalf("store.Open: %v", err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	for _, tt := range sealed {
+		t.Run(tt.kind, func(t *testing.T) {
+			err := useDirectKey(context.Background(), onlyKind(t, tt.table), "")
+			want := fmt.Sprintf("MACHINATOR_SECRETS_KEY (or MACHINATOR_SECRETS_KEY_FILE) is required: "+
+				"the database holds %d %s", tt.rows, tt.kind)
+			if err == nil || err.Error() != want {
+				t.Errorf("useDirectKey = %v, want %q", err, want)
 			}
 		})
 	}
+	t.Run("nothing sealed", func(t *testing.T) {
+		if err := useDirectKey(context.Background(), onlyKind(t, ""), ""); err != nil {
+			t.Errorf("a hub holding nothing sealed refused: %v", err)
+		}
+	})
 }

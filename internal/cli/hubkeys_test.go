@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"io"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +12,6 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
 )
 
 const (
@@ -54,6 +51,29 @@ func wrappedDatabase(t *testing.T) (dsn, path string) {
 		t.Fatalf("AdoptKeyFile: %v", err)
 	}
 	return dsn, path
+}
+
+// wrappedEarlier is wrappedDatabase holding what an earlier release sealed.
+func wrappedEarlier(t *testing.T) (dsn, path string) {
+	t.Helper()
+	dsn = earlierDSN(t)
+	path = keyFile(t, randomKey(t), 0o600)
+	adopt(t, dsn, path, storetest.EarlierSecretsKey, time.Now())
+	return dsn, path
+}
+
+// adopt moves a database to wrapped mode under the key file at path, as of at.
+func adopt(t *testing.T, dsn, path, env string, at time.Time) {
+	t.Helper()
+	st, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	st.Clock = func() time.Time { return at }
+	if _, err := st.AdoptKeyFile(context.Background(), mustKey(t, path), env); err != nil {
+		t.Fatalf("AdoptKeyFile: %v", err)
+	}
 }
 
 func TestHubKeyRefusals(t *testing.T) {
@@ -97,21 +117,11 @@ func TestHubKeyRefusals(t *testing.T) {
 			return dsn, []string{"--secrets-key-file", keyFile(t, randomKey(t), 0o600)}, nil
 		}, "hub: refusing to start: " + hubWrongFile},
 		{"a database holding values the file does not open", func(t *testing.T) (string, []string, map[string]string) {
-			dsn := storetest.DSN(t)
-			if code, _, stderr := runCLI(t, "var", "set", "A=b", "--secrets-key", randomKey(t),
-				"--database-url", dsn); code != exitOK {
-				t.Fatalf("var set: %s", stderr)
-			}
-			return dsn, []string{"--secrets-key-file", keyFile(t, randomKey(t), 0o600)}, nil
+			return earlierDSN(t), []string{"--secrets-key-file", keyFile(t, randomKey(t), 0o600)}, nil
 		}, "the database holds values in variables sealed under a key this hub was not given; " +
 			"start it once with MACHINATOR_SECRETS_KEY set as well"},
 		{"a database the variable does not open", func(t *testing.T) (string, []string, map[string]string) {
-			dsn := storetest.DSN(t)
-			if code, _, stderr := runCLI(t, "var", "set", "A=b", "--secrets-key", randomKey(t),
-				"--database-url", dsn); code != exitOK {
-				t.Fatalf("var set: %s", stderr)
-			}
-			return dsn, []string{"--secrets-key-file", keyFile(t, randomKey(t), 0o600)},
+			return earlierDSN(t), []string{"--secrets-key-file", keyFile(t, randomKey(t), 0o600)},
 				map[string]string{"MACHINATOR_SECRETS_KEY": randomKey(t)}
 		}, "MACHINATOR_SECRETS_KEY does not open this database's values in variables"},
 	}
@@ -167,7 +177,13 @@ func TestHubKeyModes(t *testing.T) {
 	t.Setenv("MACHINATOR_SECRETS_KEY", "")
 	t.Setenv("MACHINATOR_SECRETS_KEY_FILE", "")
 
-	t.Run("a hub with a key file alone starts and seals a variable", func(t *testing.T) {
+	// rotate is `secrets rotate` on a wrapped hub, which opens the data keys with the key file.
+	rotate := func(t *testing.T, dsn string, args ...string) (int, string, string) {
+		t.Helper()
+		return runCLI(t, append([]string{"secrets", "rotate", "--database-url", dsn}, args...)...)
+	}
+
+	t.Run("a hub with a key file alone starts and moves to wrapped mode", func(t *testing.T) {
 		dsn := storetest.DSN(t)
 		path := keyFile(t, randomKey(t), 0o600)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -176,26 +192,21 @@ func TestHubKeyModes(t *testing.T) {
 			"--secrets-key-file", path)
 		cancel()
 		waitExit(t, done)
-		if code, _, stderr := runCLI(t, "var", "set", "A=b", "--secrets-key-file", path,
-			"--database-url", dsn); code != exitOK {
-			t.Fatalf("var set: %s", stderr)
+		if code, stdout, stderr := rotate(t, dsn, "--secrets-key-file", path); code != exitOK {
+			t.Fatalf("secrets rotate: %d %s %s", code, stdout, stderr)
 		}
-		if code, _, stderr := runCLI(t, "source", "list", "--database-url", dsn); code != exitOK {
-			t.Errorf("source list against a wrapped hub with no key: %s", stderr)
+		code, stdout, stderr := runCLI(t, "secrets", "status", "--database-url", dsn)
+		if code != exitOK || !strings.Contains(stdout, "mode: wrapped") {
+			t.Errorf("secrets status against a wrapped hub with no key: %d %s %s", code, stdout, stderr)
 		}
-		code, _, stderr := runCLI(t, "var", "list", "--secrets-key", randomKey(t), "--database-url", dsn)
-		if code != exitError || !strings.Contains(stderr, hubDirectMode) {
-			t.Errorf("var list with the variable alone: exit %d, %s", code, stderr)
+		if code, _, stderr := rotate(t, dsn); code != exitError || !strings.Contains(stderr, hubDirectMode) {
+			t.Errorf("secrets rotate with no key file: exit %d, %s", code, stderr)
 		}
 	})
 
 	t.Run("the hosted hub moves and warns about the variable", func(t *testing.T) {
-		dsn := storetest.DSN(t)
-		envKey, path := randomKey(t), keyFile(t, randomKey(t), 0o600)
-		if code, _, stderr := runCLI(t, "var", "set", "A=sealed-before", "--secrets-key", envKey,
-			"--database-url", dsn); code != exitOK {
-			t.Fatalf("var set: %s", stderr)
-		}
+		dsn := earlierDSN(t)
+		envKey, path := storetest.EarlierSecretsKey, keyFile(t, randomKey(t), 0o600)
 		t.Setenv("MACHINATOR_SECRETS_KEY", envKey)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -211,23 +222,23 @@ func TestHubKeyModes(t *testing.T) {
 			t.Error("the hub's log holds the variable's key")
 		}
 		t.Setenv("MACHINATOR_SECRETS_KEY", "")
-		code, stdout, stderr := runCLI(t, "var", "list", "--secrets-key-file", path, "--database-url", dsn)
-		if code != exitOK || !strings.Contains(stdout, "sealed-before") {
-			t.Errorf("var list through the key file: exit %d, %q, %s", code, stdout, stderr)
+		code, stdout, stderr := rotate(t, dsn, "--secrets-key-file", path)
+		if code != exitOK || !strings.Contains(stdout, earlierRotated) {
+			t.Errorf("secrets rotate through the key file: exit %d, %q, %s", code, stdout, stderr)
 		}
-		if code, _, _ := runCLI(t, "var", "list", "--secrets-key", envKey, "--database-url", dsn); code != exitError {
+		if code, _, _ := rotate(t, dsn, "--secrets-key", envKey); code == exitOK {
 			t.Error("a moved hub answered a command given the variable alone")
 		}
 	})
 
 	t.Run("replacing the key file", func(t *testing.T) {
-		dsn, first := wrappedDatabase(t)
+		dsn, first := wrappedEarlier(t)
 		next := keyFile(t, randomKey(t), 0o600)
-		list := func(path string) int {
-			code, _, _ := runCLI(t, "var", "list", "--secrets-key-file", path, "--database-url", dsn)
+		opens := func(path string) int {
+			code, _, _ := rotate(t, dsn, "--secrets-key-file", path)
 			return code
 		}
-		if list(first) != exitOK || list(next) != exitError {
+		if opens(first) != exitOK || opens(next) != exitError {
 			t.Fatal("before the re-wrap the first file must open and the next not")
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -236,11 +247,10 @@ func TestHubKeyModes(t *testing.T) {
 			"--secrets-key-file", first, "--secrets-key-next-file", next)
 		cancel()
 		waitExit(t, done)
-		if list(first) != exitError || list(next) != exitOK {
+		if opens(first) != exitError || opens(next) != exitOK {
 			t.Error("after the re-wrap the next file must open and the first not")
 		}
-		if _, _, stderr := runCLI(t, "var", "list", "--secrets-key-file", first, "--database-url", dsn); !strings.Contains(
-			stderr, hubWrongFile) {
+		if _, _, stderr := rotate(t, dsn, "--secrets-key-file", first); !strings.Contains(stderr, hubWrongFile) {
 			t.Errorf("the first file after the re-wrap: %s", stderr)
 		}
 	})
@@ -252,49 +262,12 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 	t.Setenv("MACHINATOR_SECRETS_KEY", "")
 	t.Setenv("MACHINATOR_SECRETS_KEY_FILE", "")
 	ctx := context.Background()
-	dsn := storetest.DSN(t)
+	dsn := earlierDSN(t)
 	path := keyFile(t, randomKey(t), 0o600)
-	fileKey, err := readSecretsKeyFile(path, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	st, err := store.Open(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
+	fileKey := mustKey(t, path)
 	now := time.Now()
-	st.Clock = func() time.Time { return now.Add(-2 * time.Hour) }
-	if _, err := st.AdoptKeyFile(ctx, fileKey, ""); err != nil {
-		t.Fatalf("AdoptKeyFile: %v", err)
-	}
-	st.Clock = func() time.Time { return now }
-	if err := st.UseKeyFiles(ctx, fileKey); err != nil {
-		t.Fatalf("UseKeyFiles: %v", err)
-	}
-	org := st.Org(store.DefaultOrgID)
-	if _, err := org.SetVariable(ctx, model.Variable{Scope: model.OrganizationScope, Name: "API_URL",
-		Value: "https://x.example"}); err != nil {
-		t.Fatalf("SetVariable: %v", err)
-	}
-	project, err := org.AddProject(ctx, "shop", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	env, err := org.EnvironmentByName(ctx, project.ID, "production")
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := org.AddApplication(ctx, model.Application{
-		ProjectID: project.ID, EnvironmentID: env.ID, Name: "web", Kind: model.KindCompose})
-	if err != nil {
-		t.Fatal(err)
-	}
-	hookSecret, err := org.SetHookSecret(ctx, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	adopt(t, dsn, path, storetest.EarlierSecretsKey, now.Add(-2*time.Hour))
+	st := openWrapped(t, dsn, fileKey)
 	user, _, err := st.CreateUser(ctx, store.NewUser{Email: "ann@example.com"})
 	if err != nil {
 		t.Fatal(err)
@@ -306,12 +279,6 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 	if err := st.ConfirmTOTP(ctx, user.ID, 1, []string{recoveryCode}, ""); err != nil {
 		t.Fatal(err)
 	}
-
-	code, stdout, stderr := runCLI(t, "token", "create", "--name", "reader", "--scopes", "read", "--database-url", dsn)
-	if code != exitOK {
-		t.Fatalf("token create: %s", stderr)
-	}
-	token := secretOf(t, stdout)
 
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
@@ -330,7 +297,7 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 		"--secrets-rotate-every", "1h"}
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	addr, done, errb := startHub(t, runCtx, hubArgs...)
+	_, done, errb := startHub(t, runCtx, hubArgs...)
 	deadline := time.Now().Add(30 * time.Second)
 	for count(`SELECT COUNT(*) FROM secrets_keys WHERE purpose = 'data' AND state = 'active' AND generation = 2
 		AND resealed_at IS NOT NULL AND recorded_at IS NOT NULL`) == 0 {
@@ -340,17 +307,9 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	resp := get(t, "http://"+addr+"/api/variables", token)
-	body := readBody(t, resp)
-	if !strings.Contains(body, "https://x.example") {
-		t.Errorf("the variable over the API after the rotation: %s", body)
-	}
 	later := openWrapped(t, dsn, fileKey)
 	if ok, err := later.UseRecoveryCode(ctx, user.ID, recoveryCode, time.Now()); err != nil || !ok {
 		t.Errorf("a recovery code made before the rotation = %v, %v", ok, err)
-	}
-	if got, err := later.Org(store.DefaultOrgID).HookSecret(ctx, app.ID); err != nil || got != hookSecret {
-		t.Errorf("the hook secret after the rotation differs from the one before it (error %v)", err)
 	}
 	if strings.Contains(errb.String(), base64.StdEncoding.EncodeToString(fileKey)) {
 		t.Error("the hub's log holds the key file's key")
@@ -367,16 +326,18 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 	if n := count(`SELECT COUNT(*) FROM secrets_keys WHERE purpose = 'data'`); n != 2 {
 		t.Errorf("a second start left %d data keys, want the 2 of the first rotation", n)
 	}
-}
-
-func readBody(t *testing.T, resp *http.Response) string {
-	t.Helper()
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+	// A pass run once more opens every sealed row under the new key and counts it as already moved: a row that did
+	// not open would fail it.
+	const unpass = `UPDATE secrets_keys SET resealed_at = NULL WHERE purpose = 'data' AND generation = 2`
+	if _, err := conn.Exec(ctx, unpass); err != nil {
 		t.Fatal(err)
 	}
-	return string(body)
+	code, stdout, stderr := runCLI(t, "secrets", "rotate", "--secrets-key-file", path, "--database-url", dsn)
+	const opened = "skipped 7 variables, 1 cloud credentials, 2 git sources, 1 registries, 2 tunnel credentials, " +
+		"2 databases, 1 storage targets, 2 engine targets, 1 hook secrets and 1 second factors, already under the new key"
+	if code != exitOK || !strings.Contains(stdout, opened) {
+		t.Errorf("secrets rotate after the hub's rotation: exit %d, %q, %s", code, stdout, stderr)
+	}
 }
 
 func openWrapped(t *testing.T, dsn string, fileKey []byte) *store.Store {

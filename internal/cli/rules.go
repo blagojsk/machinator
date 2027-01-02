@@ -47,7 +47,7 @@ func runRuleAdd(ctx context.Context, e env, args []string) error {
 	orgName := orgFlag(fs)
 	name := fs.String("name", "", "a name for the rule, unique in the organization")
 	host := fs.String("host", "", "limit the rule to this host's id or name; omit to watch every host in the organization")
-	metric := fs.String("metric", "", "cpu_percent, memory_percent, disk_max_percent, load1 or an engine metric such as postgresql.connections_used_percent")
+	metric := fs.String("metric", "", "cpu_percent, memory_percent, disk_max_percent or load1")
 	op := fs.String("op", "", "gt or lt")
 	threshold := fs.Float64("threshold", 0, "the value the metric is compared against")
 	forSeconds := fs.Int("for", 0, "seconds the condition must hold before the rule fires; 0 fires on the first breach")

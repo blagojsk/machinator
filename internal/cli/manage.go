@@ -49,16 +49,8 @@ func runHost(ctx context.Context, e env, args []string) error {
 		return runHostRemove(ctx, e, args[1:])
 	case "rotate":
 		return runHostRotate(ctx, e, args[1:])
-	case "proxy":
-		return runHostProxy(ctx, e, args[1:])
-	case "tunnel":
-		return runHostTunnel(ctx, e, args[1:])
-	case "wildcard":
-		return runHostWildcard(ctx, e, args[1:])
 	case "ssh-trust":
 		return runHostSSHTrust(ctx, e, args[1:])
-	case "update":
-		return runHostUpdate(ctx, e, args[1:])
 	}
 	return usagef(func() { printHostUsage(e.stderr) }, "%q is not a host subcommand", args[0])
 }
@@ -91,18 +83,14 @@ func runToken(ctx context.Context, e env, args []string) error {
 // own function rather than filtered out of printUsage because host's usage
 // error path needs it independently of the top-level one.
 func printHostUsage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: %s host <add|list|remove|rotate|proxy|tunnel|wildcard|ssh-trust|update> ...\n", Program)
+	fmt.Fprintf(w, "Usage: %s host <add|list|remove|rotate|ssh-trust> ...\n", Program)
 	fmt.Fprintf(w, "  %s host add NAME --org ORG      register an agent host and print its token\n", Program)
 	fmt.Fprintf(w, "  %s host add NAME --ssh user@host[:port] --key PATH   register an SSH host\n", Program)
 	fmt.Fprintf(w, "  %s host add NAME --org ORG --check   say whether it can be added, and add nothing\n", Program)
 	fmt.Fprintf(w, "  %s host list\n", Program)
 	fmt.Fprintf(w, "  %s host remove HOST             by id or by name\n", Program)
 	fmt.Fprintf(w, "  %s host rotate HOST --org ORG   replace an agent host's token and print it\n", Program)
-	fmt.Fprintf(w, "  %s host proxy enable|disable HOST ...   the proxy on that host, over a running hub\n", Program)
-	fmt.Fprintf(w, "  %s host tunnel attach|detach HOST ...   reach a host with no public address\n", Program)
-	fmt.Fprintf(w, "  %s host wildcard HOST <DOMAIN|->        instant addresses' wildcard, over a running hub\n", Program)
 	fmt.Fprintf(w, "  %s host ssh-trust HOST          forget the pinned SSH host key\n", Program)
-	fmt.Fprintf(w, "  %s host update HOST --version V --hub URL --token T   update its agent\n", Program)
 }
 
 // printTokenUsage is printHostUsage for token.
