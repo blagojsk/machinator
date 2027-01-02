@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/blagojsk/machinator/v2/internal/hub/store"
 	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
@@ -310,5 +311,40 @@ func TestNoSecondFactorIsConfirmedAfterTheKeyIsRetired(t *testing.T) {
 	}
 	if n := h.count(t, `SELECT COUNT(*) FROM users WHERE totp_enabled`); n != 0 {
 		t.Error("a second factor is on under a key that is gone")
+	}
+}
+
+// TestNoSecondFactorBeginsWhileTheKeyIsRetired stops a retirement at its last write, past its counts.
+func TestNoSecondFactorBeginsWhileTheKeyIsRetired(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h := seedRetiring(t)
+	user := addPerson(t, h.st, "ann@example.com")
+	gate := connect(t, h.admin)
+	runSQL(t, gate, `CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS
+		'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END'`)
+	runSQL(t, gate, `CREATE TRIGGER wait BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION wait()`)
+	runSQL(t, gate, `SELECT pg_advisory_lock(1)`)
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.st.RetireSecretsKey(ctx, "someone")
+		done <- err
+	}()
+	for h.count(t, `SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = 1
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`) == 0 {
+		select {
+		case err := <-done:
+			t.Fatalf("RetireSecretsKey ended before it wrote an event: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if err := h.st.StartTOTPEnrolment(short, user, "JBSWY3DPEHPK3PXP", h.st.Clock()); err == nil {
+		t.Error("a second factor was begun while the key was being retired")
+	}
+	runSQL(t, gate, `SELECT pg_advisory_unlock(1)`)
+	if err := <-done; err != nil {
+		t.Errorf("RetireSecretsKey: %v", err)
 	}
 }

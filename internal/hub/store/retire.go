@@ -63,12 +63,11 @@ func (s *Store) KeyUse(ctx context.Context) (KeyUse, error) {
 	return out, nil
 }
 
-// readKeyUse counts in a transaction that reaches every organization, and locks the users as rotateUsers does, so that
-// no second factor is confirmed between the count and the commit.
+// readKeyUse counts in a transaction that reaches every organization.
 func readKeyUse(ctx context.Context, tx pgx.Tx) (KeyUse, error) {
 	out := KeyUse{values: map[string]int{}}
 	users, err := tx.Query(ctx, `SELECT email, totp_enabled FROM users
-		WHERE totp_enabled OR totp_secret_ciphertext IS NOT NULL ORDER BY email FOR NO KEY UPDATE`)
+		WHERE totp_enabled OR totp_secret_ciphertext IS NOT NULL ORDER BY email`)
 	if err != nil {
 		return KeyUse{}, err
 	}
@@ -123,6 +122,10 @@ func (s *Store) RetireSecretsKey(ctx context.Context, actor string) (KeyUse, err
 	defer lock.release()
 	var use KeyUse
 	err = s.Across().within(ctx, func(tx pgx.Tx) error {
+		// Every user, so that no second factor is begun or confirmed between the last count and the commit.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM users ORDER BY id FOR NO KEY UPDATE`); err != nil {
+			return err
+		}
 		if use, err = readKeyUse(ctx, tx); err != nil {
 			return err
 		}
