@@ -211,8 +211,8 @@ func TestStartFailsWhatWasUnderWay(t *testing.T) {
 }
 
 // TestAReportOfTheFirstRelease sends what an agent of that release can report, every field of it set, to a host with
-// stored engines, for one of them: it is taken, its engine samples are kept nowhere, and nothing but the answer to a log read would
-// come back.
+// stored engines, for one of them: it is taken, its engine samples are kept nowhere, and nothing but the answer to a
+// log read would come back.
 func TestAReportOfTheFirstRelease(t *testing.T) {
 	f := newFixture(t)
 	host := f.online(t, "web-1")

@@ -228,12 +228,19 @@ func TestRetireSecretsKeyRefusesAndChangesNothing(t *testing.T) {
 			runSQL(t, h.conn, `CREATE TRIGGER keep BEFORE UPDATE ON databases FOR EACH ROW
 				EXECUTE FUNCTION keep()`)
 		}, "are still there"},
+		{"an unconfirmed second factor stays", func(t *testing.T, h retiring) {
+			ann := addPerson(t, h.st, "ann@example.com")
+			runSQL(t, h.conn, `UPDATE users SET totp_secret_ciphertext = 'x' WHERE id = '`+ann+`'`)
+			runSQL(t, h.conn, `CREATE FUNCTION keep() RETURNS trigger LANGUAGE plpgsql AS
+				'BEGIN RETURN OLD; END'`)
+			runSQL(t, h.conn, `CREATE TRIGGER keep BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION keep()`)
+		}, "1 second factors, 0 recovery codes and 0 data keys are still there; stop the hub"},
 		{"a row is not reached", func(t *testing.T, h retiring) {
 			runSQL(t, h.conn, `CREATE FUNCTION skip() RETURNS trigger LANGUAGE plpgsql AS
 				'BEGIN RETURN NULL; END'`)
 			runSQL(t, h.conn, `CREATE TRIGGER skip BEFORE UPDATE ON databases FOR EACH ROW
 				EXECUTE FUNCTION skip()`)
-		}, "and changed 0"},
+		}, "and changed 0; stop the hub"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := seedRetiring(t)
@@ -341,13 +348,20 @@ func TestARunningHubSealsNoSecondFactorOnceTheKeyIsGone(t *testing.T) {
 	})
 
 	for _, created := range []string{"before", "during"} {
-		t.Run("one begun during the retirement, by a user created "+created+" it, waits and is refused", func(t *testing.T) {
-			testBegunDuringRetirement(t, secret, created == "before")
-		})
+		for _, at := range []struct{ name, trigger string }{
+			{"its first change", `BEFORE UPDATE ON databases`},
+			{"the recovery codes", `BEFORE DELETE ON recovery_codes`},
+			{"its first event", `BEFORE INSERT ON events`},
+		} {
+			t.Run("one begun at "+at.name+", by a user created "+created+" it, waits and is refused", func(t *testing.T) {
+				testBegunDuringRetirement(t, secret, at.trigger, created == "before")
+			})
+		}
 	}
 }
 
-func testBegunDuringRetirement(t *testing.T, secret string, before bool) {
+// testBegunDuringRetirement stops a retirement at trigger, past its counts, and begins a second factor there.
+func testBegunDuringRetirement(t *testing.T, secret, trigger string, before bool) {
 	ctx := context.Background()
 	h := seedRetiring(t)
 	running := h.runningWrapped(t)
@@ -355,11 +369,10 @@ func testBegunDuringRetirement(t *testing.T, secret string, before bool) {
 	if before {
 		user = addPerson(t, h.st, "ann@example.com")
 	}
-	// The retirement stops at its first event, past its counts, until gate lets go.
 	gate := connect(t, h.admin)
 	runSQL(t, gate, `CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS
-			'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END'`)
-	runSQL(t, gate, `CREATE TRIGGER wait BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION wait()`)
+		'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NULL; END'`)
+	runSQL(t, gate, `CREATE TRIGGER wait `+trigger+` FOR EACH STATEMENT EXECUTE FUNCTION wait()`)
 	runSQL(t, gate, `SELECT pg_advisory_lock(1)`)
 	retired, begun := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -379,35 +392,8 @@ func testBegunDuringRetirement(t *testing.T, secret string, before bool) {
 	if err := <-begun; !errors.Is(err, store.ErrNoSecretsKey) {
 		t.Errorf("StartTOTPEnrolment = %v, want ErrNoSecretsKey", err)
 	}
-}
-
-// TestARetirementThatMissedASecondFactorSaysSo begins one between the retirement's count and its removal of the keys.
-func TestARetirementThatMissedASecondFactorSaysSo(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	h := seedRetiring(t)
-	running := h.runningWrapped(t)
-	gate := connect(t, h.admin)
-	runSQL(t, gate, `CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS
-		'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NULL; END'`)
-	runSQL(t, gate, `CREATE TRIGGER wait BEFORE DELETE ON recovery_codes FOR EACH STATEMENT EXECUTE FUNCTION wait()`)
-	runSQL(t, gate, `SELECT pg_advisory_lock(1)`)
-	retired := make(chan error, 1)
-	go func() {
-		_, err := h.st.RetireSecretsKey(ctx, "someone")
-		retired <- err
-	}()
-	h.waitForBlocked(t, 1)
-	user := addPerson(t, h.st, "ann@example.com")
-	if err := running.StartTOTPEnrolment(ctx, user, "JBSWY3DPEHPK3PXP", running.Clock()); err != nil {
-		t.Fatal(err)
-	}
-	runSQL(t, gate, `SELECT pg_advisory_unlock(1)`)
-	if err := <-retired; err == nil || !strings.Contains(err.Error(), "1 second factors") {
-		t.Errorf("RetireSecretsKey = %v, want it to name the second factor", err)
-	}
-	if n := h.count(t, `SELECT COUNT(*) FROM secrets_keys`); n == 0 {
-		t.Error("a retirement that failed removed the data keys")
+	if n := h.count(t, `SELECT COUNT(*) FROM users WHERE totp_secret_ciphertext IS NOT NULL`); n != 0 {
+		t.Error("a secret is stored under a key that is gone")
 	}
 }
 

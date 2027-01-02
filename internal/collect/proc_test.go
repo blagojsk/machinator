@@ -220,7 +220,8 @@ func (d deniedFS) ReadDir(name string) ([]fs.DirEntry, error) {
 // root. The socket that pid owns must still be reported, with PID 0 and no command: a listener whose owner is unknown
 // is a listener.
 func TestListenersPermissionDenied(t *testing.T) {
-	h := NewHost(deniedFS{os.DirFS("testdata/proc").(fs.ReadLinkFS), "3000/fd"}, os.DirFS("testdata/etc"), "/", LocalSystem{})
+	h := NewHost(deniedFS{os.DirFS("testdata/proc").(fs.ReadLinkFS), "3000/fd"},
+		os.DirFS("testdata/etc"), "/", LocalSystem{})
 	listeners := h.Listeners()
 
 	for _, l := range listeners {
