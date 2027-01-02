@@ -18,7 +18,13 @@ stubs="$work/stubs"
 mkdir -p "$tools" "$stubs"
 for t in sh sed grep awk cat tr rm chmod ls; do
 	p=$(command -v "$t") || fail "the host has no $t"
-	ln -s "$p" "$tools/$t"
+	# A program that is itself a script, such as a wrapper around rm, needs the host's own PATH for what it calls.
+	if [ "$(head -c 2 "$p" | tr -d '\0')" = '#!' ]; then
+		printf '#!/bin/sh\nPATH="%s" exec "%s" "$@"\n' "$PATH" "$p" >"$tools/$t"
+		chmod +x "$tools/$t"
+	else
+		ln -s "$p" "$tools/$t"
+	fi
 done
 
 calls="$work/calls"
