@@ -395,8 +395,8 @@ backups, tasks, runbooks and terminals, and created servers. This one does none 
 What already runs on a host keeps running: containers, the proxy, `cloudflared`, databases. machinator only stops
 managing them, and removing a project or an application removes its records alone. A tunnel an agent held open to a
 relay ends when that agent restarts; the `machinator-relay` user, its home and its `sshd` block on the relay are yours
-to remove, and so is `/var/lib/machinator/tunnel/relay.json` on the other host, which holds that tunnel's private key.
-`install.sh agent` removes the polkit rule an earlier `--act-units` wrote.
+to remove, and so is `/var/lib/machinator/apps/tunnel/relay.json` on the other host, which holds that tunnel's private
+key. `install.sh agent` removes the polkit rule an earlier `--act-units` wrote.
 
 **Going back.** An older hub runs on this database as it is, but every schedule that came due meanwhile then runs at
 once. An agent goes back with the older release's own `install.sh`, run without `--monitor-only` if it is to act again:

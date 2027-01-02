@@ -1,7 +1,8 @@
 ## Status
 
-In progress since 2027-01-02. The owner decided that machinator becomes monitoring only, for everyone who runs it. This
-is the first of several changes: it locks the product. The features it locks are removed afterwards, area by area.
+Built 2027-01-02 and archived with its code. The owner decided that machinator becomes monitoring only, for everyone
+who runs it. This is the first of several changes: it locks the product. The features it locks are removed afterwards,
+area by area.
 
 ## Why
 

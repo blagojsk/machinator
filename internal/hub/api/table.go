@@ -1303,7 +1303,7 @@ func (a *api) table() []endpoint {
 		},
 		{
 			Method: http.MethodDelete, Pattern: "/api/tunnel-credentials/{id}", Handler: a.deleteTunnelCredential,
-			Summary: "Remove a tunnel credential, refused while a host is still reached through it.", Door: doorAct,
+			Summary: "Remove a tunnel credential from the hub; the tunnel stays at its provider and on its host.", Door: doorAct,
 			Params: []param{pathParam("id", "the credential's id or name")},
 			Status: http.StatusNoContent,
 		},

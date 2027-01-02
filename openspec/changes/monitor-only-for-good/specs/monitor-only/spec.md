@@ -69,10 +69,10 @@ Every other route and tool SHALL work as its spec says; what it changes is the h
 - An MCP tool SHALL stay in the catalogue and answer the sentence as its tool error.
 - The dashboard SHALL show the sentence where it shows any other refusal.
 - The CLI SHALL print it and exit 1. The commands that write to the database or call a provider themselves SHALL refuse
-  before they do: `app deploy`, `app rollback`, `app hook`, `app task add`, `runbook add`, `runbook run`, `runbook approve`, `cloud
-  server add` and `cloud server remove`. So SHALL `host update` and `fleet update`, whichever release the hub runs.
-  Every other command prints what the hub answers. `hub update` SHALL work as before, since it updates the program it
-  is.
+  before they do: `app deploy`, `app rollback`, `app hook`, `app task add`, `runbook add`, `runbook run`, `runbook
+  approve`, `cloud server add` and `cloud server remove`. So SHALL `host update` and `fleet update`, whichever release
+  the hub runs. Every other command prints what the hub answers. `hub update` SHALL work as before, since it updates the
+  program it is.
 
 #### Scenario: A deploy is asked for over the API
 - **WHEN** a token with the `act` scope calls `POST …/applications/{app}/deploy`
@@ -111,7 +111,8 @@ the hub: the server keeps its row, and the host is no longer shown as reached th
 
 #### Scenario: A credential is removed while it is in use
 - **WHEN** a cloud credential with a running server, or a tunnel credential a host is attached through, is removed
-- **THEN** the credential is gone, the server's row stays, the host names no tunnel, and the provider receives no request
+- **THEN** the credential is gone, the server's row stays, the host names no tunnel,
+  and the provider receives no request
 
 ### Requirement: No loop of the hub acts
 
@@ -122,8 +123,8 @@ ticker, and SHALL log no error and write no event for a schedule that is due. It
 When it starts, the hub SHALL mark `failed` every deployment that is `queued` or `running` and every runbook run that is
 approved or `running`, so none is shown as under way for ever and none starts if an older release is put back. A cloud
 server left `creating` or `deleting` SHALL be marked `failed` too, with an event that says it may still exist at its
-provider. It SHALL write the events those failures write today, once. A run that waits for an approval stays, and can be rejected. Every
-loop that monitors SHALL run as before, and ended snoozes SHALL be released.
+provider. It SHALL write the events those failures write today, once. A run that waits for an approval stays, and can be
+rejected. Every loop that monitors SHALL run as before, and ended snoozes SHALL be released.
 
 #### Scenario: Schedules are due and nothing happens
 - **WHEN** the hub runs with a cleanup, a backup and a task that are due
