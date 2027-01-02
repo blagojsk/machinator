@@ -14,11 +14,9 @@ name:
 
 | Reader | Where | Reads a release when |
 | --- | --- | --- |
-| the hub | `internal/hub/release` (`fetchBinary`) | an agent is updated to a version, and `machinator hub update` |
+| the hub | `internal/hub/release` (`fetchBinary`) | `machinator hub update` |
 | the installer | `deploy/install.sh` (`download_release`) | a host is installed or upgraded |
 | the release workflow | `.github/scripts/release-tag.sh` (`released`) | deciding whether a tag's release is whole |
-
-An agent never reads the asset: it takes its binary from its hub with the hub's own SHA-256 header (`agent` spec).
 
 **Why a plain rename breaks.** The readers that matter are the ones already installed. A hub at v0.31.0 asked to
 update itself or an agent to the first renamed release looks up `machinator_<new>_checksums.txt`, finds no such

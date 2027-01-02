@@ -2,9 +2,8 @@
 
 ## Purpose
 
-Three fleet-wide reads, threshold alert rules and runbooks let an AI operator answer a fleet-wide question and
-carry out a written-down plan, over `Service`, the API and MCP alike, so a tool cannot see or do anything the API
-would not. Approval of a runbook run stays a person's act.
+Three fleet-wide reads and threshold alert rules let an AI operator answer a fleet-wide question and be told when a
+metric crosses a line, over `Service`, the API and MCP alike, so a tool cannot see or do anything the API would not.
 
 ## Requirements
 

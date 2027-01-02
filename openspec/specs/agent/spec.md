@@ -4,7 +4,7 @@
 
 The agent runs on every monitored host — or is emulated by the hub itself in SSH mode — and is the only thing
 that touches `systemctl`, `journalctl` and the Docker socket. It collects one full snapshot per cycle, reports
-it to the hub, and executes the commands the hub queues, staying outbound-only the whole time: it connects out
+it to the hub, and reads the logs the hub asks for, staying outbound-only the whole time: it connects out
 to post reports, long-poll for commands, and open streams, and never accepts an inbound connection.
 
 ## Requirements

@@ -9,6 +9,11 @@ Planned 2026-12-15. Nothing is built.
 It is planned against `origin/batch/platform` (unmerged), which lands first and changes `projects.html`,
 `cloud.html`, `web.go` and adds `previews.go`; `tasks.md` 0.2 re-reads the audit once it has merged.
 
+**Cut 2027-01-02.** Since 2.0.0 machinator only monitors: no project, environment, application or variable is made or
+changed, and no unit or container is started or stopped. The forms for those are no longer planned, and neither is
+anything for a page that went. What is left: the shell, the pages, the empty states, the feedback, accessibility, the
+check form and the host form. The decisions below are as they were answered, less what went.
+
 Three mockups, one per direction, are kept outside the repository: `direction-a-console.html`,
 `direction-b-overview.html` and `direction-c-workbench.html`. Each is one static file showing the fleet overview,
 one project with two applications, and a brand-new organization, in light and dark.
@@ -17,29 +22,23 @@ one project with two applications, and a brand-new organization, in light and da
 
 1. **The direction.** A, Console: a sidebar shell with grouped navigation and the project list in it, compact
    rows. B, Overview: top navigation, cards, one sentence of status first. C, Workbench: today's top bar over a
-   list-and-detail split. Recommended: **A**, at B's type size for body text. Twelve destinations do not fit a top
+   list-and-detail split. Recommended: **A**, at B's type size for body text. Nine destinations do not fit a top
    bar on a laptop, and the sidebar is the one shell where a new area costs one line. `design.md` has the
    trade-offs, and the table of what B or C would rewrite in this plan, which is written for A.
-2. **How far the dashboard goes towards the CLI in this change.** Recommended: the five tasks a person meets in
-   their first hour, and no more: projects, environments and applications (create, change, delete); variables
-   (set, delete); units and containers (start, stop, restart); checks (add, delete); and a first host (decision 3).
-   Every one but the host is an existing `Service` method. Left for changes of their own: channels and routes,
-   alert rules, snoozes, git sources, registries, storage targets, creating a database, adding a task, cloud and
-   tunnel credentials, runbook definitions, tags, deploy-hook secrets, and a host's proxy, wildcard, tunnel and
-   cleanup settings.
+2. **How far the dashboard goes towards the CLI in this change.** Recommended: checks (add, delete) and a
+   first host (decision 3), and no more. The first is an existing `Service` method. Left for changes of their own:
+   channels and routes, alert rules, snoozes and tags.
 3. **Adding a host from the dashboard.** Today an agent host is registered by name only by `machinator host add`,
-   which opens the database from a shell on the hub; no `Service` method, route or tool does it. Cloud provisioning
-   adds a host with the server it creates, which is not this. A person who signs up on the hosted hub therefore
-   reaches an empty fleet page and cannot go further alone. Recommended: yes, a new `Service.AddHost` for `owner` and
-   `admin`, agent hosts only, the token shown once. No migration. If the answer is no, step 1 of the empty state shows
-   the command and who to ask.
+   which opens the database from a shell on the hub; no `Service` method, route or tool does it. A person who signs up
+   on the hosted hub therefore reaches an empty fleet page and cannot go further alone. Recommended: yes, a new
+   `Service.AddHost` for `owner` and `admin`, agent hosts only, the token shown once. No migration. If the answer is no,
+   step 1 of the empty state shows the command and who to ask.
 4. **Whether adding a host also gets an API route and an MCP tool.** The product rule gives an AI operator what a
    person has, so the recommendation departs from it and needs the owner's yes: not in this change. It moves the
    tool count and the parity test and deserves its own proposal. Registering an agent host by name stays with
-   `POST /hosts` and `machinator host add`, the fifth write with no API or MCP equivalent beside invitations
-   (delta, "Runbook approval…"; the `mcp` delta names it). Cloud provisioning is the other door:
-   `POST /api/cloud/servers` already adds a host with its server behind `act` and spends a plan slot, so a token
-   can do that today. The gap is not new: `machinator host add` has no route or tool either.
+   `POST /hosts` and `machinator host add`, the third write with no API or MCP equivalent
+   (delta, "An invitation…"; the `mcp` delta names it). The gap is not new: `machinator host add` has no route or tool
+   either.
 5. **Creating an API token from the dashboard.** `machinator token create` is the only way to make one outside
    OAuth consent, so a hosted member cannot connect a script or the CLI's `remote`. Recommended: its own change,
    after `security-hardening`, which adds token expiry and rotation; not here.
@@ -54,7 +53,7 @@ None of the recommendations needs a migration or a change to `go.mod`.
 section in place of three very long pages, real empty states, feedback after every write, WCAG 2.1 AA, and forms
 for the tasks a person needs first and can do today only from a shell.
 
-**Why now.** The owner signed in to a hub and said "The UI is terrible". The audit in
+**Why now.** The owner signed in to a hub and said "The UI is terrible". The audit of 2026-12-15 in
 `design.md` agrees and says where: a flat bar of up to thirteen links with no grouping; `/projects` rendering
 every project, environment, application, deployment, setting, task and variable of the organization on one page
 with twelve kinds of form inline, inside a region that re-renders every ten seconds; a host page of twelve stacked
@@ -74,17 +73,11 @@ session, and the `action` event are the ones that exist. HTMX and uPlot stay the
 - Rewrites `static/app.css` as tokens, layout primitives and components, and adds `templates/components.html`,
   parsed with every page. No new asset, no build step, no script library.
 - Adds routes: `GET /projects/{project}`, `GET /applications/{id}`, and the query parameters `env` on the first
-  and `tab` on the second and on `GET /hosts/{host}`. `GET /projects` becomes a list.
-- Adds write routes over existing `Service` methods: `POST /projects`, `POST /projects/{project}`,
-  `POST /projects/{project}/delete`, `POST /projects/{project}/environments`, `POST /environments/{id}`,
-  `POST /environments/{id}/delete`, `POST /environments/{id}/applications`, `POST /applications/{id}`,
-  `POST /applications/{id}/delete`, `POST /variables`, `POST /variables/{id}/delete`, `POST /checks`,
-  `POST /checks/{id}/delete`, and `POST /hosts/{host}/units/{unit}/start`, `/stop`, `/restart` with the same three
-  under `/hosts/{host}/containers/{container}/`.
+  and `tab` on `GET /hosts/{host}`. `GET /projects` becomes a list.
+- Adds write routes over existing `Service` methods: `POST /checks` and `POST /checks/{id}/delete`.
 - Adds `POST /hosts` and the method `Service.AddHost` behind it (decision 3). No command kind, no tool, no API
   route, no table, no migration; the `mcp` delta records that no tool or route registers a host by name.
-- Changes the redirect of every existing application write from `/projects` to the application's page, and the
-  answer to a refused form from a plain-text 400 to the page with the message beside the field.
+- Changes the answer to a refused form from a plain-text 400 to the page with the message beside the field.
 - Moves every form out of the self-refreshing regions, and makes every destructive control ask first.
 - Types the store's and the hub's input refusals (`store.ErrInvalid`, `store.ErrNameTaken` for every taken name)
   and moves the API's error mapping into one classifier the dashboard shares. No API status changes. No new table,
@@ -100,7 +93,7 @@ None.
 
 - `mcp`: no tool and no API route registers an agent host by name, on purpose (decision 4).
 - `dashboard`: gains the shell, the project and application pages, the host page's sections, empty states, write
-  feedback, the accessibility bar and the five groups of forms; the requirement that `/projects` lists everything
+  feedback, the accessibility bar and the check and host forms; the requirement that `/projects` lists everything
   is removed, and four requirements that enumerate writes, gates and token-refused writes are restated, as is the
   host page's ("The host page shows one host's metrics, units, containers, mounts and network posture", one
   section at a time).
@@ -112,13 +105,12 @@ Flipping the API's `writeRequestError` fallback from a 400 that shows the cause 
 ## Prerequisites
 
 `batch/platform` merged to master. `change-password`, planned beside this, MODIFIES the same `dashboard`
-requirement "Runbook approval, a terminal and a second-factor reset have no equivalent anywhere else" with a
-different fifth write: the second to archive restates it as six writes carrying both scenarios (`tasks.md` 12.2 and
-12.3).
+requirement "An invitation and a second-factor reset have no equivalent anywhere else" with a
+different third write: the second to archive restates it as four writes carrying both scenarios (`tasks.md` 12.3).
 
 ## Impact
 
 `internal/hub/web` (templates, `static/app.css`, handlers, `templates.go`, `web.go`) and one method in
-`internal/hub`. Bookmarks to `/projects` still work. Tests that assert a redirect to `/projects` or the text of an
+`internal/hub`. Bookmarks to `/projects` still work. Tests that assert the text of an
 empty table change with the page they cover. `change-password`, planned beside this, adds a form to
 `/settings/security`; whichever lands second takes the other's markup.

@@ -1,9 +1,9 @@
 schema: spec-driven
 
 context: |
-  machinator is application monitoring and deployment for a VPS fleet: one Go binary that is the hub, the agent on
-  every host, and the MCP endpoint AI agents talk to, built so an AI operator can do anything a person can through
-  it and nothing a person cannot. Go 1.27 with the standard library mux, html/template, HTMX and uPlot for the
+  machinator is application monitoring for a VPS fleet, and changes nothing on a host: one Go binary that is the hub,
+  the agent on every host, and the MCP endpoint AI agents talk to, built so an AI operator can do anything a person can
+  through it and nothing a person cannot. Go 1.27 with the standard library mux, html/template, HTMX and uPlot for the
   dashboard, pgx on PostgreSQL 19 with forced row-level security per organization, the MCP Go SDK, and
   golang.org/x/crypto for SSH mode; no other dependency. The rules that bind every change are in CLAUDE.md at the
   repository root and win over anything here. The record of what exists is openspec/specs (one capability per

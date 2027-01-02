@@ -3,8 +3,7 @@
 ## Purpose
 A stack is the set of containers on one host carrying the same `com.docker.compose.project` label: the unit a
 person deployed, as opposed to the containers it happens to consist of. This capability defines how a stack is
-grouped, what its state means, which of machinator's own records a stack is, how its three lifecycle verbs act
-on it, and what a cleanup schedule does to one that has been stopped.
+grouped, what its state means, which of machinator's own records a stack is, and what its state change raises.
 
 ## Requirements
 

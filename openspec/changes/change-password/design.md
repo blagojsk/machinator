@@ -189,11 +189,9 @@ Each is drawn on the Security page in its existing error line.
   are lost with it.
 - **A stream outlives its session.** `/ui/stream` resolves the session once, when it opens, and "never ends on
   its own" (`internal/hub/web/stream.go`). A browser signed out by a change keeps receiving that organization's
-  updates until its page closes or the hub restarts; every page load and every write from it, a terminal's
-  keystrokes included, is refused. A terminal's output arrives on that stream, so a terminal left open there
-  keeps printing until its own fifteen-minute idle limit ends it. "Sign out everywhere" and both second-factor
-  resets have the same limit today. Not fixed here: closing a user's streams on session end is a change to
-  the stream broker, raised as its own change (task 6.3).
+  updates until its page closes or the hub restarts; every page load and every write from it is refused. "Sign out
+  everywhere" and both second-factor resets have the same limit today. Not fixed here: closing a user's streams on
+  session end is a change to the stream broker, raised as its own change (task 6.3).
 - **A cross-site post.** The cookie is `SameSite=Lax` and the route needs the current password, which another
   site does not have.
 - **The reset's password is seen.** It is on the operator's terminal and in whatever channel carries it to the

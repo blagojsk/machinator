@@ -4,7 +4,7 @@
 
 This capability records how machinator is configured: there are no profiles, every setting is a flag with an
 identically-meaning environment variable, and this file is the authority on every flag, environment variable,
-default and install environment for the hub, the agent, `machinator cleanup` and the management subcommands.
+default and install environment for the hub, the agent, `machinator remote` and the management subcommands.
 
 ## Requirements
 

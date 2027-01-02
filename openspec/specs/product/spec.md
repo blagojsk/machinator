@@ -3,8 +3,8 @@
 ## Purpose
 
 Machinator is application monitoring for a fleet of VPSes, built so that AI agents are first-class operators
-alongside people. This capability states what the product is, the stance it takes against the self-hosted
-platform-as-a-service incumbents, and the business model that funds it.
+alongside people. This capability states what the product is, the direction it takes, and the business model that
+funds it.
 
 ## Requirements
 

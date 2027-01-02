@@ -39,8 +39,8 @@ None.
 ### Modified Capabilities
 
 - `monitor-only`, `agent`, `ai-operations`, `api`, `application-health`, `architecture`, `cli`, `compose-stacks`,
-  `configuration`, `dashboard`, `discovered-applications`, `hosted-mode`, `hub`, `mcp`, `organizations`, `product`,
-  `project-access`, `projects`, `secrets-off-argv`, `security`, `store`, `testing`
+  `configuration`, `dashboard`, `discovered-applications`, `hosted-mode`, `hub`, `hub-backup`, `mcp`, `mcp-oauth`,
+  `organizations`, `product`, `project-access`, `projects`, `secrets-off-argv`, `security`, `store`, `testing`
 
 ### Removed Capabilities
 

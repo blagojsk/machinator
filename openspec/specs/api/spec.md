@@ -3,8 +3,9 @@
 ## Purpose
 
 The API is machinator's HTTP surface: bearer-authenticated routes under `/api/*` and `/api/agent/*` that let an
-API token or a host token read and act on one organization's fleet. Every route is registered exactly once, in
-one table, and that same table renders the OpenAPI document that describes the API to a client.
+API token read one organization's fleet and change what the hub keeps about it, and a host token report. Every
+route is registered exactly once, in one table, and that same table renders the OpenAPI document that describes
+the API to a client.
 
 ## Requirements
 
