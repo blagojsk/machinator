@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Fails when merging this commit would release a major version that go.mod's module path does not carry: Go stamps no
 # v2 tag on a path without /v2, so check-build-info.sh refuses the build, after the tag is pushed.
-#   check-module-path.sh [tag]    # without one, the tag next-version.sh answers for HEAD
+#   check-module-path.sh [tag]    # without one, the tag next-version.sh answers for HEAD, from origin's tags
+# NEXT_VERSION is replaced by the test.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+next="${NEXT_VERSION:-$here/../../standards/scripts/next-version.sh}"
 tag=${1:-}
 if [ -z "$tag" ]; then
   rc=0
-  tag=$("$here/../../standards/scripts/next-version.sh" --at "$(git rev-parse HEAD)") || rc=$?
+  tag=$("$next" --at "$(git rev-parse HEAD)") || rc=$?
   # Exit 3 is a commit that releases nothing, or one released already, whose tag it prints.
-  [ "$rc" = 0 ] || [ "$rc" = 3 ] || { echo "check-module-path: next-version.sh failed" >&2; exit 1; }
+  if [ "$rc" != 0 ] && [ "$rc" != 3 ]; then
+    echo "check-module-path: could not run: the next version needs master and the version tags of origin" >&2
+    exit 1
+  fi
   [ -n "$tag" ] || exit 0
 fi
 [[ "$tag" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]] || { echo "check-module-path: $tag is no version tag" >&2; exit 1; }
