@@ -61,8 +61,8 @@ changing a password have none.
 ### No new comparison of secrets
 
 The current password goes through `AuthenticateUser`, as every other check on the page does, so the
-constant-time compare is the one sign-in uses (`.claude/rules/go.md`, "Secrets are compared in constant
-time"). The only new compare, new against current, is `subtle.ConstantTimeCompare` on two values the caller
+constant-time compare is the one sign-in uses (`CLAUDE.md`, "Secrets and signatures are compared
+in constant time"). The only new compare, new against current, is `subtle.ConstantTimeCompare` on two values the caller
 supplied.
 
 ### The new password's rules are the invitation's, plus two that only a change can have

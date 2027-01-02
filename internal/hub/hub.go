@@ -356,22 +356,23 @@ type Service struct {
 	restartLast   map[restartKey]time.Time
 	restartSeeded map[hostKey]struct{}
 
-	// The update alerts, in osupdates.go: the windows, the tracker and each host's last reported os_updates. A lock of
-	// its own, never held across a store call or an emit.
+	// The update alerts, in osupdates.go: the windows and each host's last reported os_updates. A lock of its own, never
+	// held across a store call or an emit.
 	securityUpdatesMax time.Duration
 	rebootMax          time.Duration
 	osMu               sync.Mutex
-	osTrack            map[hostKey]osUpdateState
 	osLast             map[hostKey]*model.OSUpdates
 
-	// The certificate tracker, in certs.go. A lock of its own, never held across a store call or an emit.
-	certMu     sync.Mutex
-	certTrack  map[certKey]certState
-	certSeeded map[hostKey]struct{}
-
-	// The timers tracker, in timers.go. A lock of its own, never held across a store call or an emit.
+	// Since when each host's reports have named unknown units, in timers.go. A lock of its own, never held across a
+	// store call or an emit.
 	timerMu    sync.Mutex
-	timerTrack map[hostKey]timerState
+	timerSince map[hostKey]time.Time
+
+	// Each host's last report, in closealert.go. A lock of its own, never held across a store call or an emit.
+	reportMu    sync.Mutex
+	lastReports map[hostKey]lastReport
+	// beforeCloseCheck runs between a close and the check after it. Only a test sets it.
+	beforeCloseCheck func()
 
 	// The databases being restored, in databases.go. A lock of its own, never held across a store call or an emit.
 	restoreMu sync.Mutex
@@ -414,6 +415,10 @@ type Service struct {
 	// host would buy nothing but a way to take two of them in the wrong order.
 	mu    sync.Mutex
 	hosts map[string]*hostQueue
+
+	// stopping is closed by Stop: whatever only waits for something to happen selects on it and ends.
+	stopping chan struct{}
+	stopOnce sync.Once
 
 	// The proxy's own locks, in proxy.go: one per host, so a host's route
 	// set is read and sent under the same lock and the last change is the
@@ -562,13 +567,11 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		diskThreshold:          cfg.DiskThreshold,
 		restartQuiet:           cfg.RestartQuiet,
 		certWarn:               cfg.CertWarn,
-		certTrack:              make(map[certKey]certState),
-		certSeeded:             make(map[hostKey]struct{}),
 		restartLast:            make(map[restartKey]time.Time),
 		restartSeeded:          make(map[hostKey]struct{}),
-		timerTrack:             make(map[hostKey]timerState),
+		timerSince:             make(map[hostKey]time.Time),
+		lastReports:            make(map[hostKey]lastReport),
 		finishedRemovals:       make(map[finishedKey]time.Time),
-		osTrack:                make(map[hostKey]osUpdateState),
 		osLast:                 make(map[hostKey]*model.OSUpdates),
 		commandTimeout:         cfg.CommandTimeout,
 		logsTimeout:            cfg.LogsTimeout,
@@ -595,6 +598,7 @@ func New(st *store.Store, cfg Config, handler EventHandler) *Service {
 		githubAPIBase:          cfg.GitHubAPIBase,
 		github:                 cfg.GitHubClient,
 		hosts:                  make(map[string]*hostQueue),
+		stopping:               make(chan struct{}),
 		proxyLocks:             make(map[string]*sync.Mutex),
 		reapplying:             make(map[string]bool),
 		engineGuards:           make(map[string]*engineGuard),

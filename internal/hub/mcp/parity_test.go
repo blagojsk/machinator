@@ -175,6 +175,8 @@ var mirrored = map[string]string{
 	"POST /api/runbooks/{id}/run":                                               "start_runbook",
 	"GET /api/runbook-runs":                                                     "list_runbook_runs",
 	"GET /api/runbook-runs/{id}":                                                "get_runbook_run",
+	"GET /api/alerts":                                                           "list_alerts",
+	"POST /api/alerts/{id}/close":                                               "close_alert",
 	"GET /api/snoozes":                                                          "list_snoozes",
 	"POST /api/snoozes":                                                         "add_snooze",
 	"DELETE /api/snoozes/{id}":                                                  "remove_snooze",

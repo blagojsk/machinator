@@ -58,11 +58,14 @@ in [openspec/changes](openspec/changes); the rules for changing either are in [C
   public address of its own is served too, through a Cloudflare Tunnel or through another host that relays for it.
 - **Alert rules**: a threshold on a host's metric — CPU, memory, disk or load — that fires and clears as an event
   on its own, without anyone polling for it.
+- **Alerts**: a problem opens one and its end closes it. One whose end the hub never saw, a removed container's for
+  instance, is closed by hand, and the hub refuses while the problem is still there. A container without a restart
+  policy that is gone was a one-off and opens none.
 - **Runbooks**: a plan of those same actions, written down once and carried out step by step. An AI operator can
   write one and ask for a run; only a person can allow one, from the dashboard or the command line.
 - **Web terminal**: a shell on a host, or inside one of its containers, from the dashboard. For people only —
   there is no API route and no MCP tool for it — and every session is an event naming who opened it.
-- **API, MCP, dashboard**: thin views over the same service. AI agents get one hundred and fifty-three tools, a
+- **API, MCP, dashboard**: thin views over the same service. AI agents get one hundred and fifty-five tools, a
   mirror of the API's routes: every tool that changes anything needs a token with the `act` scope, and every action
   is an event naming the token. The `mcp` spec lists each tool, its scope and the route it mirrors. The endpoint also
   serves three resources a client can subscribe to (`machinator://fleet`, `machinator://events` and

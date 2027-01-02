@@ -14,6 +14,7 @@
 <a class="brand" href="/">machinator</a>
 <a href="/" class="{{if eq .Nav "fleet"}}active{{end}}">Fleet</a>
 <a href="/projects" class="{{if eq .Nav "projects"}}active{{end}}">Projects</a>
+<a href="/alerts" class="{{if eq .Nav "alerts"}}active{{end}}">Alerts</a>
 <a href="/events" class="{{if eq .Nav "events"}}active{{end}}">Events</a>
 <a href="/checks" class="{{if eq .Nav "checks"}}active{{end}}">Checks</a>
 <a href="/runbooks" class="{{if eq .Nav "runbooks"}}active{{end}}">Runbooks{{if gt .PendingRuns 0}} <span class="badge warn">{{.PendingRuns}}</span>{{end}}</a>

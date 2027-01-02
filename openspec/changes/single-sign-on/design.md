@@ -45,7 +45,7 @@ are several), `exp` and `iat` within a minute of the clock, and `nonce` equal in
 `none`, any HMAC algorithm and an unknown `kid` after one refetch of the key set are refused. It returns the
 subject, the email, whether it is verified, and `amr`.
 
-It is a few hundred lines over `encoding/json`, `crypto` and `net/http`, the measure `.claude/rules/go.md`
+It is a few hundred lines over `encoding/json`, `crypto` and `net/http`, the measure `CLAUDE.md`
 sets for a dependency, and `go.mod` does not change (CLAUDE.md, "Never, unless explicitly asked"). The shape is
 `internal/totp`'s. Rejected: a library for OpenID Connect or JWT, a fourth dependency for one token format and
 two algorithms. Rejected: trusting the ID token unverified because it arrived over TLS from the token

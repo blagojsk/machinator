@@ -166,6 +166,7 @@ type fakeDocker struct {
 	statsFail    map[string]bool
 	exitCodes    map[string]int
 	exitPolicies map[string]string
+	runPolicies  map[string]string
 	exitFail     map[string]bool
 	exitCalls    []string
 	// gate, when set, holds every Stats and ExitCode call until the test lets it go.
@@ -202,19 +203,19 @@ func (f *fakeDocker) Containers(context.Context) ([]model.Container, error) {
 	return f.containers, f.containersErr
 }
 
-func (f *fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, string, error) {
+func (f *fakeDocker) Stats(_ context.Context, id string) (model.ContainerSample, model.ContainerInspect, error) {
 	f.mu.Lock()
 	f.statCalls = append(f.statCalls, id)
 	f.mu.Unlock()
 	f.gate.pass()
 	if f.statsErr != nil || f.statsFail[id] {
-		return model.ContainerSample{}, "", errors.New("stats failed")
+		return model.ContainerSample{}, model.ContainerInspect{}, errors.New("stats failed")
 	}
 	// collect.Docker.Stats always fills in ContainerID itself; the fake does
 	// the same so a caller does not have to repeat the id in every fixture.
 	sample := f.stats[id]
 	sample.ContainerID = id
-	return sample, f.healths[id], nil
+	return sample, model.ContainerInspect{Health: f.healths[id], RestartPolicy: f.runPolicies[id]}, nil
 }
 
 func (f *fakeDocker) Exit(_ context.Context, id string) (model.ContainerExit, error) {
@@ -692,6 +693,15 @@ func TestBuildReportContainerHealth(t *testing.T) {
 			containers: []model.Container{{ID: "a", Name: "a", State: "running"}},
 			docker:     &fakeDocker{healths: map[string]string{"a": "none"}},
 			wantHealth: map[string]string{"a": "none"},
+		},
+		{
+			name: "a running container carries its restart policy, and one whose inspect failed carries none",
+			containers: []model.Container{
+				{ID: "a", Name: "a", State: "running"}, {ID: "b", Name: "b", State: "running"},
+			},
+			docker: &fakeDocker{statsFail: map[string]bool{"b": true},
+				runPolicies: map[string]string{"a": "no", "b": "always"}},
+			wantPolicy: map[string]string{"a": "no", "b": ""},
 		},
 		{
 			name: "a stopped container has no health and is never asked",
@@ -2070,4 +2080,70 @@ func TestExecute_RefusesTheAgentsOwnUnitAndContainer(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPollSurvivesAStoppingHub covers an agent whose parked poll a stopping hub answers with nothing: it polls again
+// without spinning while the hub is away, and is parked once more when the hub is back.
+func TestPollSurvivesAStoppingHub(t *testing.T) {
+	useFastTimings(t)
+	pollErrorPause = 50 * time.Millisecond
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	var dials atomic.Int32
+	parked := make(chan struct{}, 8)
+	stopping := make(chan struct{})
+	hub := func(stop <-chan struct{}) *http.Server {
+		return &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			parked <- struct{}{}
+			select {
+			case <-stop:
+				writeJSON(w, commandsResponse{Commands: []model.Command{}})
+			case <-r.Context().Done():
+			}
+		})}
+	}
+	first := hub(stopping)
+	first.RegisterOnShutdown(func() { close(stopping) })
+	go func() { _ = first.Serve(ln) }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	client := &hubClient{base: "http://" + addr, logger: slog.New(slog.DiscardHandler), http: &http.Client{
+		Transport: &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			dials.Add(1)
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		}},
+	}}
+	done := make(chan struct{})
+	go func() { defer close(done); runPoller(ctx, client, make(chan model.Command, 1)) }()
+	defer func() { cancel(); <-done }()
+
+	waitParked := func(when string) {
+		t.Helper()
+		select {
+		case <-parked:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no poll %s", when)
+		}
+	}
+	waitParked("before the stop")
+	if err := first.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	before := dials.Load()
+	time.Sleep(300 * time.Millisecond)
+	if n := dials.Load() - before; n < 1 || n > 10 {
+		t.Errorf("the agent tried %d times in 300 ms, want a try about every 50 ms", n)
+	}
+
+	if ln, err = net.Listen("tcp", addr); err != nil {
+		t.Fatal(err)
+	}
+	second := hub(nil)
+	go func() { _ = second.Serve(ln) }()
+	defer second.Close()
+	waitParked("after the hub came back")
 }

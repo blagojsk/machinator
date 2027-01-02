@@ -288,6 +288,38 @@ func (n *Notifier) Release(ctx context.Context, orgID string, a store.Alert) {
 	n.notify(ctx, orgID, a.Kind, a.HostID, a.Severity, p)
 }
 
+// Closed tells every channel a resolution of the alert would reach that a person closed it. The payload is a
+// resolution's, its event the opening one's kind and subject with a message that says who. It implements
+// hub.AlertCloser; the row is closed by whoever calls it.
+func (n *Notifier) Closed(ctx context.Context, orgID string, a store.Alert, by string) {
+	e := model.Event{
+		At:       timeOr(a.ResolvedAt, n.clock()),
+		HostID:   a.HostID,
+		Kind:     a.Kind,
+		Subject:  a.Subject,
+		Message:  "closed by " + by,
+		Severity: model.Info,
+		Actor:    by,
+	}
+	n.notify(ctx, orgID, a.Kind, a.HostID, model.Critical, n.payload(ctx, orgID, a.Kind, e, true))
+}
+
+func timeOr(t *time.Time, def time.Time) time.Time {
+	if t == nil {
+		return def
+	}
+	return *t
+}
+
+// OpeningKinds returns every event kind that opens an alert.
+func OpeningKinds() []string {
+	kinds := make([]string, 0, len(eventPairs))
+	for _, p := range eventPairs {
+		kinds = append(kinds, p.opens)
+	}
+	return kinds
+}
+
 // handleResolving closes the alert that openKind opened for e's host and
 // subject, if one is still open. A recovery with nothing open to resolve is
 // the ordinary case after a hub restart, not news, so it notifies no one.

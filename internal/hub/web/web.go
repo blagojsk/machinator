@@ -180,6 +180,8 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 	pages.HandleFunc("POST /hosts/{host}/containers/{container}/terminal",
 		s.requireOperator(s.handleOpenContainerTerminal))
 	pages.HandleFunc("GET /events", s.handleEvents)
+	pages.HandleFunc("GET /alerts", s.handleAlerts)
+	pages.HandleFunc("POST /alerts/{id}/close", s.requireOperator(s.handleCloseAlert))
 	pages.HandleFunc("GET /checks", s.handleChecks)
 	pages.HandleFunc("GET /status-pages", s.handleStatusPagesList)
 	pages.HandleFunc("POST /status-pages", s.requireOperator(s.handleCreateStatusPage))

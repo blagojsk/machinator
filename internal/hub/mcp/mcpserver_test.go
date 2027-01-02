@@ -297,7 +297,8 @@ func TestListTools(t *testing.T) {
 	sort.Strings(got)
 
 	want := []string{
-		"add_snooze", "anomalies", "attach_tunnel", "backup_database", "check_results", "cloud_credential_options",
+		"add_snooze", "anomalies", "attach_tunnel", "backup_database", "check_results", "close_alert",
+		"cloud_credential_options",
 		"container_logs", "container_metrics", "create_alert_rule", "create_application", "create_channel",
 		"create_check", "create_cleanup_schedule", "create_cloud_credential", "create_database",
 		"create_environment", "create_git_source", "create_project", "create_registry", "create_route",
@@ -311,7 +312,8 @@ func TestListTools(t *testing.T) {
 		"engine_metrics", "export_events", "fleet_overview", "get_alert_rule", "get_application", "get_application_settings",
 		"get_backup_schedule", "get_cloud_server", "get_database", "get_deployment", "get_environment",
 		"get_git_source", "get_host", "get_metrics", "get_organization", "get_project", "get_proxy", "get_runbook",
-		"get_runbook_run", "get_stack", "grant_project_access", "import_variables", "incident_summary", "list_alert_rules", "list_application_tasks",
+		"get_runbook_run", "get_stack", "grant_project_access", "import_variables", "incident_summary", "list_alert_rules", "list_alerts",
+		"list_application_tasks",
 		"list_applications", "list_backups", "list_channels", "list_checks", "list_cleanup",
 		"list_cloud_credentials", "list_cloud_servers", "list_containers", "list_databases", "list_deployments",
 		"list_discovered_applications", "list_domains", "list_engines", "list_environments", "list_events", "list_git_sources",

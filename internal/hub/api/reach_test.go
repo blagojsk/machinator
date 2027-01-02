@@ -34,7 +34,7 @@ var reachRules = []struct {
 	{`^\w+ /api/(applications|deployments/\{id\}|backups/.*|variables)$`, "project"},
 	{`^\w+ /api/tags(/.*)?$`, "project"},
 	{`^(POST|PUT|DELETE) /api/hosts/.*$`, "host"},
-	{`^(POST|PUT|DELETE) /api/(checks|channels|snoozes|routes|status-pages|alert-rules)(/.*)?$`, "alerting"},
+	{`^(POST|PUT|DELETE) /api/(alerts|checks|channels|snoozes|routes|status-pages|alert-rules)(/.*)?$`, "alerting"},
 	{`^(POST|PUT|DELETE) /api/(runbooks|runbook-runs)(/.*)?$`, "runbook"},
 	{`^(POST|PUT|DELETE) /api/(cloud|tunnel-credentials)(/.*)?$`, "cloud"},
 	{`^GET /api/.*$`, "org-read"},

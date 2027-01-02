@@ -1,0 +1,30 @@
+{{define "title"}}Alerts{{end}}
+{{define "content"}}
+<h1>Open alerts</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<p class="hint">An alert closes by itself when the hub sees the problem end. Close one by hand when its problem is gone
+and the hub never saw that, such as a container that was removed.</p>
+<!-- no "load" here: htmx re-fires it on every outerHTML self-swap, an endless loop; the page render already carries fresh content. -->
+<div id="live" hx-get="/alerts" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
+<table>
+<thead><tr><th>Opened</th><th>Severity</th><th>Host</th><th>Kind</th><th>Subject</th><th>Message</th>{{if .CanOperate}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{range .Alerts}}
+<tr>
+<td>{{relTime .OpenedAt}}</td>
+<td><span class="badge {{if eq .Severity "critical"}}bad{{else if eq .Severity "warning"}}warn{{else}}muted{{end}}">{{.Severity}}</span></td>
+<td>{{.Host}}</td>
+<td>{{.Kind}}{{if .Held}} <span class="badge muted">snoozed</span>{{end}}</td>
+<td>{{.Subject}}</td>
+<td class="text">{{.Message}}</td>
+{{if $.CanOperate}}<td>
+{{if not .Waits}}<form method="post" action="/alerts/{{.ID}}/close"><button type="submit">Close</button></form>{{end}}
+</td>{{end}}
+</tr>
+{{else}}
+<tr><td colspan="7" class="empty">no open alerts</td></tr>
+{{end}}
+</tbody>
+</table>
+</div>
+{{end}}

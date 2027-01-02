@@ -265,24 +265,25 @@ type cpuReading struct {
 // 100 -- the same figure `docker stats` shows. The first call for an id has
 // no previous reading to diff against and reports 0.
 //
-// The string is the container's own health from the same inspect: healthy, unhealthy, starting, or none when
-// the inspect carries no health check. It is empty when the call failed.
-func (d *Docker) Stats(ctx context.Context, id string) (model.ContainerSample, string, error) {
+// The inspect's own answer comes with it: the health, healthy, unhealthy, starting, or none when the inspect carries
+// no health check, and the restart policy, where Docker's empty name means the same as "no". Both are empty when the
+// call failed.
+func (d *Docker) Stats(ctx context.Context, id string) (model.ContainerSample, model.ContainerInspect, error) {
 	if !model.ValidName(id) {
-		return model.ContainerSample{}, "", fmt.Errorf("stats %q: %w", id, model.ErrInvalidName)
+		return model.ContainerSample{}, model.ContainerInspect{}, fmt.Errorf("stats %q: %w", id, model.ErrInvalidName)
 	}
 	body, err := d.getBody(ctx, "/containers/"+id+"/stats?stream=false&one-shot=true", id)
 	if err != nil {
-		return model.ContainerSample{}, "", fmt.Errorf("stats %s: %w", id, err)
+		return model.ContainerSample{}, model.ContainerInspect{}, fmt.Errorf("stats %s: %w", id, err)
 	}
 	var stats dockerStats
 	if err := json.Unmarshal(body, &stats); err != nil {
-		return model.ContainerSample{}, "", fmt.Errorf("stats %s: parse response: %w", id, err)
+		return model.ContainerSample{}, model.ContainerInspect{}, fmt.Errorf("stats %s: parse response: %w", id, err)
 	}
 
 	inspect, err := d.inspect(ctx, id)
 	if err != nil {
-		return model.ContainerSample{}, "", fmt.Errorf("stats %s: %w", id, err)
+		return model.ContainerSample{}, model.ContainerInspect{}, fmt.Errorf("stats %s: %w", id, err)
 	}
 	health := model.HealthNone
 	if inspect.State.Health != nil {
@@ -307,7 +308,7 @@ func (d *Docker) Stats(ctx context.Context, id string) (model.ContainerSample, s
 		NetRx:    rx,
 		NetTx:    tx,
 		Restarts: inspect.RestartCount,
-	}, health, nil
+	}, model.ContainerInspect{Health: health, RestartPolicy: inspect.restartPolicy()}, nil
 }
 
 // Exit returns the code an exited container exited with and its restart policy, read from `State.ExitCode` and
@@ -320,7 +321,16 @@ func (d *Docker) Exit(ctx context.Context, id string) (model.ContainerExit, erro
 	if err != nil {
 		return model.ContainerExit{}, fmt.Errorf("exit state %s: %w", id, err)
 	}
-	return model.ContainerExit{Code: inspect.State.ExitCode, RestartPolicy: inspect.HostConfig.RestartPolicy.Name}, nil
+	return model.ContainerExit{Code: inspect.State.ExitCode, RestartPolicy: inspect.restartPolicy()}, nil
+}
+
+// restartPolicy is the container's policy, "no" for the empty name Docker answers when none was set: an empty value on
+// the wire means not known.
+func (i dockerInspect) restartPolicy() string {
+	if name := i.HostConfig.RestartPolicy.Name; name != "" {
+		return name
+	}
+	return string(model.RestartNo)
 }
 
 func (d *Docker) inspect(ctx context.Context, id string) (dockerInspect, error) {

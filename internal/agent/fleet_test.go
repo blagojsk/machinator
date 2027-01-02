@@ -88,12 +88,12 @@ type sequencedDocker struct {
 	calls    atomic.Int32
 }
 
-func (d *sequencedDocker) Stats(_ context.Context, id string) (model.ContainerSample, string, error) {
+func (d *sequencedDocker) Stats(_ context.Context, id string) (model.ContainerSample, model.ContainerInspect, error) {
 	i := int(d.calls.Add(1)) - 1
 	if i >= len(d.restarts) {
 		i = len(d.restarts) - 1
 	}
-	return model.ContainerSample{ContainerID: id, Restarts: d.restarts[i]}, "", nil
+	return model.ContainerSample{ContainerID: id, Restarts: d.restarts[i]}, model.ContainerInspect{}, nil
 }
 
 // TestRun_RestartsSinceMovesOnlyOnAcceptedReports drives the reporter against a hub that fails its second post:

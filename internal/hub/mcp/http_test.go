@@ -85,8 +85,8 @@ func TestHandlerAuthenticated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(tools.Tools) != 153 {
-		t.Errorf("len(tools) = %d, want 153", len(tools.Tools))
+	if len(tools.Tools) != 155 {
+		t.Errorf("len(tools) = %d, want 155", len(tools.Tools))
 	}
 
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "status"})
@@ -159,5 +159,52 @@ func TestHandlerChallenge(t *testing.T) {
 				t.Errorf(`body = %v, want {"error": "unauthorized"}`, body)
 			}
 		})
+	}
+}
+
+// TestStandingRequestEndsWhenTheHubStops covers the GET an MCP client keeps open for what the server may have to say.
+func TestStandingRequestEndsWhenTheHubStops(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	_, secret, err := f.org.CreateToken(context.Background(), "standing", []model.Scope{model.ScopeRead}, time.Time{}, "")
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	inner := mcpserver.Handler(f.svc, "v-test", nil)
+	opened, ended := make(chan struct{}, 1), make(chan struct{}, 1)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			inner.ServeHTTP(w, r)
+			return
+		}
+		opened <- struct{}{}
+		inner.ServeHTTP(w, r)
+		ended <- struct{}{}
+	}))
+	defer httpServer.Close()
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "standing", Version: "v0.0.0"}, nil)
+	cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{
+		Endpoint: httpServer.URL, HTTPClient: &http.Client{Transport: bearerTransport{secret: secret}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("client.Connect: %v", err)
+	}
+	defer cs.Close()
+	select {
+	case <-opened:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client opened no standing request")
+	}
+	select {
+	case <-ended:
+		t.Fatal("the standing request ended before the hub was told to stop")
+	case <-time.After(200 * time.Millisecond):
+	}
+	f.svc.Stop()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("the standing request did not end with the hub")
 	}
 }

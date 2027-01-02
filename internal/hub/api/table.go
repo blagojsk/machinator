@@ -608,6 +608,17 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf(hub.ChannelTestResult{}),
 		},
 		{
+			Method: http.MethodGet, Pattern: "/api/alerts", Handler: a.listAlerts,
+			Summary: "Every open alert, oldest first.", Door: doorRead,
+			Response: reflect.TypeOf([]model.Alert{}),
+		},
+		{
+			Method: http.MethodPost, Pattern: "/api/alerts/{id}/close", Handler: a.closeAlert,
+			Summary: "Close an open alert whose problem is gone; refused while the hub still sees it.", Door: doorAct,
+			Params:   []param{pathParamInt("id", "the alert's id")},
+			Response: reflect.TypeOf(model.Alert{}),
+		},
+		{
 			Method: http.MethodGet, Pattern: "/api/snoozes", Handler: a.listSnoozes,
 			Summary: "Every snooze, active ones first, each with the alerts it holds.", Door: doorRead,
 			Response: reflect.TypeOf([]model.Snooze{}),

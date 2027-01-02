@@ -114,8 +114,16 @@ type Container struct {
 	// ExitCode is the code an exited compose container exited with, nil when not known or not read.
 	ExitCode *int `json:"exit_code"`
 	// RestartPolicy is the name of the container's Docker restart policy (no, always, unless-stopped or
-	// on-failure), read on the same inspect as ExitCode. Empty means not known or not read.
+	// on-failure), read on the same inspect as Health or ExitCode. Empty means not known or not read; a running
+	// container with none set carries RestartNo.
 	RestartPolicy string `json:"restart_policy,omitempty"`
+}
+
+// ContainerInspect is what one inspect of a running container answers beside its sample: its health and its restart
+// policy, both empty when the inspect failed.
+type ContainerInspect struct {
+	Health        string
+	RestartPolicy string
 }
 
 // ContainerExit is what one inspect of an exited container answers: the code it exited with and its restart
@@ -133,7 +141,7 @@ func (c Container) Finished() bool {
 		return false
 	}
 	switch c.RestartPolicy {
-	case "", "no", "on-failure":
+	case "", string(RestartNo), string(RestartOnFailure):
 		return true
 	}
 	return false
@@ -709,6 +717,9 @@ const (
 	EventUnitRecovered      = "unit_recovered"
 	EventContainerExited    = "container_exited"
 	EventContainerRecovered = "container_recovered"
+	// EventContainerRemoved is a running container that is gone and that nothing was meant to restart. It opens no
+	// alert.
+	EventContainerRemoved = "container_removed"
 	// EventContainerUnhealthy is raised for a container whose Docker health check fails; EventContainerHealthy
 	// resolves it.
 	EventContainerUnhealthy = "container_unhealthy"

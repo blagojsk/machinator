@@ -74,7 +74,7 @@ the bare array of samples, and the tier it was read from MUST be stated in the r
   from, for example "24 samples, tier 5m"
 
 ### Requirement: The tool table is MCP's contract
-The catalogue SHALL hold exactly 153 tools, and every one of them, its scope and its input SHALL be exactly as
+The catalogue SHALL hold exactly 155 tools, and every one of them, its scope and its input SHALL be exactly as
 follows:
 
 | Tool | Scope | Input |
@@ -229,6 +229,8 @@ follows:
 | `get_runbook_run` | read | `run`; each executed step's own output included |
 | `create_runbook` | act | `name`, `description` (optional), `steps` |
 | `start_runbook` | act | `runbook` (id or name); answers with a run, usually waiting for a person |
+| `list_alerts` | read | —; the open alerts, oldest first |
+| `close_alert` | act | `id`; refused while the alert's problem is still there |
 | `list_snoozes` | read | — |
 | `add_snooze` | act | `level` (`org`, `host` or `subject`), `host` (id or name, for `host` and `subject` except a check), `subject` (for `subject`), `mode` (`snooze` or `unsnooze`, default `snooze`), `until` (RFC 3339) or `for` (a Go duration), `reason`, `min_severity` |
 | `remove_snooze` | act | `id` |
@@ -770,3 +772,18 @@ two secrets-key failures it was, and MUST be logged with its cause.
 #### Scenario: A failing store
 - **WHEN** the database fails while a tool is writing
 - **THEN** the call fails with `internal error` and the hub logs the cause
+
+### Requirement: Alert tools
+
+`list_alerts` and `close_alert` SHALL be rows of the tool table, counted in the number that introduces it. Each SHALL
+call the same `Service` method as its API route and return the same `Alert`, `list_alerts` answering `[]` when none is
+open. `close_alert` SHALL answer a refusal with its own text as the tool error, and an alert of another organization as
+not found.
+
+#### Scenario: An AI operator closes an alert that has nothing left to be about
+- **WHEN** `close_alert` is called with the `id` of a `container_exited` alert whose container is gone
+- **THEN** the alert is resolved and returned with its `resolved_at`
+
+#### Scenario: The problem is still there
+- **WHEN** `close_alert` is called for a `host_offline` alert whose host is still offline
+- **THEN** the tool error starts with `the problem is still there` and the alert stays open

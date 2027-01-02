@@ -97,10 +97,16 @@ which the hub reads as "no word on containers" (see the `hub` spec).
 The `GET /containers/{id}/json` call SHALL also carry the container's own health: each `Container` in the report
 SHALL carry `health`, from `State.Health.Status` — `healthy`, `unhealthy`, `starting` or `none`, the last for an
 inspect that succeeded on an image with no health check — and the empty string when the container is not running or
-its inspect was skipped. The list response's `Status` text SHALL NOT be parsed for it. For each container in state
-`exited` that carries a `com.docker.compose.project` label the agent SHALL make the same one inspect, under the same
-bound of 4 and 5 s, and set `exit_code` from `State.ExitCode` and `restart_policy` from
+its inspect was skipped. The same call SHALL set the running container's `restart_policy` from
+`HostConfig.RestartPolicy.Name`, `no` when Docker answers an empty name, which means the same; a skipped inspect
+leaves it absent, which means not known. The list response's `Status` text SHALL NOT be parsed for either. For each
+container in state `exited` that carries a `com.docker.compose.project` label the agent SHALL make the same one
+inspect, under the same bound of 4 and 5 s, and set `exit_code` from `State.ExitCode` and `restart_policy` from
 `HostConfig.RestartPolicy.Name`; a failed one leaves both absent. See the `application-health` spec.
+
+#### Scenario: A running container's restart policy
+- **WHEN** a running container was started without a restart policy
+- **THEN** the report carries it with `restart_policy` `no`
 
 #### Scenario: One container's stats call fails
 - **WHEN** the stats call for one running container fails or times out

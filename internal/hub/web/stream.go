@@ -126,6 +126,19 @@ func (s *server) handleStream(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.svc.Stopping():
+			// What is queued goes out first: the end of the stream this feed follows is part of it.
+			for {
+				select {
+				case u := <-updates:
+					if !writeUpdate(w, streamID, u) {
+						return
+					}
+				default:
+					flusher.Flush()
+					return
+				}
+			}
 		case u := <-updates:
 			if !writeUpdate(w, streamID, u) {
 				return

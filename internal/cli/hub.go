@@ -370,6 +370,8 @@ func runHub(ctx context.Context, e env, args []string) error {
 		// mid-wait.
 	}
 
+	srv.RegisterOnShutdown(svc.Stop)
+
 	// The listener is built here rather than by ListenAndServe so the address
 	// logged below is the one actually bound: with a port of 0 the kernel picks
 	// it, and the log line is then how the caller learns which.
@@ -446,12 +448,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 	}
 	cancel()
 
-	// Shutdown needs a context that is not the one that was just cancelled, and
-	// a deadline of its own: a parked long-poll would otherwise hold the process
-	// open for the rest of its 30 seconds.
-	shutdownCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer done()
-	if err := srv.Shutdown(shutdownCtx); err != nil && first == nil {
+	if err := stopServer(context.WithoutCancel(ctx), srv, hubStopGrace); err != nil && first == nil {
 		first = err
 	}
 
@@ -480,6 +477,20 @@ drain:
 
 	logger.Info("hub stopped")
 	return first
+}
+
+// hubStopGrace is how long a request that is doing something may still take once the hub was told to stop.
+const hubStopGrace = 10 * time.Second
+
+// stopServer closes the listener and waits up to grace for the open requests, then cuts what is left and says so.
+func stopServer(ctx context.Context, srv *http.Server, grace time.Duration) error {
+	ctx, done := context.WithTimeout(ctx, grace)
+	defer done()
+	if err := srv.Shutdown(ctx); err != nil {
+		_ = srv.Close()
+		return fmt.Errorf("requests still open %s after the hub was told to stop: %w", grace, err)
+	}
+	return nil
 }
 
 // parseAppLabels turns "deploy.app,stack.name" into the label keys

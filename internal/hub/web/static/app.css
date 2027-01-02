@@ -161,6 +161,12 @@ td.empty {
   white-space: normal;
 }
 
+/* A sentence, which would otherwise push the columns after it off the page. */
+td.text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* The projects page nests projects, environments and applications rather
    than one flat table, so its own empty states sit in a <p>, not a <td>. */
 .empty {

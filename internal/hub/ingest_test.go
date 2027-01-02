@@ -866,10 +866,10 @@ func TestIngestStackEvents(t *testing.T) {
 			{with(up), nil, 0},
 			{with(nil), []string{exited, exited, degraded}, 1},
 		}},
-		{"a project brought down and up again opens and closes one alert", []step{
+		{"a project brought down and up again closes every alert it opened", []step{
 			{with(up), nil, 0},
 			{with(nil), []string{exited, exited, degraded}, 1},
-			{with(up), []string{recovered}, 0},
+			{with(up), []string{back, back, recovered}, 0},
 		}},
 		{"a first-seen running stack with no alert open raises nothing", []step{
 			{with(up), nil, 0},
