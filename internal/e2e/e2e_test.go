@@ -1608,6 +1608,58 @@ func TestEndToEnd(t *testing.T) {
 		}
 	}
 
+	// 14a. Neither a server can be deleted nor a host detached, so a credential goes while one still names it.
+	cloudCred, err := org.AddCloudCredential(ctx, model.Hetzner, "e2e-cloud", "e2e-cloud-t0ken")
+	if err != nil {
+		t.Fatalf("AddCloudCredential: %v", err)
+	}
+	cloudServer, err := org.AddCloudServer(ctx, model.CloudServer{
+		CredentialID: cloudCred.ID, Provider: cloudCred.Provider, Name: "e2e-rented",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	})
+	if err != nil {
+		t.Fatalf("AddCloudServer: %v", err)
+	}
+	if err := org.SetCloudServerStatus(ctx, cloudServer.ID, model.CloudServerRunning, "203.0.113.50"); err != nil {
+		t.Fatalf("SetCloudServerStatus: %v", err)
+	}
+	tunnelCred, err := org.AddTunnelCredential(ctx, model.CloudflareTunnel, "e2e-tunnel",
+		model.TunnelCredentialConfig{AccountID: "acct", ZoneID: "zone", APIToken: "e2e-tunnel-t0ken"}, "", "")
+	if err != nil {
+		t.Fatalf("AddTunnelCredential: %v", err)
+	}
+	if err := org.SetHostTunnel(ctx, host.ID, tunnelCred.ID, "web.e2e.test", "e2e-provider-id"); err != nil {
+		t.Fatalf("SetHostTunnel: %v", err)
+	}
+	for _, path := range []string{"/api/cloud/credentials/" + cloudCred.ID, "/api/tunnel-credentials/" + tunnelCred.ID} {
+		status, body = doRequest(t, http.MethodDelete, server.URL+path, actToken, nil)
+		if status != http.StatusNoContent {
+			t.Errorf("DELETE %s while in use = %d %s, want 204", path, status, body)
+		}
+	}
+	for _, path := range []string{"/api/cloud/credentials", "/api/tunnel-credentials"} {
+		status, body = doRequest(t, http.MethodGet, server.URL+path, actToken, nil)
+		if status != http.StatusOK || strings.TrimSpace(string(body)) != "[]" {
+			t.Errorf("GET %s = %d %s, want no credential left", path, status, body)
+		}
+	}
+	var keptServer model.CloudServer
+	status, body = doRequest(t, http.MethodGet, server.URL+"/api/cloud/servers/"+cloudServer.ID, actToken, nil)
+	if err := json.Unmarshal(body, &keptServer); status != http.StatusOK || err != nil {
+		t.Fatalf("read the server whose credential is gone = %d %s, %v", status, body, err)
+	}
+	if keptServer.Status != model.CloudServerRunning || keptServer.CredentialID != "" {
+		t.Errorf("server = %+v, want it running and naming no credential", keptServer)
+	}
+	var tunnel model.TunnelState
+	status, body = doRequest(t, http.MethodGet, server.URL+"/api/hosts/"+host.Name+"/tunnel", actToken, nil)
+	if err := json.Unmarshal(body, &tunnel); status != http.StatusOK || err != nil {
+		t.Fatalf("read the tunnel whose credential is gone = %d %s, %v", status, body, err)
+	}
+	if tunnel.Attached || tunnel.CredentialID != "" || tunnel.Hostname != "" {
+		t.Errorf("tunnel = %+v, want the host attached to none", tunnel)
+	}
+
 	// 14b. Resources over MCP, against the real agent: the fleet document reads, and a subscription to the host is
 	// told when the agent next reports.
 	seenUpdates := make(chan string, 64)
