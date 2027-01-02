@@ -69,7 +69,7 @@ Every other route and tool SHALL work as its spec says; what it changes is the h
 - An MCP tool SHALL stay in the catalogue and answer the sentence as its tool error.
 - The dashboard SHALL show the sentence where it shows any other refusal.
 - The CLI SHALL print it and exit 1. The commands that write to the database or call a provider themselves SHALL refuse
-  before they do: `app deploy`, `app rollback`, `app task add`, `runbook add`, `runbook run`, `runbook approve`, `cloud
+  before they do: `app deploy`, `app rollback`, `app hook`, `app task add`, `runbook add`, `runbook run`, `runbook approve`, `cloud
   server add` and `cloud server remove`. So SHALL `host update` and `fleet update`, whichever release the hub runs.
   Every other command prints what the hub answers. `hub update` SHALL work as before, since it updates the program it
   is.
@@ -101,11 +101,17 @@ Removing a project, an environment, an application, a database's record, an engi
 or a credential SHALL remove the hub's rows as its spec says, and SHALL send nothing to a host and nothing to a
 provider. What a removed row named, a container, a DNS record or a tunnel among them, SHALL stay as it is, and the CLI
 SHALL say so when it has removed a project, an environment or an application. An application with live previews SHALL
-still refuse to be removed.
+still refuse to be removed. A cloud or a tunnel credential SHALL be removed while a server or a host names it, whatever
+another spec says, since neither can be deleted or detached any more and a provider's token could otherwise never leave
+the hub: the server keeps its row, and the host is no longer shown as reached through a tunnel.
 
 #### Scenario: A project whose domain is served through a tunnel is removed
 - **WHEN** a project is removed that has a domain on a host behind a Cloudflare tunnel
 - **THEN** its rows are gone, the provider receives no request and no command is queued
+
+#### Scenario: A credential is removed while it is in use
+- **WHEN** a cloud credential with a running server, or a tunnel credential a host is attached through, is removed
+- **THEN** the credential is gone, the server's row stays, the host names no tunnel, and the provider receives no request
 
 ### Requirement: No loop of the hub acts
 
@@ -114,8 +120,9 @@ cloud servers and previews, the removal of previews or the configuration of engi
 ticker, and SHALL log no error and write no event for a schedule that is due. It SHALL prune no stored backup.
 
 When it starts, the hub SHALL mark `failed` every deployment that is `queued` or `running` and every runbook run that is
-approved or `running`, so none is shown as under way for ever and none starts if an older release is put back. It SHALL
-write the events those failures write today, once. A run that waits for an approval stays, and can be rejected. Every
+approved or `running`, so none is shown as under way for ever and none starts if an older release is put back. A cloud
+server left `creating` or `deleting` SHALL be marked `failed` too, with an event that says it may still exist at its
+provider. It SHALL write the events those failures write today, once. A run that waits for an approval stays, and can be rejected. Every
 loop that monitors SHALL run as before, and ended snoozes SHALL be released.
 
 #### Scenario: Schedules are due and nothing happens

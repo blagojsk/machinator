@@ -383,16 +383,20 @@ backups, tasks, runbooks and terminals, and created servers. This one does none 
 2. Turn previews off on every application (`machinator app preview settings PROJECT ENV APP --disable`) and wait until
    `machinator app preview list PROJECT` is empty: afterwards nothing removes them, and an application that has one
    cannot be removed.
-3. Clear `/admin/stacks` if it lists anything: each row is a container that still has a secret on its command line, and
+3. Delete the cloud servers and detach the tunnels you no longer want, and wait until no server is `creating` or
+   `deleting`: one that still is will be marked failed, and may go on existing, and costing, at its provider. Then
+   remove the cloud and tunnel credentials. They can be removed afterwards too, but that only takes them off the hub.
+4. Clear `/admin/stacks` if it lists anything: each row is a container that still has a secret on its command line, and
    Re-apply is refused afterwards.
-4. Update the agents first, while the older hub can still do it, with `machinator fleet update --version <v> --hub
+5. Update the agents first, while the older hub can still do it, with `machinator fleet update --version <v> --hub
    <url> --token <token>`. Then update the hub. An agent left behind is asked for nothing but logs by the new hub, and
    would still obey another.
 
 What already runs on a host keeps running: containers, the proxy, `cloudflared`, databases. machinator only stops
 managing them, and removing a project or an application removes its records alone. A tunnel an agent held open to a
 relay ends when that agent restarts; the `machinator-relay` user, its home and its `sshd` block on the relay are yours
-to remove. `install.sh agent` removes the polkit rule an earlier `--act-units` wrote.
+to remove, and so is `/var/lib/machinator/tunnel/relay.json` on the other host, which holds that tunnel's private key.
+`install.sh agent` removes the polkit rule an earlier `--act-units` wrote.
 
 **Going back.** An older hub runs on this database as it is, but every schedule that came due meanwhile then runs at
 once. An agent goes back with the older release's own `install.sh`, run without `--monitor-only` if it is to act again:
