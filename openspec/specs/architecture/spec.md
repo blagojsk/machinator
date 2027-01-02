@@ -47,19 +47,6 @@ agent's hub URL SHALL be `https://` in production.
 - **THEN** it listens on plain HTTP behind a reverse proxy that terminates TLS
 - **AND** the agent is configured with an `https://` hub URL
 
-### Requirement: The hub's own reverse proxy is distinct from the proxy it drives on hosts
-
-The proxy the hub drives on each host (see the proxy spec) SHALL be a different thing from the reverse proxy in
-front of the hub: the one in front of the hub is an operator's, the one the hub drives on a host is
-machinator's. The hub's own reverse proxy SHALL NOT be `machinator-proxy` and SHALL never be touched by a
-`configure_proxy` command.
-
-A host may run both.
-
-#### Scenario: configure_proxy never touches the hub's own front proxy
-- **WHEN** an operator's own reverse proxy runs on a host alongside the proxy the hub drives there
-- **THEN** a `configure_proxy` command never touches the operator's reverse proxy
-
 ### Requirement: SSH mode reverses only the connection direction and reuses the agent's pipeline
 
 SSH mode SHALL be the second way to reach a host, and SHALL reverse only the direction: the hub SHALL hold one
@@ -77,43 +64,11 @@ detection SHALL therefore be shared, and nothing downstream of ingest SHALL know
 - **WHEN** inspecting how a host is reached
 - **THEN** only the host's `mode` column says whether it is agent or SSH
 
-### Requirement: SSH mode's transport and credential differ from agent mode
-
-What differs in SSH mode SHALL be the transport and the credential: the host SHALL present no token, the hub
-SHALL authenticate with a key it reads from its own filesystem, and the host's public key SHALL be pinned on
-first contact. Commands SHALL NOT wait for a poll in SSH mode — the connection is already open, so a restart
-runs at once. No port SHALL be opened on the hub either: it connects out, exactly as the agent does in the
-other direction. A DSA (`ssh-dss`) key SHALL be refused, as the hub's own key and as a host's.
-
-#### Scenario: A DSA key is refused
-- **WHEN** the key file named for an SSH host holds a DSA key
-- **THEN** the hub does not connect, and its error names the host and the file
-
-#### Scenario: The hub authenticates to an SSH host with a pinned key
-- **WHEN** the hub reaches a host over SSH mode
-- **THEN** it authenticates with a key it reads from its own filesystem, not a token
-- **AND** the host's public key was pinned on first contact
-
-#### Scenario: An SSH-mode restart runs at once
-- **WHEN** a restart command is issued to an SSH-mode host
-- **THEN** it runs at once, since the SSH connection is already open rather than waiting for a poll
-
-### Requirement: SSH mode refuses deploys, rollbacks and self-updates outright
-
-A deploy, a rollback and a self-update SHALL be the kinds SSH mode refuses outright, with a result naming why
-rather than a timeout or a panic: each needs a process already running on the host to hand the work to —
-cloning a repository and driving `docker compose`, or swapping its own binary out from under itself — and SSH
-mode is a connection the hub holds open, not a process on the other end of it.
-
-#### Scenario: A deploy against an SSH-mode host is refused with a reason
-- **WHEN** a deploy, a rollback or a self-update is attempted against an SSH-mode host
-- **THEN** the hub refuses it outright with a result naming why
-- **AND** the host receives neither a timeout nor a panic
-
 ### Requirement: Three external Go modules are the whole non-standard dependency list
 
-The system SHALL depend on exactly three external Go modules: `pgx`, the official MCP SDK, and
-`golang.org/x/crypto` for SSH mode's client.
+The program SHALL import exactly three external Go modules: `pgx`, the official MCP SDK, and
+`golang.org/x/crypto` for SSH mode's client. `go.mod` names a fourth, `golang.org/x/oauth2`, because the end-to-end
+tests import it; the program links it only through the MCP SDK.
 
 Docker's API is plain HTTP over a socket, systemd's CLI emits JSON, and an object store is three verbs and a
 page of HMAC-SHA256, so none of them needs a client library; an SSH client is the one thing the standard
@@ -137,8 +92,9 @@ The system's libraries SHALL be exactly those recorded in this table, at these v
 | Go toolchain | 1.27 | go.dev | `go.mod` |
 | PostgreSQL (server) | 19 | every environment | consumed — the store |
 | `github.com/jackc/pgx/v5` | 5.11.0 | proxy.golang.org | consumed — `internal/hub/store` |
-| `github.com/modelcontextprotocol/go-sdk` | 1.8.0 | proxy.golang.org | consumed — `internal/hub/mcp` |
-| `golang.org/x/crypto` | 0.59.0 | proxy.golang.org | consumed — `internal/hub/sshmode` and `internal/tunnel` |
+| `github.com/modelcontextprotocol/go-sdk` | 1.8.0 | proxy.golang.org | consumed — `internal/hub/mcp` and `internal/hub/oauth` |
+| `golang.org/x/crypto` | 0.59.0 | proxy.golang.org | consumed — `internal/hub/sshmode` |
+| `golang.org/x/oauth2` | 0.35.0 | proxy.golang.org | tests only — `internal/e2e`; linked through the MCP SDK |
 | HTMX | 2.0.10, vendored | jsDelivr, hash in `VENDOR.md` | consumed — the dashboard |
 | uPlot | 1.6.32, vendored | jsDelivr, hash in `VENDOR.md` | consumed — the dashboard |
 
@@ -181,47 +137,9 @@ answer carries `Connection: close`, the connection goes, and the agent's next wr
 its tail stops on. A long-lived stream's connection was never worth keeping anyway.
 
 #### Scenario: The hub ends a stream with Connection: close
-- **WHEN** the hub wants to end a live log or build stream
+- **WHEN** the hub wants to end a live log stream
 - **THEN** it answers with `Connection: close`
 - **AND** the agent's next write fails, which is the signal its tail stops on
-
-### Requirement: A web terminal is two outbound requests, one each way, and is for people only
-
-A terminal SHALL be two of those requests, one each way, and it SHALL be for people only. The way back SHALL be
-a second request the agent opens and the hub answers slowly, writing keystrokes into the response as they are
-typed — the same shape as the stream, in the other direction, so the host still opens nothing and listens on
-nothing.
-
-Whether an AI operator may have one was never a question of plumbing: `Service` refuses a token whatever its
-scopes, because a shell is the one thing that would make the closed vocabulary of actions a formality. What a
-person types is theirs; what a token may ask for stays the list of kinds.
-
-#### Scenario: Service refuses every token, regardless of scope
-- **WHEN** a token, whatever its scopes, requests a terminal
-- **THEN** `Service` refuses it
-
-#### Scenario: A person's terminal writes keystrokes into a slow response
-- **WHEN** a person opens a terminal
-- **THEN** the agent opens a second outbound request
-- **AND** the hub writes keystrokes into that response as they are typed
-
-### Requirement: Actions are a closed vocabulary
-
-An AI agent SHALL be able to restart a unit or a container and nothing else. A `run_command` tool or endpoint
-for AI agents and scripts SHALL NOT exist.
-
-A general `run_command` would make the hub a remote shell for whoever holds a token. Arbitrary commands are
-CUT — decided against; never re-propose. It does not wait: it would turn any leaked token into a shell on every
-host. The command vocabulary grows one deliberate kind at a time. A terminal for people is a separate,
-not-yet-built capability. Prerequisites (owner): none; do not re-propose.
-
-#### Scenario: An arbitrary-command proposal is rejected
-- **WHEN** a tool or endpoint is proposed that would run an arbitrary command on a host
-- **THEN** it is rejected, since arbitrary commands are CUT
-
-#### Scenario: An AI agent's actions are limited to restart
-- **WHEN** an AI agent acts on a host
-- **THEN** it may only restart a unit or a container
 
 ### Requirement: Commands travel by long-poll, not WebSocket
 
@@ -333,46 +251,18 @@ written once.
 - **THEN** that user cannot sign in and cannot hold a session, even though no command yet exists to set the
   column
 
-### Requirement: Every variable's value is encrypted, secret or not
-
-Every variable's value SHALL be encrypted, not only the ones marked secret, through one write path and one
-read path.
-
-So no row's protection depends on a boolean having been set right, and `secret` is left to mean the one thing
-it should: whether the value may be shown again. The cost is a decrypt on every read of a variable, which is
-AES-GCM over a few dozen bytes.
-
-#### Scenario: A non-secret variable is still encrypted at rest
-- **WHEN** a variable is written or read, whether or not it is marked secret
-- **THEN** it goes through the same encrypted write path and read path
-
 ### Requirement: Each organization's encryption key is derived, not stored
 
 The system SHALL derive a key per organization with HKDF-SHA256 over one master key and the organization id,
 with the organization id also the AEAD's additional data.
 
 A key per organization would be a table of keys to protect; deriving them means the environment carries one
-secret and a ciphertext still cannot be moved between tenants. The master key is an environment variable
-because that is where a self-hosted hub's secrets already are; somewhere better is future work.
+secret and a ciphertext still cannot be moved between tenants. Where the master key comes from is in the `security`
+spec.
 
 #### Scenario: A ciphertext cannot be moved between organizations
 - **WHEN** a ciphertext encrypted for one organization is placed under another organization's row
 - **THEN** it cannot be decrypted, since the organization id is the AEAD's additional data
-
-### Requirement: Secret redaction lives in the store, not in handlers
-
-`ListVariables` SHALL replace a secret's value before the row leaves the package, and `ResolveVariables` SHALL
-be the single named exception a deploy uses.
-
-A handler cannot forget what it was never given.
-
-#### Scenario: ListVariables never returns a real secret value
-- **WHEN** a handler calls `ListVariables`
-- **THEN** any secret's value is already replaced before the row leaves the package
-
-#### Scenario: Only a deploy resolves a real value
-- **WHEN** a deploy needs a variable's real value
-- **THEN** it is the one caller that uses `ResolveVariables`
 
 ### Requirement: applications.hosts is stored as an array, not a join table
 
@@ -408,67 +298,6 @@ that reads raw bytes, so the fork is the price of reading /proc at all without i
 - **WHEN** a gathered file's bytes include NULs, as in `/proc/<pid>/cmdline`
 - **THEN** the framing preserves them exactly
 
-### Requirement: A deployment's own row is its queue
-
-A deployment row SHALL be the queue, unlike the in-memory command broker used for a restart.
-
-The command broker is in memory, which is right for a restart nobody is left waiting for; a deploy is not
-that. Making the row the queue and the claim the handover is what lets the management CLI queue one against a
-database, what survives a hub restart, and what gives a deploy a place to record its log before it has one.
-
-#### Scenario: A queued deploy survives a hub restart
-- **WHEN** the hub restarts while a deploy is queued
-- **THEN** the deploy survives, since its row is the queue rather than the in-memory command broker
-
-### Requirement: The webhook hook secret is sealed, not hashed
-
-The hook secret SHALL be sealed rather than hashed, alone among machinator's credentials.
-
-Every other secret is presented and compared against its SHA-256; a webhook signature is an HMAC over the
-request body, so the verifier needs the key itself and a hash of it would verify nothing. Sealing it with the
-machinery variables already use keeps it out of the database in clear, which is what the rule is for.
-
-#### Scenario: A webhook signature is verified against the unsealed secret
-- **WHEN** the hub verifies a webhook's HMAC signature
-- **THEN** it unseals the hook secret rather than comparing a hash, since a hash cannot verify an HMAC
-
-### Requirement: A rollback pins digests instead of re-running the old deploy
-
-A rollback SHALL use the compose file of the recorded commit plus an override naming each service's digest,
-exactly; it SHALL NOT re-run the earlier deploy.
-
-Running the earlier deploy again would re-resolve a tag and could bring up something else entirely.
-
-#### Scenario: A rollback pins exact digests
-- **WHEN** a rollback runs
-- **THEN** it applies the recorded commit's compose file with an override naming each service's exact digest,
-  rather than re-resolving a tag
-
-### Requirement: A managed database is created through the deploy path
-
-`Service.CreateDatabase` SHALL write a compose file and queue the command an application's deploy already
-uses, so a database is brought up, logged and keyed by exactly the machinery a deploy is.
-
-The one difference is who wrote the compose file, and it is a field on the spec rather than a kind of its own.
-
-#### Scenario: A managed database is brought up through the deploy queue
-- **WHEN** a managed database is created
-- **THEN** it is brought up through the same queued command an application's deploy uses, and logged the same
-  way
-
-### Requirement: A verified restore is the same run as a restore
-
-Restoring into a scratch container and asking it whether it answers SHALL be the first half of putting a dump
-back; `verify` SHALL be a flag on one restore command rather than a second kind of command.
-
-Making `verify` a flag on one command rather than two kinds is what stops the two drifting, and it means the
-real restore is one that has already been shown to work.
-
-#### Scenario: A verified restore runs the same command with a flag
-- **WHEN** a restore is run with `verify` set
-- **THEN** it runs the same restore into a scratch container and confirms it answers, rather than a separate
-  command kind
-
 ### Requirement: The dashboard is server-rendered with no build step
 
 The dashboard SHALL be built with `html/template`, HTMX and uPlot: one language, no build step, one binary.
@@ -499,19 +328,41 @@ A public tool needs a README.
 - **WHEN** documentation is added to the repository
 - **THEN** it goes into README.md, CLAUDE.md, or a spec or change under `openspec/`, never a new prose file
 
-### Requirement: Deploys target single hosts, not a Swarm cluster
+### Requirement: SSH mode differs from agent mode in transport and credential
 
-A deploy SHALL target single hosts, not a Docker Swarm cluster.
+What differs in SSH mode SHALL be the transport and the credential: the host SHALL present no token, the hub
+SHALL authenticate with a key it reads from its own filesystem, and the host's public key SHALL be pinned on
+first contact. Commands SHALL NOT wait for a poll in SSH mode — the connection is already open, so a log is
+read at once. No port SHALL be opened on the hub either: it connects out, exactly as the agent does in the
+other direction. A DSA (`ssh-dss`) key SHALL be refused, as the hub's own key and as a host's.
 
-Docker Swarm is PARKED: deploying to a Swarm cluster instead of single hosts. It waits because single hosts are
-the fleets this is built for. It reopens when a customer needs multi-node scheduling; Kubernetes stays out — it
-is a different product. Prerequisites (owner): none (Blagoj); deploys are built.
+#### Scenario: A DSA key is refused
+- **WHEN** the key file named for an SSH host holds a DSA key
+- **THEN** the hub does not connect, and its error names the host and the file
 
-#### Scenario: A deploy never targets a Swarm cluster
-- **WHEN** a deploy runs
-- **THEN** it targets a single host, never a Swarm cluster
+#### Scenario: The hub authenticates to an SSH host with a pinned key
+- **WHEN** the hub reaches a host over SSH mode
+- **THEN** it authenticates with a key it reads from its own filesystem, not a token
+- **AND** the host's public key was pinned on first contact
 
-#### Scenario: Multi-node scheduling stays parked and Kubernetes stays out
-- **WHEN** multi-node scheduling is requested
-- **THEN** it stays PARKED until a customer needs it
-- **AND** Kubernetes stays out regardless, since it is a different product
+#### Scenario: A log of an SSH-mode host is read at once
+- **WHEN** a log is asked for on an SSH-mode host
+- **THEN** it is read at once, since the SSH connection is already open rather than waiting for a poll
+
+### Requirement: Commands are a closed vocabulary that only reads logs
+
+An agent SHALL run the four log kinds and nothing else. A `run_command` tool or endpoint for AI agents and scripts
+SHALL NOT exist.
+
+A general `run_command` would make the hub a remote shell for whoever holds a token. Arbitrary commands are
+CUT — decided against; never re-propose. It does not wait: it would turn any leaked token into a shell on every
+host.
+
+#### Scenario: An arbitrary-command proposal is rejected
+- **WHEN** a tool or endpoint is proposed that would run an arbitrary command on a host
+- **THEN** it is rejected, since arbitrary commands are CUT
+
+#### Scenario: A command is sent to an agent
+- **WHEN** a hub sends an agent a kind other than `unit_logs`, `container_logs`, `stream_unit_logs` and
+  `stream_container_logs`
+- **THEN** the agent refuses it

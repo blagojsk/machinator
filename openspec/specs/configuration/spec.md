@@ -38,26 +38,24 @@ these defaults and semantics:
 | `MACHINATOR_HUB_APP_UNITS` | `--app-units` | empty | comma-separated `path.Match` globs of the systemd services listed as applications; empty means none |
 | `MACHINATOR_HUB_SECURITY_UPDATES_MAX` | `--security-updates-max` | `168h` | how long security updates may wait, counted from the agent's `security_since`, before `updates_pending`; a value that is not a positive Go duration refuses to start the hub, naming it |
 | `MACHINATOR_HUB_REBOOT_MAX` | `--reboot-max` | `168h` | how long a required reboot may wait, counted from the agent's `reboot_required_since`, before `reboot_pending`; same refusal |
-| `MACHINATOR_HUB_STREAM_MAX` | `--stream-max` | `30m` | how long one live log or build stream may last before the hub ends it |
+| `MACHINATOR_HUB_STREAM_MAX` | `--stream-max` | `30m` | how long one live log stream may last before the hub ends it |
 | `MACHINATOR_GITHUB_TOKEN` | `--github-token` | unset (placeholder) | needed only for a private repository or to lift GitHub's anonymous rate limit; also read by `machinator hub update` |
 | `MACHINATOR_RELEASES_REPO` | `--releases-repo` | `blagojsk/machinator` (placeholder) | owner/repo releases are read from; also read by `machinator hub update` |
-| `MACHINATOR_SECRETS_KEY` | `--secrets-key` | unset | base64 of 32 bytes; every variable's value and every application's webhook secret are encrypted under it. Direct mode only; see the `security` spec. Required once the database holds one — the hub refuses to start otherwise — and read by `mach var`, `mach secrets` and `mach app hook` too |
+| `MACHINATOR_SECRETS_KEY` | `--secrets-key` | unset | base64 of 32 bytes; second factors, and every credential and variable an earlier release stored, are encrypted under it. Direct mode only; see the `security` spec. Required once the database holds one — the hub refuses to start otherwise — and read by `mach secrets` too |
 | `MACHINATOR_SECRETS_KEY_FILE` | `--secrets-key-file` | unset | the path of a file holding base64 of 32 bytes: the key itself in direct mode, the key that wraps the hub's data keys in wrapped mode; read once at start; also read by the management commands that take `--secrets-key` |
 | `MACHINATOR_SECRETS_KEY_NEXT_FILE` | `--secrets-key-next-file` | unset | a second key file the hub re-wraps its data keys under while the key is being replaced; needs `MACHINATOR_SECRETS_KEY_FILE` and a hub in wrapped mode |
 | `MACHINATOR_HUB_SECRETS_ROTATE_EVERY` | `--secrets-rotate-every` | unset | how old the active data key may get before the hub rotates it; unset starts no rotation of its own; needs `MACHINATOR_SECRETS_KEY_FILE` |
 | `MACHINATOR_HUB_API_ALLOW` | `--api-allow` | empty | comma-separated CIDRs allowed to reach `/api/*` (except `/api/agent/*`) and `/mcp`; empty means everyone |
 | `MACHINATOR_HUB_DASHBOARD_ALLOW` | `--dashboard-allow` | empty | comma-separated CIDRs allowed to reach the dashboard, `/login` included; `/status/*` stays outside it, since a status page is public; empty means everyone |
 | `MACHINATOR_HUB_TRUSTED_PROXIES` | `--trusted-proxies` | empty | comma-separated CIDRs of reverse proxies trusted to set `X-Forwarded-For` |
-| `MACHINATOR_HUB_PUBLIC_URL` | `--public-url` | unset | the URL a provisioned server's agent reaches this hub at; required to provision, refused with a clear message otherwise; it also switches the OAuth authorization server for MCP clients on, and without it nothing under `/oauth/` or `/.well-known/` is mounted. `PLACEHOLDER` until a deployment's own domain is known |
-| `MACHINATOR_HUB_INSTALLER_URL` | `--installer-url` | `https://raw.githubusercontent.com/blagojsk/machinator/master/deploy/install.sh` | where cloud-init fetches the installer from |
-| `MACHINATOR_GITHUB_TOKEN` | `--github-token` | unset | sent to the installer as `--github-token`, for a private repository |
+| `MACHINATOR_HUB_INSTALLER_URL` | `--installer-url` | none | accepted and ignored; when it is not empty the hub logs once, without the value, `hub: --installer-url (MACHINATOR_HUB_INSTALLER_URL) is ignored: the hub only monitors` |
 | `MACHINATOR_HUB_ALLOW_BYPASSRLS` | none | unset | `1` skips the startup refusal of a superuser or `BYPASSRLS` database role; for development only |
 | `MACHINATOR_HUB_HOSTED` | `--hosted` | off | `1` runs the paid product: sign-up, plans, host limits, billing and the provider webhook. Read by the management subcommands too, so `host add` refuses where the hub would |
 | `MACHINATOR_HUB_PAYMENTS_PROVIDER` | `--payments-provider` | empty | `agentaos`, the only value; empty in the hosted mode means checkout is unavailable and the pages say so |
 | `MACHINATOR_HUB_AGENTAOS_KEY` | `--agentaos-key` | empty | the provider's API key; never logged |
 | `MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET` | `--agentaos-webhook-secret` | empty | signing secret; without it every webhook is refused, and checkout stays disabled even with a key set, since a checkout confirmed by nothing never activates |
 | `MACHINATOR_HUB_AGENTAOS_URL` | `--agentaos-url` | the adapter's | base URL, for a test account or a proxy |
-| `MACHINATOR_HUB_PUBLIC_URL` | `--public-url` | empty | this hub's own externally reachable base URL, e.g. `https://hub.example.com`; checkout is refused without it, since it is what the provider's webhook callback is built from; it also switches the OAuth authorization server for MCP clients on |
+| `MACHINATOR_HUB_PUBLIC_URL` | `--public-url` | empty | this hub's own externally reachable base URL, e.g. `https://hub.example.com`; checkout is refused without it, since it is what the provider's webhook callback is built from; it also switches the OAuth authorization server for MCP clients on, and without it nothing under `/oauth/` or `/.well-known/` is mounted; `machinator user invite` reads it for the invitation's link |
 | `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | `--require-two-factor` | off | `1` requires every person who signs in to the dashboard, the platform operator included, to have a second factor, except a session opened through single sign-on (`MACHINATOR_HUB_OIDC_ISSUER`), where the issuer's sign-in stands in for it; empty and `0` leave it off and any other value makes the hub refuse to start; see the `organizations` spec. API tokens, host tokens and the MCP endpoint are not affected |
 | `MACHINATOR_HUB_OIDC_ISSUER` | `--oidc-issuer` | empty | the OpenID Connect issuer URL, exactly as the provider states it; empty leaves single sign-on off |
 | `MACHINATOR_HUB_OIDC_CLIENT_ID` | `--oidc-client-id` | empty | the client id registered at the issuer |
@@ -65,9 +63,6 @@ these defaults and semantics:
 | `MACHINATOR_HUB_OIDC_CLIENT_SECRET` | none | unset | the client secret itself, for an install with no file to mount; no flag, so it is on no command line; never logged |
 | `MACHINATOR_HUB_OIDC_SUBJECTS` | `--oidc-subjects` | empty | comma-separated `email=subject` pairs: who may sign in through the issuer, and as whom |
 | `MACHINATOR_LOG_LEVEL` | `--log-level` | `info` | `debug`, `info`, `warn` or `error`; text logs on stderr |
-
-Both rows for `MACHINATOR_GITHUB_TOKEN` and both rows for `MACHINATOR_HUB_PUBLIC_URL` are as recorded above,
-each with its own default and its own meaning for the flag it names.
 
 #### Scenario: The hub refuses to start without a secrets key once one is needed
 - **WHEN** the database already holds an encrypted variable or webhook secret
@@ -110,8 +105,8 @@ each with its own default and its own meaning for the flag it names.
 | `MACHINATOR_AGENT_PROC_ROOT` | `--proc-root` | `/proc` | procfs root, also read for the boot time (`btime` in `stat`); the agent image's `docker run` command sets it to `/host/proc` |
 | `MACHINATOR_AGENT_ETC_ROOT` | `--etc-root` | `/etc` | root for `os-release`; the agent image's `docker run` command sets it to `/host/etc` |
 | `MACHINATOR_AGENT_ROOT` | `--root` | `/` | filesystem root, for disk usage; the agent image's `docker run` command sets it to `/host` |
-| `MACHINATOR_AGENT_DEPLOY_ROOT` | `--deploy-root` | `/var/lib/machinator/apps` | one directory per application id, holding its checkout and its `.env`; the systemd unit's `StateDirectory` makes it writable under `ProtectSystem=strict` |
-| `MACHINATOR_AGENT_BACKUP_ROOT` | `--backup-root` | `/var/lib/machinator/backups` | where a database dump is spooled on its way to and from the object store; beside the deploy root rather than in `/tmp`, which is often a tmpfs |
+| `MACHINATOR_AGENT_DEPLOY_ROOT` | `--deploy-root` | none | accepted and ignored, whatever its value |
+| `MACHINATOR_AGENT_BACKUP_ROOT` | `--backup-root` | none | accepted and ignored, whatever its value |
 | `MACHINATOR_AGENT_STATE_DIR` | `--state-dir` | `/var/lib/machinator` | where the agent keeps `os-updates.json`; the systemd unit's `StateDirectory` makes it writable under `ProtectSystem=strict`; if it cannot be written the agent logs a warning and keeps the times in memory |
 | `MACHINATOR_AGENT_RUN_ROOT` | `--run-root` | `/run` | root for `reboot-required` and `reboot-required.pkgs` (`/var/run` is a symlink to `/run` on Ubuntu) |
 | `MACHINATOR_AGENT_APT_CHECK` | `--apt-check` | `/usr/lib/update-notifier/apt-check` | path of Ubuntu's `apt-check`; a host without it reports no `os_updates`; the agent image carries none and reports no `os_updates` |
@@ -133,20 +128,6 @@ each with its own default and its own meaning for the flag it names.
 #### Scenario: The agent image reports no os_updates
 - **WHEN** the agent runs as the agent image rather than the systemd unit
 - **THEN** its report carries no `os_updates`, since the image has no `apt-check`
-
-### Requirement: machinator cleanup reads this set of variables, flags and defaults
-
-`machinator cleanup`, an operator's terminal against a running hub rather than the database, SHALL read exactly
-these environment variables and flags, with these defaults and semantics:
-
-| Variable | Flag | Default | Notes |
-| --- | --- | --- | --- |
-| `MACHINATOR_HUB_URL` | `--hub` | required | the same variable and meaning as the agent's |
-| `MACHINATOR_API_TOKEN` | `--token` | required | an API token; `act` scope for `add`, `remove` and `run` |
-
-#### Scenario: cleanup's add, remove and run need the act scope
-- **WHEN** `machinator cleanup` calls `add`, `remove` or `run`
-- **THEN** the API token supplied via `MACHINATOR_API_TOKEN` must carry the `act` scope
 
 ### Requirement: MACHINATOR_VERSION selects the Compose image tag, and is read by docker compose, not the binary
 
@@ -228,9 +209,11 @@ The agent and the hub SHALL read these variables, each with the flag of the same
 An invalid glob, an invalid `maxage`, or a timer name that does not end in `.timer` SHALL refuse to start the agent,
 naming the value.
 
-An ignored variable or flag that asks for acting, `MACHINATOR_AGENT_MONITOR_ONLY` set to anything but true or empty or
-`MACHINATOR_AGENT_ACT_UNITS` set to anything but empty, SHALL be logged once as a warning at start that names it, and
-SHALL NOT keep the agent from starting.
+An ignored setting, `MACHINATOR_AGENT_MONITOR_ONLY` set to anything but true or empty, or `MACHINATOR_AGENT_ACT_UNITS`,
+`MACHINATOR_AGENT_DEPLOY_ROOT` or `MACHINATOR_AGENT_BACKUP_ROOT` set to anything but empty, SHALL be logged once as a
+warning at start, as in
+`agent: --deploy-root (MACHINATOR_AGENT_DEPLOY_ROOT) is ignored: an agent only monitors` with its value, and SHALL NOT
+keep the agent from starting.
 
 In `MACHINATOR_AGENT_UNITS` and `MACHINATOR_HUB_APP_UNITS`, a unit whose name systemd prints with an escaped byte SHALL
 match when its name is given as printed, as in `dev-a\x2db.service`, and with the backslash doubled.
@@ -480,3 +463,17 @@ required, that the provider's sign-in stands in for it for them. The client secr
 #### Scenario: An unreachable issuer does not stop the hub
 - **WHEN** the configuration is complete and the issuer does not answer
 - **THEN** the hub starts and password sign-in works
+
+### Requirement: machinator remote reads this set of variables, flags and defaults
+
+`machinator remote`, an operator's terminal against a running hub rather than the database, SHALL read exactly
+these environment variables and flags, with these defaults and semantics:
+
+| Variable | Flag | Default | Notes |
+| --- | --- | --- | --- |
+| `MACHINATOR_HUB_URL` | `--hub` | required | the same variable and meaning as the agent's |
+| `MACHINATOR_API_TOKEN` | `--token` | required | an API token; `act` scope for `snooze add` and `snooze remove`, `read` for the rest |
+
+#### Scenario: A snooze added remotely needs the act scope
+- **WHEN** `machinator remote snooze add` or `remote snooze remove` is run
+- **THEN** the API token supplied via `MACHINATOR_API_TOKEN` must carry the `act` scope

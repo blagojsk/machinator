@@ -8,78 +8,13 @@ resolution rules. An earlier release made these records; they are read and remov
 
 ## Requirements
 
-### Requirement: The hierarchy is project, then environment, then application
-
-The system SHALL record the hierarchy as follows:
-
-| Table | Holds |
-|---|---|
-| `projects` | id (8 hex), org_id, name, description, created_at; unique on (org_id, name) |
-| `environments` | id, org_id, project_id, name, created_at; unique on (project_id, name) |
-| `applications` | id, org_id, project_id, environment_id, name, kind, source, hosts, source_id, base_dir, watch_paths, registry_id, build_host_id, created_at, updated_at; unique on (environment_id, name) |
-| `tags` | org_id, kind, target_id, tag; primary key (org_id, kind, target_id, tag) |
-
-A **project** SHALL group work; an **environment** SHALL be one deployment target inside it — `production` and
-`staging` SHALL be created with every project and either may be removed; an **application** SHALL be one
-deployable thing in one environment, on zero or more of the organization's hosts. A **tag** SHALL be the
-cross-cutting view: one label on a project, an environment, an application or a host, whatever level the
-question is asked at. An application that is a preview names its base in `preview_of` (the `preview-deployments`
-spec): an application, an environment or a project with a live preview, `active` or
-`removing`, SHALL NOT be deleted, and is refused with `the application still has previews`.
-
-#### Scenario: Every project is created with a production and a staging environment
-- **WHEN** a project is created
-- **THEN** the system creates a `production` environment and a `staging` environment inside it
-- **AND** either environment may later be removed
-
-### Requirement: An application's kind is one of a closed set, checked in the database and in Go
-
-`applications.kind` SHALL be one of `compose`, `image`, `static`, `dockerfile` or `buildpack`, checked in the
-database as well as in Go; a sixth kind is a new constant, the next migration's check, and something that runs
-it.
-
-#### Scenario: The database rejects an application kind outside the closed set
-- **WHEN** a row is written to `applications` with a `kind` outside `compose`, `image`, `static`, `dockerfile` or
-  `buildpack`
-- **THEN** the database's check constraint rejects the write
-
-### Requirement: An application's source is a JSON object a deploy reads named keys from
-
-`applications.source` SHALL be `jsonb`, an object and nothing more to this schema: `{"kind", "ref"}` is what
-`app add` has always written, and a deploy reads `url`, `ref`, `path`, `image`, `dockerfile`, `context`,
-`build_dir` and `builder` out of it — see the deploys spec — with no `ALTER TABLE` for any of them.
-
-#### Scenario: A deploy reads deploy-specific keys out of the same source column without a schema change
-- **WHEN** a deploy needs `url`, `ref`, `path`, `image`, `dockerfile`, `context`, `build_dir` or `builder`
-- **THEN** it reads the key out of `applications.source`
-- **AND** no migration is required to add a key the deploy needs
-
-### Requirement: `registry_id`, `build_host_id` and `source_id` name related records without a join
-
-`applications.registry_id` SHALL name the registry its images are reached with and `build_host_id` the host
-that builds them — see the build-packs spec. `applications.source_id` SHALL name the git source the repository
-is cloned with and SHALL be NULL for an application that needs none — see the git-sources spec.
-
-#### Scenario: An application with no git source has a NULL `source_id`
-- **WHEN** an application needs no repository to be cloned
-- **THEN** `applications.source_id` is NULL
-
-### Requirement: `applications.base_dir` and `watch_paths` locate the application inside its repository
-
-`applications.base_dir` SHALL be the directory inside the repository the application lives in, which the
-compose path is relative to; `applications.watch_paths` SHALL be `text[]` of the repository paths a push has to
-touch for a webhook to deploy it — see the git-sources spec.
-
-#### Scenario: A push outside the watched paths does not trigger a webhook deploy
-- **WHEN** a webhook delivery's changed paths touch none of `applications.watch_paths`
-- **THEN** the push does not deploy this application
-
 ### Requirement: `applications.hosts` names the hosts an application runs on, without a foreign key
 
 `applications.hosts` SHALL be `text[]` of host ids and is not a foreign key — PostgreSQL has none for an array
 element — so a removed host leaves an id that matches no host, which reads as "runs on nothing" rather than as
 a broken row. A host record SHALL gain nothing from any of this: the relation lives on the application, and
-`Service.ApplicationsOnHost` SHALL be a read of that column over a GIN index, never a join.
+`Service.ApplicationsOnHost` SHALL be a read of that column over a GIN index, never a join. A host that is removed and
+added again has a new id, so its old applications SHALL then be listed as discovered.
 
 #### Scenario: Removing a host leaves its applications reading as running on nothing
 - **WHEN** a host id is removed while an application still names it in `applications.hosts`
@@ -93,12 +28,10 @@ which. Two things SHALL stand in for one: `Service.SetTag` SHALL refuse a target
 hold, and deleting a project, an environment, an application or a host SHALL delete its tags in the same
 transaction.
 
-A host SHALL be the fourth, not an exception to the other three. The rule SHALL live in
-`OrgStore.RemoveHost`, the one statement every removal of a host goes through — `machinator host remove`,
-`Service.DeleteServer`, `machinator cloud server remove` and the cleanup after a failed provisioning — so no
-caller has to remember it. A tag on a host has been writable through `set_tag`,
-`PUT /api/tags/{kind}/{id}/{tag}` and `machinator tag add` since tags existed, and a removed host left it
-behind, naming nothing.
+A host SHALL be the fourth, not an exception to the other three. The rule SHALL live in `OrgStore.RemoveHost`, the
+one statement every removal of a host goes through, `machinator host remove` among them, so no caller has to
+remember it. A tag on a host has been writable through `set_tag`, `PUT /api/tags/{kind}/{id}/{tag}` and
+`machinator tag add` since tags existed, and a removed host left it behind, naming nothing.
 
 #### Scenario: Deleting a project deletes its own tags in the same transaction
 - **WHEN** a project is deleted
@@ -109,8 +42,7 @@ behind, naming nothing.
 - **THEN** the call is refused
 
 #### Scenario: Removing a host deletes its own tags in the same transaction
-- **WHEN** a host that carries a tag is removed, whether by `machinator host remove` or by deleting the
-  provisioned server it was
+- **WHEN** a host that carries a tag is removed by `machinator host remove`
 - **THEN** every tag of kind `host` naming that host is deleted in the same transaction
 - **AND** a tag of kind `host` naming another host, and a tag of another kind whose target has the same id,
   are unchanged
@@ -127,11 +59,56 @@ the path named.
 - **WHEN** a request names a project and an environment id that belongs to a different project
 - **THEN** the system answers 404 rather than resolving the environment under the named project
 
-### Requirement: Every write to the hierarchy records an action event naming the actor
+### Requirement: Projects, environments and applications are read and removed, and not made
 
-The system SHALL record an `action` event naming the actor on every write to a project, an environment, an
-application or a tag, exactly as creating a check does.
+The system SHALL record the hierarchy as follows:
 
-#### Scenario: Creating an application records an action event
-- **WHEN** an application is created
-- **THEN** the system records an `action` event naming the actor who created it
+| Table | Holds |
+|---|---|
+| `projects` | id (8 hex), org_id, name, description, created_at; unique on (org_id, name) |
+| `environments` | id, org_id, project_id, name, created_at; unique on (project_id, name) |
+| `applications` | id, org_id, project_id, environment_id, name, kind, source, hosts, source_id, base_dir, watch_paths, registry_id, build_host_id, created_at, updated_at; unique on (environment_id, name) |
+| `tags` | org_id, kind, target_id, tag; primary key (org_id, kind, target_id, tag) |
+
+A **project** SHALL group work; an **environment** SHALL belong to one project; an **application** SHALL be in one
+environment, on zero or more of the organization's hosts. A **tag** SHALL be the cross-cutting view: one label on a
+project, an environment, an application or a host, whatever level the question is asked at. No door SHALL create or
+change a project, an environment or an application. Each SHALL be listed, read and removed, and what hangs under one
+goes with it; see the `monitor-only` spec for what a removal leaves alone.
+
+#### Scenario: A project is asked for
+- **WHEN** a client posts to `/api/projects`
+- **THEN** the hub answers 405 and no project exists
+
+#### Scenario: A project is removed
+- **WHEN** a project that an earlier release made is removed
+- **THEN** its environments, its applications, its tags and its grants are gone with it
+
+### Requirement: An application's kind is one of a closed set, checked in the database
+
+`applications.kind` SHALL be one of `compose`, `image`, `static`, `dockerfile` or `buildpack`, checked in the
+database.
+
+#### Scenario: The database rejects an application kind outside the closed set
+- **WHEN** a row is written to `applications` with a `kind` outside `compose`, `image`, `static`, `dockerfile` or
+  `buildpack`
+- **THEN** the database's check constraint rejects the write
+
+### Requirement: What an earlier release deployed an application from is answered as it is stored
+
+`applications.source` is a JSON object; `base_dir` and `watch_paths` say where the application is in its repository;
+`source_id`, `registry_id` and `build_host_id` name the git source, the registry and the build host it was deployed
+with. An `Application` SHALL carry all six as they are stored, for a client that reads them.
+
+#### Scenario: An application of an earlier release is read
+- **WHEN** an application that an earlier release deployed from a git source is read
+- **THEN** its `source`, `base_dir`, `watch_paths`, `source_id`, `registry_id` and `build_host_id` are those of its row
+
+### Requirement: Every removal in the hierarchy and every tag change records an action event naming the actor
+
+The system SHALL record an `action` event naming the actor when a project, an environment or an application is removed
+and when a tag is set or removed, exactly as creating a check does.
+
+#### Scenario: Removing an application records an action event
+- **WHEN** an application is removed
+- **THEN** the system records an `action` event naming the actor who removed it

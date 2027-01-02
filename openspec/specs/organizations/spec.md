@@ -241,9 +241,7 @@ refused with a plain 403 rather than shown a form it cannot use.
 
 The role that gates a write on a project's resource SHALL be the effective one: the organization role, or the
 weaker of it and the member's grant on that project when the member holds `operator` or `viewer` (see the
-`project-access` spec). Creating a project, managing project access and writing a variable at the organization
-scope SHALL need `owner` or `admin`, and so SHALL adding or deleting a git source, an image registry or a storage
-target, since each is an input every project's deploys may read.
+`project-access` spec). Managing project access SHALL need `owner` or `admin`.
 
 #### Scenario: A viewer is refused the status pages editor's write actions
 - **WHEN** a user holding the `viewer` role attempts to create, edit or delete a status page
@@ -850,9 +848,8 @@ Creating an invitation and revoking one SHALL each record an `action` event nami
 email as the subject, and accepting one SHALL record an `action` event naming the person who accepted.
 
 There SHALL be no API route and no MCP tool that creates, lists or revokes an invitation, and `Service` SHALL
-refuse all three to a token whatever its scopes. An invitation makes a person a member, and a member may do what
-`Service` refuses every token: approve a runbook run, open a terminal, reset a second factor. A token that could
-invite would be one mailbox away from all three.
+refuse all three to a token whatever its scopes. An invitation makes a person a member, and an owner may do what
+`Service` refuses every token: reset a second factor. A token that could invite would be one mailbox away from it.
 
 #### Scenario: An admin invites an operator
 - **WHEN** a member holding `admin` submits the invitation form with an email and the role `operator`

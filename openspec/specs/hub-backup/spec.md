@@ -105,8 +105,8 @@ where the prefix is `MACHINATOR_HUB_BACKUP_PREFIX` and the version is that of th
 `_`. The stamp is the time the run started. Under Compose the binary on the host may be older than the hub's
 image; the release that wrote the schema is then the `MACHINATOR_VERSION` of the `.env` uploaded beside the
 dump, and the README says so. The storage is
-described by the `MACHINATOR_HUB_BACKUP_S3_*` settings and is no organization's storage target: the dump holds
-every organization's rows, and a storage target belongs to one.
+described by the `MACHINATOR_HUB_BACKUP_S3_*` settings and belongs to no organization: the dump holds
+every organization's rows.
 
 On success the command SHALL print one line on standard output,
 `hub backup: <key> (<size> bytes) uploaded`, and SHALL print neither a credential nor the passphrase anywhere.
@@ -193,7 +193,7 @@ The README SHALL carry the restore for both sources as commands an operator type
 that a dump whose key names a version older than the previous release is restored by starting that older
 release on it first; the `openssl` command that decrypts a dump without machinator; and that a database
 restored without its secrets file leaves a hub that refuses to start while the database holds variables and
-no `MACHINATOR_SECRETS_KEY` is set, as the `variables` spec already has it.
+no `MACHINATOR_SECRETS_KEY` is set, as the `security` spec has it.
 
 #### Scenario: The newest dump is restored into an empty database
 
@@ -326,10 +326,10 @@ this.
 
 ### Requirement: A dump can be written to a bucket with object lock
 
-Every object the hub's backup uploads SHALL carry `Content-MD5` (`databases` spec), so a bucket with object lock
-accepts it. Pruning SHALL stay a DELETE that names no version: on such a bucket, which is versioned, it hides the
-object and removes no locked version, and the README SHALL say that expiring old versions is the bucket's own
-lifecycle rule.
+Every object the hub's backup uploads SHALL carry `Content-MD5`, the base64 of the body's MD5, so a bucket with
+object lock accepts it. Pruning SHALL stay a DELETE that names no version: on such a bucket, which is versioned,
+it hides the object and removes no locked version, and the README SHALL say that expiring old versions is the
+bucket's own lifecycle rule.
 
 #### Scenario: A backup to a locked bucket
 
