@@ -3,11 +3,9 @@
 ## Purpose
 
 `machinator` — also invoked as `mach`, a symlink `make install` and the installer create, with usage and messages
-following whichever name was invoked — is the operator's and the tenant's tool for the fleet's configuration. Most
-subcommands open the database directly, so they work whether or not a hub is running; a smaller set drives a
-running hub's command channel over `--hub`/`--token` exactly as the API and MCP do, because the work they queue —
-a deploy, a cleanup run, a proxy or tunnel change — has no direct-to-database shortcut. It is also the self-update
-mechanism for both the hub and its agents.
+following whichever name was invoked — is the operator's and the tenant's tool for what the hub keeps. Most
+subcommands open the database directly, so they work whether or not a hub is running; `remote` talks to a running
+hub over `--hub`/`--token` exactly as the API and MCP do. It is also the self-update mechanism for the hub.
 
 ## Requirements
 
@@ -239,286 +237,12 @@ while the variable is unset SHALL show the flag's built-in default.
 - **WHEN** `machinator hub -h` runs with no variable set
 - **THEN** it shows the default listen address
 
-### Requirement: Self-update commands
-
-`machinator host update <host> --version v --hub <url> --token <t>` and `machinator fleet update --version v --hub
-<url> --token <t> [--org <name>]` SHALL reach a running hub over its own API with an API token, `act` scope
-required, rather than the database — the command they issue only ever exists in that hub's in-memory queue for the
-host it is polling. `fleet update` SHALL read every online host from `GET /api/hosts`, queue an update five at a
-time, and wait for each host to report the new version (up to two minutes) before starting the next batch; `--org`
-SHALL be accepted only for the printed header, since the token already names the one organization it acts in.
-`machinator hub update [--version v] [--github-token <t>] [--releases-repo <owner/repo>]` SHALL download, verify
-and swap the hub's own binary the same way an agent's `self_update` does, then print the `systemctl restart
-machinator-hub` command an operator or a deploy pipeline still has to run — this command SHALL NOT touch systemd
-itself. Run inside a container (detected by `/.dockerenv` or `MACHINATOR_IN_CONTAINER=1`), it SHALL instead print
-the `docker compose pull && docker compose up -d` command to run and exit 0 without downloading anything.
-
-#### Scenario: `fleet update` batches hosts five at a time
-- **WHEN** `machinator fleet update --version v` is run against a hub with more than five online hosts
-- **THEN** an update is queued for five hosts at a time
-- **AND** the command waits up to two minutes per batch for each host to report the new version before queuing
-  the next batch
-
-#### Scenario: `hub update` inside a container prints compose commands instead of updating
-- **WHEN** `machinator hub update` is run in a process where `/.dockerenv` exists or
-  `MACHINATOR_IN_CONTAINER=1`
-- **THEN** the command prints `docker compose pull && docker compose up -d` and exits 0
-- **AND** it downloads nothing
-
-#### Scenario: `hub update` never restarts systemd itself
-- **WHEN** `machinator hub update` finishes downloading, verifying and swapping the binary outside a container
-- **THEN** it prints the `systemctl restart machinator-hub` command for the operator to run
-- **AND** it does not run that command itself
-
-### Requirement: Docker cleanup scheduling
-
-`machinator cleanup add --host <host> --kinds images,volumes --every 24h [--when-disk-over 85]` SHALL schedule
-Docker cleanup on a host; `cleanup list [--host <host>]`, `cleanup remove <id> [--host <host>]` and `cleanup run
---host <host> --kinds images,volumes` (runs now, printing the bytes reclaimed) SHALL manage and drive it.
-`cleanup` SHALL be a tenant's tool, not the operator's: it SHALL talk to a running hub over
-`--hub`/`MACHINATOR_HUB_URL` and `--token`/`MACHINATOR_API_TOKEN` — an API token, `act` scope for add, remove and
-run — the way the API and MCP do, rather than opening the database, because running a schedule now needs a live
-agent on the other end of the broker. `cleanup remove` and a `cleanup list` with no `--host` SHALL search every
-host the token can see for the schedule or the schedules asked for.
-
-#### Scenario: `cleanup run` prints bytes reclaimed
-- **WHEN** `machinator cleanup run --host <host> --kinds images,volumes` is run
-- **THEN** the cleanup runs immediately on that host
-- **AND** the command prints the number of bytes reclaimed
-
-#### Scenario: `cleanup remove` searches every host the token can see
-- **WHEN** `machinator cleanup remove <id>` is run with no `--host`
-- **THEN** every host the token can see is searched for that schedule
-
-### Requirement: The `remote` command family
-
-`machinator remote <command> --hub URL --token TOKEN` SHALL generalise `cleanup`'s own client to the rest of the
-API's read side and the three actions that change a host: `remote hosts`, `remote host <name>`, `remote events
-[--since]`, `remote overview` (the fleet summary), `remote restart <host> <unit|container>` (a unit when the
-target ends in a systemd suffix such as `.service` or `--unit` is given, a container otherwise), `remote logs
-<host> <unit|container> [--since]`, `remote deploy <app> --project --env`, `remote deployments <app> --project
---env`, `remote stacks <host>` (the host's compose stacks — project, owner, state, services — then its cleanup
-schedules or `no cleanup schedules`; `--json` prints `GET /api/hosts/{host}/stacks`'s body unchanged), and
-`remote openapi`, which SHALL print the OpenAPI document behind the read door, not unauthenticated,
-and SHALL take `--hub` and `--token` like every other subcommand — see the `api` spec. Every subcommand SHALL
-print a table;
-`--json` SHALL print the response body exactly as the hub sent it, still failing the process when the hub reports
-a failed command, the same as the table output already does. `--timeout` SHALL override how long a subcommand
-waits for the hub, in seconds, past its own default of the hub's 30-second command timeout plus a margin.
-
-#### Scenario: `remote restart` picks a unit or a container by name shape
-- **WHEN** `machinator remote restart <host> <target>` is run and `<target>` ends in a systemd suffix such as
-  `.service`, or `--unit` is given
-- **THEN** the restart targets a unit
-- **AND** otherwise it targets a container
-
-#### Scenario: `--json` still fails the process on a failed command
-- **WHEN** `machinator remote restart <host> <unit>` is run with `--json` and the hub reports a failed command
-- **THEN** the response body is printed exactly as the hub sent it
-- **AND** the process still fails, the same as the table output would
-
-#### Scenario: `remote openapi` requires the same authentication as every other subcommand
-- **WHEN** `machinator remote openapi --hub URL --token TOKEN` is run
-- **THEN** the document is returned only because the token authenticates the read door
-
-### Requirement: Database and storage management
-
-`mach db add|list|show|remove|destroy|backup|backups|verify|restore|schedule` SHALL manage databases, of the four
-engines `postgresql`, `mysql`, `mariadb` and `redis`, and `mach storage
-add|list|remove` the S3-compatible targets their backups go to. Like `cleanup`, both SHALL share `remote`'s own
-client — `withRemoteClient`, `--hub`/`MACHINATOR_HUB_URL`,
-`--token`/`MACHINATOR_API_TOKEN` and `--timeout` — rather than opening the database, because a backup needs a
-live agent on the other end of the broker. `db add` SHALL print the connection URL once and `db show --reveal`
-SHALL be the only way to see it again. `storage add` SHALL take the secret access key from
-`--secret-access-key` or `MACHINATOR_STORAGE_SECRET_KEY`, so it need not be in shell history.
-
-`db remove` deletes the hub's record only; `db destroy NAME --project P --env E` has the hub take the container and
-the volume off the host and then the record, cannot be undone, and leaves the bucket's objects (the `databases` spec).
-
-#### Scenario: A database's connection URL is printed once
-- **WHEN** `mach db add` creates a database
-- **THEN** the connection URL is printed once
-- **AND** `mach db show --reveal` is the only later command that shows it again
-
-#### Scenario: A storage secret key need not be typed on the command line
-- **WHEN** `mach storage add` is run with `MACHINATOR_STORAGE_SECRET_KEY` set in the environment
-- **THEN** the secret access key is read from the environment rather than requiring `--secret-access-key`
-
-### Requirement: Project, environment, application and tag hierarchy
-
-`machinator project add|list|remove`, `env add|list|remove --project`, `app add|list|set|remove|deploy|rollback|
-deployments|hook` and `tag add|remove|list` SHALL manage the hierarchy. `app add --project P --env E --kind
-compose|image|static|dockerfile|buildpack --source-url U --source-ref R --source-path P --hosts h1,h2` SHALL take
-host names or ids and store ids.
-
-#### Scenario: `app add` accepts host names and stores ids
-- **WHEN** `app add` is run with `--hosts h1,h2` naming hosts by name
-- **THEN** the application is stored with those hosts' ids, not their names
-
-### Requirement: Variable and secrets management
-
-`var set|list|unset|import`, `secrets rotate` and `secrets status` SHALL manage variables and the key they are
-sealed under. `var list` SHALL show a secret as `<secret>`, like everything else that reads one. The variable
-commands, `app hook`, `source add` and `registry add` SHALL need a secrets key: `--secrets-key`
-(`MACHINATOR_SECRETS_KEY`) or `--secrets-key-file` (`MACHINATOR_SECRETS_KEY_FILE`), and against a hub in wrapped
-mode the file (`security` spec). `source list`, `show` and `remove`, `registry list` and `remove` and `secrets
-status` SHALL NOT need one, because none of them opens a ciphertext.
-
-`secrets rotate --new-key <base64>` SHALL rotate a hub in direct mode and `secrets rotate` alone a hub in wrapped
-mode, each refused in the other mode with the text the `variables` spec gives. `secrets status` SHALL print what
-the `security` spec says and no key.
-
-#### Scenario: `var list` never shows a secret's value
-- **WHEN** `machinator var list` is run and one of the variables is a secret
-- **THEN** that variable's value is shown as `<secret>`
-
-#### Scenario: Commands that open no ciphertext need no secrets key
-- **WHEN** `machinator source list`, `source show`, `source remove`, `registry list`, `registry remove` or
-  `secrets status` is run
-- **THEN** the command succeeds with no `--secrets-key`, `--secrets-key-file` or their variables given
-
-#### Scenario: A variable is set with the key in a file
-- **WHEN** `machinator var set NAME=value --secrets-key-file <path>` is run with `MACHINATOR_SECRETS_KEY` unset
-- **THEN** the variable is stored sealed and `var list` shows it
-
-#### Scenario: A variable command on a wrapped hub without the file
-- **WHEN** `machinator var set NAME=value --secrets-key <base64>` is run against a hub in wrapped mode
-- **THEN** it exits non-zero with `this hub keeps its data keys in the database; it needs --secrets-key-file
-  (MACHINATOR_SECRETS_KEY_FILE)`
-
-### Requirement: Application source and build configuration
-
-`app add` and `app set` SHALL also take `--source` (a git source by id or name), `--base-dir` and `--watch` (a
-comma-separated list of repository paths), and the build flags: `--dockerfile`, `--context`, `--build-dir` and
-`--builder`, which are keys of the source object, and `--registry` and `--build-host`, which name rows. A build
-host with no registry SHALL be refused here exactly as it is in `Service`.
-
-#### Scenario: A build host with no registry is refused
-- **WHEN** `app set --build-host <host>` is given for a build host that has no registry configured
-- **THEN** the command is refused the same way `Service` would refuse it
-
-### Requirement: Partial updates via `app set`
-
-`app set` SHALL be a partial update, unlike `PUT /api/…/applications/{app}`, which is a replacement: the CLI SHALL
-read the row and apply only the flags that were actually given, using `flag.FlagSet.Visit`, so that changing one
-field cannot silently clear the rest. `--source ""` and `--watch ""` SHALL clear theirs.
-
-#### Scenario: Changing one field leaves the rest untouched
-- **WHEN** `app set` is run with only one flag given
-- **THEN** only that field changes
-- **AND** every other field on the application keeps its previous value
-
-#### Scenario: An empty value clears a field
-- **WHEN** `app set --source ""` or `app set --watch ""` is run
-- **THEN** that field is cleared
-
-### Requirement: Git source management
-
-`machinator source add NAME --kind deploy-key|github-app` SHALL create a git source: a deploy key, whose public
-line is printed once and readable again with `source show`, or a GitHub App from `--app-id`, `--installation-id`,
-`--private-key <PEM file>` and `--webhook-secret`, whose webhook path is printed and whose key and secret are
-never printed at all. `source list`, `source show NAME` and `source remove NAME` SHALL manage them, and add, show
-and remove SHALL each write an `action` event naming `cli`.
-
-#### Scenario: A deploy key's public line is readable again
-- **WHEN** `machinator source add NAME --kind deploy-key` creates a deploy key
-- **THEN** its public line is printed once at creation
-- **AND** `machinator source show NAME` prints it again later
-
-#### Scenario: Showing a git source writes an action event
-- **WHEN** `machinator source show NAME` is run
-- **THEN** an `action` event is written naming `cli`, the same as `source add` and `source remove` write
-
-#### Scenario: A GitHub App's private key and webhook secret are never printed
-- **WHEN** `machinator source add NAME --kind github-app --private-key <PEM file> --webhook-secret <s>` creates a
-  source
-- **THEN** the webhook path is printed
-- **AND** the private key and the webhook secret are never printed, at creation or later
-
-### Requirement: Registry credential management
-
-`machinator registry add NAME --server S --username U --password P` SHALL store a registry credential and SHALL
-need a secrets key, `--secrets-key` or `--secrets-key-file` (`security` spec), the same key a git source does.
-`registry list` and `registry
-remove NAME` SHALL manage them and SHALL need neither, because neither opens a ciphertext. There SHALL be no
-`registry show`: a deploy key has a public half worth printing again and a registry has nothing of the kind — the
-server and the username are already in the listing, and the password is shown to nobody after it is set.
-
-#### Scenario: There is no way to read a registry's password back
-- **WHEN** an operator looks for a `registry show` command
-- **THEN** no such command exists
-- **AND** the password is never shown again after `registry add` sets it
-
-### Requirement: Domain and proxy management
-
-`app domain add|list|remove`, `host proxy enable|disable` and `host wildcard` SHALL talk to a running hub over
-`--hub`/`MACHINATOR_HUB_URL` and `--token`/`MACHINATOR_API_TOKEN` rather than opening the database, because
-setting a domain or turning the proxy on sends the host a command through the hub's own broker.
-`app domain add DOMAIN --project P --env E --app A --host H [--service S] [--port N] [--primary] [--redirect-to D]
-[--no-tls]` SHALL add a domain; `host proxy enable HOST [--email you@example.com]` SHALL turn the proxy on.
-`host wildcard HOST <DOMAIN|->` SHALL set, or with `-` clear, the domain whose DNS wildcard that host answers
-instant addresses under, printing what it was set to or that it was cleared.
-
-#### Scenario: Setting a host's wildcard domain
-- **WHEN** `machinator host wildcard HOST example.com` is run
-- **THEN** the wildcard domain is set to `example.com` and printed
-
-#### Scenario: Clearing a host's wildcard domain
-- **WHEN** `machinator host wildcard HOST -` is run
-- **THEN** the wildcard domain is cleared
-- **AND** the command prints that it was cleared
-
-### Requirement: Tunnel credential and host tunnel management
-
-`machinator tunnel credential add --provider cloudflare --name <n> --account-id <a> --zone-id <z> --token <t>`,
-`credential list` and `credential remove <credential>` SHALL manage the accounts hosts with no public address are
-reached through, never showing a token after it is set; `add` SHALL need a secrets key, `--secrets-key` or
-`--secrets-key-file` (`security` spec), the same key a cloud credential does. `--provider relay` SHALL be refused: a
-relay's
-keypair is generated by attaching it, and there is nothing for a person to type. `host tunnel attach HOST
---credential C`, `host tunnel attach HOST --relay R` and `host tunnel detach HOST` SHALL talk to a running hub
-over `--hub` and `--token`, because attaching reaches a provider and sends the host a command — see the `tunnels`
-spec.
-
-#### Scenario: A relay credential cannot be added by hand
-- **WHEN** `machinator tunnel credential add --provider relay` is run
-- **THEN** the command is refused, because a relay's keypair only comes from attaching it
-
-#### Scenario: A tunnel credential's token is never shown again
-- **WHEN** `machinator tunnel credential add --provider cloudflare` creates a credential
-- **THEN** no later command shows its token again
-
-### Requirement: Deployment and rollback commands
-
-`app deploy APP --project P --env E [--ref REF]` and `app rollback APP --project P --env E [--to ID]` SHALL write
-the queued deployment rows and the action event that names `cli` as the actor, and print them. `--ref` SHALL be
-the branch, tag or commit that overrides the application's own for that one deploy, recorded on the row so the
-hub that picks it up deploys what was asked for; the running hub SHALL dispatch them within five seconds, because
-the command channel is the hub's and not the CLI's. `app deployments` SHALL show the history and `app hook` SHALL
-print the webhook secret once. A database with no hub running SHALL hold the rows until one is. These SHALL be the
-one place the CLI queues work for a hub to act on, rather than only changing what a hub later reads.
-
-#### Scenario: A deploy overriding the application's ref
-- **WHEN** `app deploy APP --project P --env E --ref REF` is run
-- **THEN** the deployment row records `REF` as the override for that one deploy
-
-#### Scenario: A deploy queued with no hub running is held until one starts
-- **WHEN** `app deploy` writes a queued deployment row while no hub process is running against the database
-- **THEN** the row is held
-- **AND** the running hub that starts later dispatches it within five seconds of picking it up
-
-#### Scenario: Deploy and rollback queue active work, unlike every other row this CLI writes
-- **WHEN** `app deploy` or `app rollback` writes a queued deployment row
-- **THEN** a running hub actively claims and dispatches it within five seconds
-- **AND** this differs from every other row the project-hierarchy commands write, which a hub only reads later when
-  something else asks for it
-
 ### Requirement: Organization scoping of the project hierarchy commands
 
-Unlike `host list` and `token list`, the project, environment, application, tag, variable, source, registry,
-domain, tunnel and deploy commands SHALL all act inside one organization rather than across the hub — a project
-only means anything inside one — with `--org` following the same rule as the operator's commands. `secrets
-rotate` SHALL be the exception, because it re-encrypts the whole hub.
+Unlike `host list` and `token list`, the project, environment, application and tag commands SHALL all act inside
+one organization rather than across the hub — a project only means anything inside one — with `--org` following
+the same rule as the operator's commands. `secrets rotate` SHALL be the exception, because it re-encrypts the
+whole hub.
 
 #### Scenario: Project-hierarchy commands act inside one organization
 - **WHEN** `machinator app list --org <org>` is run
@@ -527,69 +251,6 @@ rotate` SHALL be the exception, because it re-encrypts the whole hub.
 #### Scenario: `secrets rotate` re-encrypts the whole hub, not one organization
 - **WHEN** `machinator secrets rotate --new-key` is run
 - **THEN** it re-encrypts every organization's secrets, unlike every other command in this family
-
-### Requirement: Runbook management and human approval
-
-`machinator runbook add --file <runbook.json> --org <org>` SHALL write down a plan — the file is one JSON object,
-`{name, description, steps}` — and `runbook list`, `runbook show <runbook>`, `runbook remove <runbook>` and
-`runbook run <runbook>` SHALL manage and start one; `runbook runs [--runbook <runbook>]` SHALL be the history.
-`add` and `remove` SHALL write the same `action` event `Service` would, since no hub is in this process to write
-it for them. `runbook approve <run>` and `runbook reject <run>` SHALL be the person's door an API token has no
-equivalent of: they SHALL name the local user (`--user`, defaulting to the account running the command), write
-the `action` event that records who decided, and leave the run for the hub that owns the command channel to claim
-within five seconds — the same shape `app deploy` takes. See the `ai-operations` spec.
-
-#### Scenario: An approval names the deciding user
-- **WHEN** `machinator runbook approve <run>` is run with no `--user`
-- **THEN** the action event records the account running the command as the decider
-
-#### Scenario: An approved run is claimed by the hub within five seconds
-- **WHEN** `machinator runbook approve <run>` records an approval
-- **THEN** the hub that owns the command channel claims the run within five seconds
-
-### Requirement: Cloud credential and server provisioning commands
-
-`machinator cloud credential add --provider hetzner|digitalocean --name <n> --token <t>`, `credential list` and
-`credential remove <credential>` SHALL manage provider accounts, never showing a token after it is set;
-`credential`, `server add`, `server remove` and `options` SHALL need a secrets key, `--secrets-key` or
-`--secrets-key-file` (`security` spec), the same key variables use, since each reads a credential's token. `machinator
-cloud
-server add --credential <c> --name <n> --region <r> --size <s> --image <i> --public-url <url> [--installer-url
-<url>] [--github-token <t>] [--project <p>] [--env <e>]` SHALL provision a server the same way
-`Service.ProvisionServer` does — the placement resolved first, the host created, the provider asked, the row
-stored — directly against the database, so it works whether or not the hub is running; `server list` and
-`server remove <server>` SHALL manage those, `remove` deleting the server at its provider too. `machinator cloud
-options --credential <c>` SHALL list the regions, sizes and images that credential's own provider accepts. See
-the `cloud-provisioning` spec.
-
-`--project` and `--env` SHALL each take an id or a name. `--env` without `--project` SHALL be refused as a usage
-error saying `--env needs --project`, and a project the organization does not hold, or an environment that is
-not in that project, SHALL be refused naming it, before a host is created. `server list` SHALL print a
-`PLACEMENT` column as its last column, after `ID`, so no column a script already reads moves:
-`<project name>/<environment name>`, the project's name alone where there is no environment, and `-` where the
-server has none. There SHALL be no `server reboot` command — see the
-`cloud-provisioning` spec.
-
-#### Scenario: `cloud server add` works with no hub running
-- **WHEN** `machinator cloud server add --credential <c> --name <n> --region <r> --size <s> --image <i>
-  --public-url <url>` is run against a database with no hub process attached
-- **THEN** the host is created, the provider is asked to create the server, and the row is stored
-
-#### Scenario: `cloud server remove` deletes the server at its provider
-- **WHEN** `machinator cloud server remove <server>` is run
-- **THEN** the server is deleted at its provider and the machinator host it reported as is removed
-- **AND** the server row is kept, marked `deleted`, as the `cloud-provisioning` spec states for every
-  deleted server
-
-#### Scenario: `cloud server add` places a server
-- **WHEN** `machinator cloud server add` is run with `--project shop --env production` and the rest of its
-  required flags
-- **THEN** the stored row carries the ids of `shop` and of its `production` environment
-- **AND** `machinator cloud server list` prints `shop/production` in that server's `PLACEMENT` column
-
-#### Scenario: `--env` without `--project` is a usage error
-- **WHEN** `machinator cloud server add` is run with `--env production` and no `--project`
-- **THEN** it exits with a usage error saying `--env needs --project`, and no host is created
 
 ### Requirement: The platform operator resets a second factor from the hub's own host
 
@@ -640,48 +301,6 @@ through `machinator remote`. `snooze list` SHALL print each snooze's held alerts
 #### Scenario: Snooze a host for planned work
 - **WHEN** `machinator snooze add --level host --host web-2 --for 1h --reason upgrade --org acme` is run
 - **THEN** the snooze is stored and printed with its id and `until`
-
-### Requirement: Preview management `machinator app preview list [PROJECT]`, `app preview settings PROJECT ENV APP
-[--enable|--disable] [--host H] [--max N] [--max-age-days N] [--cpus F] [--memory BYTES]`, `app preview add PROJECT
-ENV APP (--pr N | --branch B --label L)` and `app preview remove ID` SHALL read and change the previews of an
-application, behave as the `preview-deployments` spec says, and be listed in the usage text of `app`. `--enable` SHALL
-need `--host`. A refusal the `preview-deployments` spec words, such as `the preview host needs a wildcard domain and
-its proxy on`, SHALL be printed as that sentence and exit non-zero with nothing written. #### Scenario: Previews are
-listed - **WHEN** `machinator app preview list` is run against an organization with no previews - **THEN** it prints
-`no previews` and exits zero #### Scenario: Previews are enabled on a host that cannot serve them - **WHEN**
-`machinator app preview settings P E A --enable --host H` names a host with no wildcard domain or with its proxy off -
-**THEN** it prints `the preview host needs a wildcard domain and its proxy on` and exits non-zero ### Requirement: Hub
-backup commands
-
-`machinator hub backup`, `machinator hub restore [--key <object key>] [--file <base name>]` and
-`machinator hub restore-drill` SHALL be management commands run on the hub's own host, dispatched before the
-hub's own flags as `hub update` is, and listed in the usage text. They SHALL behave as the `hub-backup` spec
-says and read the settings the `configuration` spec lists. None SHALL open the store, start a listener, or
-reach a running hub; each works with the hub stopped.
-
-They are the platform operator's commands on the hub's own host, with no token and no organization: none
-changes a host through the hub or the hub's configuration, so none carries a scope or writes an `action`
-event, as `hub update` does not. No route and no MCP tool SHALL run a hub backup, a restore or a drill: a token
-belongs to one organization and the dump holds every organization's rows.
-
-`hub restore` SHALL write the dump to its standard output and everything else to standard error. Each command
-SHALL exit zero on success and non-zero otherwise, and an argument it does not know SHALL be refused.
-
-#### Scenario: The commands are listed
-
-- **WHEN** `machinator help` is run
-- **THEN** its output names `hub backup`, `hub restore` and `hub restore-drill`
-
-#### Scenario: A backup runs with the hub stopped
-
-- **WHEN** `machinator hub backup` runs on a host whose hub is stopped and whose PostgreSQL is up
-- **THEN** the dump is taken and uploaded
-
-#### Scenario: Restore keeps its streams apart
-
-- **WHEN** `machinator hub restore` runs without `--key`
-- **THEN** standard output carries the dump's bytes and nothing else
-- **AND** standard error carries the key that was taken
 
 ### Requirement: host add --check says whether a host can be added, and adds nothing
 
@@ -734,3 +353,110 @@ it SHALL exit 2 with `docker-proxy needs one unix socket from systemd`.
 #### Scenario: An argument it does not take
 - **WHEN** `machinator docker-proxy --listen 127.0.0.1:2375` is run
 - **THEN** it exits with a usage error and listens on nothing
+
+### Requirement: hub update replaces the hub's own binary
+
+`machinator hub update [--version v] [--github-token <t>] [--releases-repo <owner/repo>]` SHALL download, verify
+and swap the hub's own binary, then print the `systemctl restart
+machinator-hub` command an operator or a deploy pipeline still has to run — this command SHALL NOT touch systemd
+itself. Run inside a container (detected by `/.dockerenv` or `MACHINATOR_IN_CONTAINER=1`), it SHALL instead print
+the `docker compose pull && docker compose up -d` command to run and exit 0 without downloading anything.
+
+#### Scenario: `hub update` inside a container prints compose commands instead of updating
+- **WHEN** `machinator hub update` is run in a process where `/.dockerenv` exists or
+  `MACHINATOR_IN_CONTAINER=1`
+- **THEN** the command prints `docker compose pull && docker compose up -d` and exits 0
+- **AND** it downloads nothing
+
+#### Scenario: `hub update` never restarts systemd itself
+- **WHEN** `machinator hub update` finishes downloading, verifying and swapping the binary outside a container
+- **THEN** it prints the `systemctl restart machinator-hub` command for the operator to run
+- **AND** it does not run that command itself
+
+### Requirement: The `remote` command family reads a hub and keeps its snoozes
+
+`machinator remote <command> --hub URL --token TOKEN` SHALL cover the API's read side and its snoozes:
+`remote hosts`, `remote host <name>`, `remote events [--since]`, `remote overview` (the fleet summary), `remote logs
+<host> <unit|container> [--since]` (a unit when the target ends in a systemd suffix such as `.service` or `--unit` is
+given, a container otherwise), `remote stacks <host>` (the host's compose stacks — project, owner, state, services;
+`--json` prints `GET /api/hosts/{host}/stacks`'s body unchanged), `remote snooze list|add|remove`, and
+`remote openapi`, which SHALL print the OpenAPI document behind the read door, not unauthenticated,
+and SHALL take `--hub` and `--token` like every other subcommand — see the `api` spec. Every subcommand but
+`remote openapi` SHALL print a table;
+`--json` SHALL print the response body exactly as the hub sent it, still failing the process when the hub reports
+a failed command, the same as the table output already does. `--timeout` SHALL override how long a subcommand
+waits for the hub, in seconds, past its own default of the hub's 30-second command timeout plus a margin.
+
+#### Scenario: `remote logs` picks a unit or a container by name shape
+- **WHEN** `machinator remote logs <host> <target>` is run and `<target>` ends in a systemd suffix such as
+  `.service`, or `--unit` is given
+- **THEN** the unit's log is read
+- **AND** otherwise the container's is
+
+#### Scenario: `--json` still fails the process on a failed command
+- **WHEN** `machinator remote logs <host> <unit>` is run with `--json` and the hub reports a failed command
+- **THEN** the response body is printed exactly as the hub sent it
+- **AND** the process still fails, the same as the table output would
+
+#### Scenario: `remote openapi` requires the same authentication as every other subcommand
+- **WHEN** `machinator remote openapi --hub URL --token TOKEN` is run
+- **THEN** the document is returned only because the token authenticates the read door
+
+### Requirement: Project, environment, application and tag commands list and remove
+
+`machinator project list|remove`, `env list|remove --project`, `app list [--project P] [--env E] [--host H]`, `app
+remove APP --project P --env E` and `tag add|remove|list` SHALL read and trim the hierarchy an earlier release
+stored. A removal SHALL remove the hub's rows alone and SHALL say so in the line it prints, which ends with
+`its containers, DNS records and tunnels stay as they are`.
+
+#### Scenario: An application is removed
+- **WHEN** `machinator app remove storefront --project shop --env production` is run
+- **THEN** it prints `removed storefront from the hub; its containers, DNS records and tunnels stay as they are`
+- **AND** no command is queued for any host
+
+### Requirement: Secrets key commands
+
+`secrets rotate` and `secrets status` SHALL manage the key that stored values are sealed under. `secrets rotate` SHALL
+need it: `--secrets-key` (`MACHINATOR_SECRETS_KEY`) or `--secrets-key-file` (`MACHINATOR_SECRETS_KEY_FILE`), and
+against a hub in wrapped mode the file (`security` spec). `secrets status` SHALL NOT need one, because it opens no
+ciphertext.
+
+`secrets rotate --new-key <base64>` SHALL rotate a hub in direct mode and `secrets rotate` alone a hub in wrapped
+mode, each refused in the other mode with the text the `security` spec gives. `secrets status` SHALL print what
+the `security` spec says and no key.
+
+#### Scenario: `secrets status` needs no secrets key
+- **WHEN** `machinator secrets status` is run with no `--secrets-key`, `--secrets-key-file` or their variables given
+- **THEN** the command succeeds
+
+### Requirement: Hub backup commands
+
+`machinator hub backup`, `machinator hub restore [--key <object key>] [--file <base name>]` and
+`machinator hub restore-drill` SHALL be management commands run on the hub's own host, dispatched before the
+hub's own flags as `hub update` is, and listed in the usage text. They SHALL behave as the `hub-backup` spec
+says and read the settings the `configuration` spec lists. None SHALL open the store, start a listener, or
+reach a running hub; each works with the hub stopped.
+
+They are the platform operator's commands on the hub's own host, with no token and no organization: none
+changes a host through the hub or the hub's configuration, so none carries a scope or writes an `action`
+event, as `hub update` does not. No route and no MCP tool SHALL run a hub backup, a restore or a drill: a token
+belongs to one organization and the dump holds every organization's rows.
+
+`hub restore` SHALL write the dump to its standard output and everything else to standard error. Each command
+SHALL exit zero on success and non-zero otherwise, and an argument it does not know SHALL be refused.
+
+#### Scenario: The commands are listed
+
+- **WHEN** `machinator help` is run
+- **THEN** its output names `hub backup`, `hub restore` and `hub restore-drill`
+
+#### Scenario: A backup runs with the hub stopped
+
+- **WHEN** `machinator hub backup` runs on a host whose hub is stopped and whose PostgreSQL is up
+- **THEN** the dump is taken and uploaded
+
+#### Scenario: Restore keeps its streams apart
+
+- **WHEN** `machinator hub restore` runs without `--key`
+- **THEN** standard output carries the dump's bytes and nothing else
+- **AND** standard error carries the key that was taken

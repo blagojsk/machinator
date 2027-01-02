@@ -3,6 +3,9 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -555,18 +558,6 @@ func TestFleetPage(t *testing.T) {
 
 func TestHostPage(t *testing.T) {
 	f := newFixture(t)
-
-	principal := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "seed"}, Reach: model.ReachAll()}
-	host, err := f.svc.ResolveHost(context.Background(), principal, f.hostName)
-	if err != nil {
-		t.Fatalf("ResolveHost: %v", err)
-	}
-	if _, err := f.org.AddCleanupSchedule(context.Background(), model.CleanupSchedule{
-		HostID: host.ID, Kinds: []model.PruneKind{model.PruneImages, model.PruneVolumes}, EveryHours: 24, WhenDiskOver: 85, Enabled: true,
-	}); err != nil {
-		t.Fatalf("AddCleanupSchedule: %v", err)
-	}
-
 	rec := f.get(t, "/hosts/"+f.hostName, f.signIn(t, f.owner))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /hosts/%s = %d, want %d; body: %s", f.hostName, rec.Code, http.StatusOK, rec.Body)
@@ -600,12 +591,6 @@ func TestHostPage(t *testing.T) {
 	}
 	if !strings.Contains(body, "443") {
 		t.Errorf("host page does not mention the listener's port")
-	}
-	if !strings.Contains(body, "images, volumes") {
-		t.Errorf("host page does not list the cleanup schedule's kinds: %s", body)
-	}
-	if !strings.Contains(body, "85%") {
-		t.Errorf("host page does not show the cleanup schedule's disk threshold: %s", body)
 	}
 }
 
@@ -1441,8 +1426,7 @@ func TestEventsPageListsActiveSnoozes(t *testing.T) {
 }
 
 // TestHostPageStacks reads a host whose compose project is partly down: the stack, its state and its services sit
-// above the Containers heading, a cleanup schedule is named beside them, the discovered row carries the state, and
-// the page offers no stack verb.
+// above the Containers heading, the discovered row carries the state, and the page offers no stack verb.
 func TestHostPageStacks(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -1476,25 +1460,11 @@ func TestHostPageStacks(t *testing.T) {
 				t.Errorf("stacks section does not contain %q: %s", want, section)
 			}
 		}
-		if strings.Contains(section, "<form") || strings.Contains(section, "cleanup schedule") {
-			t.Errorf("stacks section offers a form or names a schedule that does not exist: %s", section)
+		if strings.Contains(section, "<form") {
+			t.Errorf("stacks section offers a form: %s", section)
 		}
 		if !strings.Contains(body[:stacks], `<td>partial`) && !strings.Contains(body[:stacks], `warn">partial`) {
 			t.Errorf("the discovered application row does not carry the stack's state")
-		}
-	})
-	t.Run("a cleanup schedule is named in the section", func(t *testing.T) {
-		if _, err := f.org.AddCleanupSchedule(ctx, model.CleanupSchedule{
-			HostID: host.ID, Kinds: []model.PruneKind{model.PruneContainers}, EveryHours: 24, Enabled: true,
-		}); err != nil {
-			t.Fatalf("AddCleanupSchedule: %v", err)
-		}
-		body := f.get(t, "/hosts/"+f.hostName, session).Body.String()
-		stacks, containers := strings.Index(body, "<h2>Stacks</h2>"), strings.Index(body, "<h2>Containers</h2>")
-		section := body[stacks:containers]
-		if !strings.Contains(section, "1 cleanup schedule on this host (containers)") ||
-			!strings.Contains(section, `href="#cleanup-schedules"`) {
-			t.Errorf("stacks section does not name the schedule and link to it: %s", section)
 		}
 	})
 	t.Run("a host with no stacks shows the empty row", func(t *testing.T) {
@@ -1510,4 +1480,28 @@ func TestHostPageStacks(t *testing.T) {
 			t.Errorf("GET other organization's host = %d, want 404", rec.Code)
 		}
 	})
+}
+
+// TestServerError checks which errors of the service a visitor is told about, and that any other says nothing of
+// itself.
+func TestServerError(t *testing.T) {
+	s := &server{log: slog.New(slog.DiscardHandler)}
+	for _, tt := range []struct {
+		name string
+		err  error
+		code int
+		body string
+	}{
+		{"not found", fmt.Errorf("store: host: %w", store.ErrNotFound), http.StatusNotFound, "page not found\n"},
+		{"out of reach", hub.ErrForbidden, http.StatusForbidden, hub.ErrForbidden.Error() + "\n"},
+		{"anything else", errors.New("store: /var/lib/secret"), http.StatusInternalServerError, "internal error\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			s.serverError(rec, tt.err)
+			if rec.Code != tt.code || rec.Body.String() != tt.body {
+				t.Errorf("answered %d %q, want %d %q", rec.Code, rec.Body, tt.code, tt.body)
+			}
+		})
+	}
 }

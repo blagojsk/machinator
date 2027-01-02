@@ -191,7 +191,7 @@ func TestTailAcrossOrganizations(t *testing.T) {
 }
 
 // TestTailOfflineHost covers the answer a host that is not polling gets: the
-// same 503 a restart or a log fetch gets, decided before a stream is opened.
+// same 503 a log fetch gets, decided before a stream is opened.
 func TestTailOfflineHost(t *testing.T) {
 	h := newTestHub(t)
 	if err := h.org.SetHostOnline(context.Background(), h.host.ID, false); err != nil {

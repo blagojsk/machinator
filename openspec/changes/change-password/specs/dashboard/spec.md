@@ -53,23 +53,15 @@ organizations spec.
 - **WHEN** a member holding `owner` opens `/settings/security`
 - **THEN** the member list offers the second-factor reset and nothing about a member's password
 
-### Requirement: Runbook approval, a terminal and a second-factor reset have no equivalent anywhere else
+### Requirement: An invitation and a second-factor reset have no equivalent anywhere else
 
-Five writes SHALL have no equivalent over the API or MCP, because `Service` itself refuses a token all of them.
-Approving a runbook run is one: this page and `mach runbook approve` SHALL be its only doors — and the nav SHALL
-carry a badge with how many runs are waiting, since a plan nobody looks at is a plan that never runs — see the
-ai-operations spec. Opening a terminal is the second, and it SHALL have no second door at all — see the
-web-terminal spec. Resetting a member's second factor is the third: `/settings/security` and
-`machinator user reset-two-factor` SHALL be its only doors — see the organizations spec. Creating an invitation
-is the fourth: `/settings/members` and `machinator user invite` SHALL be its only doors, since an invitation makes
-a person a member and a member may do all three of the others — see the organizations spec. Changing a password
-is the fifth: `/settings/security` SHALL be its only door for the person whose password it is, and
-`machinator user reset-password` the platform operator's only door for someone else's — see the organizations
+Three writes SHALL have no equivalent over the API or MCP, because `Service` itself refuses a token all of them.
+Resetting a member's second factor is one: `/settings/security` and `machinator user reset-two-factor` SHALL be its only
+doors. Creating an invitation is the second: `/settings/members` and `machinator user invite` SHALL be its only doors,
+since an invitation makes a person a member, and an owner may reset a second factor — see the organizations spec for
+both. Changing a password is the third: `/settings/security` SHALL be its only door for the person whose password it is,
+and `machinator user reset-password` the platform operator's only door for someone else's — see the organizations
 and cli specs.
-
-#### Scenario: The nav shows how many runs are waiting
-- **WHEN** one or more runbook runs are `pending_approval`
-- **THEN** the nav carries a badge with how many are waiting
 
 #### Scenario: A token cannot reset a second factor
 - **WHEN** a token principal, whatever its scopes, asks `Service` to reset a member's second factor

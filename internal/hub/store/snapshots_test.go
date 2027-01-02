@@ -206,9 +206,7 @@ func TestReplaceContainers(t *testing.T) {
 
 // TestReplaceContainersLabels checks that a container's labels round-trip
 // through the store whole, and that a container reported with none reads
-// back an empty map rather than a nil one -- the same promise
-// encodeSettings and encodeSource make for an application's own JSON
-// columns.
+// back an empty map rather than a nil one.
 func TestReplaceContainersLabels(t *testing.T) {
 	_, org := newStore(t)
 	ctx := context.Background()

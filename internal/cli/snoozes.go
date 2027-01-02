@@ -120,7 +120,7 @@ func runSnoozeAdd(ctx context.Context, e env, args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := w.recordRunbookAction(ctx, created.ID, fmt.Sprintf("snooze %s (%s) added by %s until %s",
+		if err := w.recordAction(ctx, created.ID, fmt.Sprintf("snooze %s (%s) added by %s until %s",
 			created.ID, created.Describe(), cliActor, created.Until.Format(time.RFC3339))); err != nil {
 			return err
 		}
@@ -178,7 +178,7 @@ func runSnoozeRemove(ctx context.Context, e env, args []string) error {
 		if err != nil {
 			return fmt.Errorf("snooze %q: %w", rest[0], err)
 		}
-		if err := w.recordRunbookAction(ctx, removed.ID, fmt.Sprintf("snooze %s (%s) removed by %s",
+		if err := w.recordAction(ctx, removed.ID, fmt.Sprintf("snooze %s (%s) removed by %s",
 			removed.ID, removed.Describe(), cliActor)); err != nil {
 			return err
 		}
@@ -324,4 +324,21 @@ func runRemoteSnoozeRemove(ctx context.Context, e env, args []string) error {
 	}
 	fmt.Fprintf(e.stdout, "removed snooze %s; the alerts it held are decided again\n", rest[0])
 	return nil
+}
+
+// cliActor names the command line in the events its own writes record.
+const cliActor = "cli"
+
+// recordAction writes the action event a write from here owes the audit trail. hub.Service writes its own; this
+// process has no hub in it, so the command writes the same row itself rather than leaving a change with nothing in
+// the log naming who made it.
+func (w *orgWork) recordAction(ctx context.Context, subject, message string) error {
+	_, err := w.org.AddEvent(ctx, model.Event{
+		Kind:     model.EventAction,
+		Subject:  subject,
+		Message:  message,
+		Severity: model.Info,
+		Actor:    cliActor,
+	})
+	return err
 }

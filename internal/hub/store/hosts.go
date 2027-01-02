@@ -169,17 +169,6 @@ func (o *OrgStore) SetHostKey(ctx context.Context, id, key string) error {
 	})
 }
 
-// SetHostWildcard records the domain whose DNS wildcard this host answers
-// instant addresses under, or clears it when domain is empty.
-func (o *OrgStore) SetHostWildcard(ctx context.Context, hostID, domain string) error {
-	subject := fmt.Sprintf("store: set wildcard domain for host %q", hostID)
-	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {
-		const q = `UPDATE hosts SET wildcard_domain = $1 WHERE org_id = $2 AND id = $3`
-		tag, err := tx.Exec(ctx, q, nullString(domain), o.orgID, hostID)
-		return tag.RowsAffected(), err
-	})
-}
-
 // SSHHostsAcrossOrganizations returns every SSH host of every organization
 // whose subscription has not lapsed, sorted by name and without their
 // samples. It crosses organizations for the same reason the offline ticker

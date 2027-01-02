@@ -19,22 +19,19 @@ import (
 )
 
 // page carries what every template needs regardless of which page it is:
-// which nav link is current, the version the footer shows, who is looking at
-// it -- the layout draws the organization switcher, the admin link and the
-// sign-out button out of the last one -- and how many runbook runs are
-// waiting for a person, which the nav's own badge shows on every page, not
-// only "/runbooks". Every page's own data type embeds it, so those fields
-// promote straight into the template's top-level dot.
+// which nav link is current, the version the footer shows, and who is looking
+// at it -- the layout draws the organization switcher, the admin link and the
+// sign-out button out of the last one. Every page's own data type embeds it,
+// so those fields promote straight into the template's top-level dot.
 //
 // A status page leaves Viewer at its zero value: layout.html's nav is
 // conditioned on .Viewer.User.ID, so a visitor reading a public status page
 // by its slug sees no nav and no credentials it would otherwise dangle in
 // front of them.
 type page struct {
-	Nav         string
-	Version     string
-	Viewer      hub.Viewer
-	PendingRuns int
+	Nav     string
+	Version string
+	Viewer  hub.Viewer
 	// StreamID is the live stream this page is showing, and empty on every
 	// page that is showing none. It goes into the one /ui/stream connection
 	// the layout opens: that connection is what holds the stream open, so a
@@ -52,19 +49,9 @@ func (p page) StreamURL() string {
 }
 
 // newPage builds the page value every signed-in handler renders around: nav,
-// version, viewer, and the pending-approval count the nav's badge shows. A
-// badge is not worth failing a page over, so a count Service could not read
-// is logged and left at zero rather than turned into a 500 for something a
-// person can also just look at "/runbooks" to see.
-func (s *server) newPage(ctx context.Context, nav string, viewer hub.Viewer) page {
-	p := page{Nav: nav, Version: s.version, Viewer: viewer}
-	n, err := s.svc.PendingRunbookRunCount(ctx, viewer.Principal())
-	if err != nil {
-		s.log.Error("web: pending runbook runs", "error", err)
-		return p
-	}
-	p.PendingRuns = n
-	return p
+// version and viewer.
+func (s *server) newPage(nav string, viewer hub.Viewer) page {
+	return page{Nav: nav, Version: s.version, Viewer: viewer}
 }
 
 // render executes a page's template into a buffer before writing anything to
@@ -102,7 +89,7 @@ func (s *server) serverError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		notFound(w, "page")
 		return
-	case errors.Is(err, hub.ErrForbidden), errors.Is(err, hub.ErrMonitorOnly):
+	case errors.Is(err, hub.ErrForbidden):
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
@@ -183,15 +170,15 @@ func (s *server) handleFleet(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, row)
 	}
 	s.render(w, "fleet", fleetPage{
-		page:   s.newPage(ctx, "fleet", viewer),
+		page:   s.newPage("fleet", viewer),
 		Status: status,
 		Hosts:  rows,
 	})
 }
 
 // hostPage is what "/hosts/{host}" renders: the host's header, the
-// applications that run on it, deployed by machinator or discovered, its compose stacks, its units, containers, mounts,
-// processes, listeners and cleanup schedules, and what the inline chart
+// applications that run on it, its compose stacks, its units, containers, mounts,
+// processes and listeners, and what the inline chart
 // script needs in order to fetch metrics.
 type hostPage struct {
 	page
@@ -203,25 +190,12 @@ type hostPage struct {
 	Mounts       []mountRow
 	Processes    []model.Process
 	Listeners    []model.Listener
-	Cleanup      []cleanupRow
-	Proxy        proxyRow
-	Tunnel       tunnelRow
-	Engines      []engineRow
 	Uptime       time.Duration
 	HostParam    string // the path segment this page was reached by, escaped for reuse in a URL
 	MetricsBase  string
-	// CanOperate is what the viewer's role allows: the Terminal buttons, the
-	// one write this page carries. A viewer sees none of them, and posting
-	// anyway meets requireOperator.
-	CanOperate bool
-	// HostShell is whether the host terminal button is drawn: a person who reaches every project.
-	HostShell bool
-	// Access is what each container allows the viewer, by name: its tail link and its terminal button.
-	Access map[string]containerAccess
+	// Access is which containers' logs the viewer may read, by name.
+	Access map[string]bool
 }
-
-// containerAccess is what a viewer may do inside one container.
-type containerAccess struct{ Read, Shell bool }
 
 // hostApplicationRow is one application running on this host, with its
 // project's and environment's names already resolved -- the template only
@@ -232,12 +206,7 @@ type hostApplicationRow struct {
 	Environment string
 	Kind        model.ApplicationKind
 	Health      model.ApplicationHealth
-	// InstantAddress is the application's instant address on this host, as a
-	// URL already carrying the scheme it is actually served over, and empty
-	// for an application with none -- no wildcard domain on the host yet, or
-	// no deploy since one was set.
-	InstantAddress string
-	// Found is how a discovered application was found, and empty for one machinator deployed.
+	// Found is how a discovered application was found, and empty for one of a project.
 	Found string
 	// State is a discovered compose application's, and empty for every other.
 	State model.StackState
@@ -246,7 +215,7 @@ type hostApplicationRow struct {
 	Unit       *model.Unit
 }
 
-// discoveredRows are the rows of the applications machinator did not deploy, which belong to no project.
+// discoveredRows are the rows of the applications that were discovered, which belong to no project.
 func discoveredRows(found []model.DiscoveredApplication) []hostApplicationRow {
 	rows := make([]hostApplicationRow, 0, len(found))
 	for _, d := range found {
@@ -302,9 +271,9 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	access := make(map[string]containerAccess, len(rights))
+	access := make(map[string]bool, len(rights))
 	for name, r := range rights {
-		access[name] = containerAccess(r)
+		access[name] = r.Read
 	}
 	mounts, err := s.svc.MountUsage(ctx, viewer.Principal(), host.ID, time.Time{})
 	if err != nil {
@@ -316,7 +285,7 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	appRows, err := s.hostApplicationRows(ctx, viewer.Principal(), host, apps)
+	appRows, err := s.hostApplicationRows(ctx, viewer.Principal(), apps)
 	if err != nil {
 		s.serverError(w, err)
 		return
@@ -341,33 +310,13 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	cleanup, err := s.svc.ListCleanupSchedules(ctx, viewer.Principal(), host.ID)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	proxyState, err := s.svc.ProxyState(ctx, viewer.Principal(), host)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	tunnelState, err := s.svc.TunnelState(ctx, viewer.Principal(), host)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	engines, err := s.svc.Engines(ctx, viewer.Principal(), host.ID)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
 	var uptime time.Duration
 	if !host.Info.BootTime.IsZero() {
 		uptime = time.Since(host.Info.BootTime)
 	}
 	escaped := url.PathEscape(param)
 	s.render(w, "host", hostPage{
-		page:         s.newPage(ctx, "", viewer),
+		page:         s.newPage("", viewer),
 		Host:         host,
 		Applications: append(appRows, discoveredRows(discovered)...),
 		Stacks:       stacks,
@@ -376,25 +325,18 @@ func (s *server) handleHost(w http.ResponseWriter, r *http.Request) {
 		Mounts:       newMountRows(mounts, s.svc.DiskThreshold()),
 		Processes:    processes,
 		Listeners:    listeners,
-		Cleanup:      newCleanupRows(cleanup),
-		Proxy:        newProxyRow(proxyState),
-		Tunnel:       newTunnelRow(tunnelState),
-		Engines:      newEngineRows(engines),
 		Uptime:       uptime,
 		HostParam:    escaped,
 		MetricsBase:  "/ui/hosts/" + escaped + "/metrics.json",
-		CanOperate:   canOperate(viewer.Role),
-		HostShell:    hub.HostShell(viewer.Principal()),
 		Access:       access,
 	})
 }
 
 // hostApplicationRows resolves each application's project and environment
-// name and, on host, its instant address if it has one. A host rarely runs
-// more than a handful of applications, so the lookups behind it are made
-// once, or once per application, for the whole page rather than assuming a
-// scale this never runs at.
-func (s *server) hostApplicationRows(ctx context.Context, p model.Principal, host model.Host, apps []model.Application) ([]hostApplicationRow, error) {
+// name, with the lookups behind it made once for the whole page.
+func (s *server) hostApplicationRows(
+	ctx context.Context, p model.Principal, apps []model.Application,
+) ([]hostApplicationRow, error) {
 	projects, err := s.svc.ListProjects(ctx, p)
 	if err != nil {
 		return nil, err
@@ -413,24 +355,13 @@ func (s *server) hostApplicationRows(ctx context.Context, p model.Principal, hos
 	}
 	rows := make([]hostApplicationRow, 0, len(apps))
 	for _, a := range apps {
-		row := hostApplicationRow{
+		rows = append(rows, hostApplicationRow{
 			Name:        a.Name,
 			Project:     projectNames[a.ProjectID],
 			Environment: envNames[a.EnvironmentID],
 			Kind:        a.Kind,
 			Health:      a.Health,
-		}
-		domains, err := s.svc.Domains(ctx, p, a.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, d := range domains {
-			if d.Instant && d.HostID == host.ID {
-				row.InstantAddress = scheme(d.Domain, d.TLS) + "://" + d.Domain
-				break
-			}
-		}
-		rows = append(rows, row)
+		})
 	}
 	return rows, nil
 }
@@ -448,46 +379,6 @@ func newMountRows(mounts []model.Mount, threshold float64) []mountRow {
 		})
 	}
 	return rows
-}
-
-// cleanupRow is one row of a host's cleanup schedules table, with its kinds
-// and disk threshold already rendered to text -- the template only shows
-// what this struct decided, the way mountRow does for a mount. The
-// dashboard is read-only, so there is nothing here to act on.
-type cleanupRow struct {
-	ID           int64
-	Kinds        string
-	Every        string
-	WhenDiskOver string // "" when the schedule has none
-	Enabled      bool
-	LastRun      time.Time
-}
-
-// newCleanupRows turns ListCleanupSchedules' result into the rows the
-// template shows.
-func newCleanupRows(schedules []model.CleanupSchedule) []cleanupRow {
-	rows := make([]cleanupRow, 0, len(schedules))
-	for _, s := range schedules {
-		row := cleanupRow{
-			ID: s.ID, Kinds: joinPruneKindsForDisplay(s.Kinds),
-			Every: fmt.Sprintf("%dh", s.EveryHours), Enabled: s.Enabled, LastRun: s.LastRun,
-		}
-		if s.WhenDiskOver > 0 {
-			row.WhenDiskOver = fmt.Sprintf("%d%%", s.WhenDiskOver)
-		}
-		rows = append(rows, row)
-	}
-	return rows
-}
-
-// joinPruneKindsForDisplay renders a schedule's kinds for a table cell,
-// e.g. "images, volumes" or "all".
-func joinPruneKindsForDisplay(kinds []model.PruneKind) string {
-	words := make([]string, len(kinds))
-	for i, k := range kinds {
-		words[i] = string(k)
-	}
-	return strings.Join(words, ", ")
 }
 
 // sortFailedFirst reorders units so a failed one is the first thing an
@@ -634,7 +525,7 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, "events", eventsPage{
-		page:        s.newPage(ctx, "events", viewer),
+		page:        s.newPage("events", viewer),
 		Filters:     eventFilters{Host: hostFilter, Kind: kindFilter, Since: sinceFilter},
 		QueryString: eventsQuery(hostFilter, kindFilter, sinceFilter),
 		Events:      rows,
@@ -735,7 +626,7 @@ func (s *server) handleChecks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, "checks", checksPage{
-		page:        s.newPage(ctx, "checks", viewer),
+		page:        s.newPage("checks", viewer),
 		Checks:      checks,
 		StatusPages: pages,
 		AlertRules:  ruleRows,
@@ -764,126 +655,49 @@ func (s *server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "admin", adminPage{
-		page:          s.newPage(r.Context(), "admin", viewer),
+		page:          s.newPage("admin", viewer),
 		Organizations: orgs,
 	})
 }
 
 // projectsPage is what "/projects" renders: every project with its
-// environments, their applications, and the tags and variables attached at
-// each level.
+// environments, their applications, and the tags attached at each level.
 type projectsPage struct {
 	page
 	Projects []projectRow
-	// Sources is read-only: the credentials the hub holds for a repository,
-	// with the public line an operator has to paste into it. Creating one
-	// generates or takes a private key, which is `mach source add`'s and the
-	// API's, not a page's.
-	Sources []gitSourceRow
-	// Registries is read-only for the same reason Sources is: creating one
-	// takes a password, which is `mach registry add`'s and the API's, not a
-	// page's. Neither this nor anything else ever shows one back.
-	Registries []registryRow
-	// CanOperate is what the viewer's role allows -- the deploy, roll-back
-	// and settings/task forms and the domain form alike -- decided here
-	// rather than in the template: the same owner/admin/operator gate
-	// requireOperator enforces on the writes themselves, so the page never
-	// draws a control its own POST would refuse.
-	CanOperate bool
-	// RestartPolicies fills the settings form's own picker from the model's
-	// vocabulary, so a policy added there appears here without a template
-	// being edited to match.
-	RestartPolicies []model.RestartPolicy
-}
-
-// gitSourceRow is one git source as the page shows it. There is no field for
-// the private half, exactly as there is none on the record it comes from.
-type gitSourceRow struct {
-	Name      string
-	Kind      model.GitSourceKind
-	ID        string
-	PublicKey string
-}
-
-// registryRow is one registry as the page shows it. There is no field for the
-// password, exactly as there is none on the record it comes from.
-type registryRow struct {
-	Name     string
-	Server   string
-	Username string
-	ID       string
 }
 
 // projectRow is one project and everything under it.
 type projectRow struct {
-	ID           string
 	Name         string
 	Description  string
 	Tags         []string
 	Environments []environmentRow
 }
 
-// environmentRow is one environment, its applications and its managed
-// databases.
+// environmentRow is one environment and its applications.
 type environmentRow struct {
 	Name         string
 	Tags         []string
 	Applications []applicationRow
-	Databases    []databaseRow
 }
 
 // applicationRow is one application, with its hosts resolved to names and
-// its tags and variables already worked out -- the template only formats
-// what this struct decided.
+// its tags already worked out -- the template only formats what this struct
+// decided.
 type applicationRow struct {
-	ID     string
 	Name   string
 	Kind   model.ApplicationKind
 	Health model.ApplicationHealth
-	// Source is the application's source object rendered for a person;
-	// GitSource is the name of the credential it is cloned with, empty when
-	// it needs none.
-	Source     string
-	GitSource  string
-	BaseDir    string
-	WatchPaths []string
-	// Registry and BuildHost name the credential this application's images
-	// are reached with and the host that builds them, empty when it needs
-	// neither. Build is the four source fields a built kind reads, already
-	// rendered as one line.
-	Registry    string
-	BuildHost   string
-	Build       string
-	Hosts       []string
-	Tags        []string
-	Variables   []variableRow
-	Deployments []deploymentRow
-	Domains     []domainRow
-	// HostOptions is the same hosts as Hosts, id alongside name, for the
-	// domain form's <select> -- a value it posts has to be the id SetDomain
-	// expects, not the name Hosts shows.
-	HostOptions []hostOption
-	Settings    []serviceSettingsRow
-	Tasks       []taskRow
-	// Previews is the block of the application's previews, settings and create form.
-	Previews previewPanel
-}
-
-// variableRow is one variable as it applies to an application. Value already
-// carries [model.Redacted] in place of a secret's real one, because it comes
-// from Service.Variables and never Service.ResolvedVariables.
-type variableRow struct {
-	Name  string
-	Scope model.VariableScope
-	Value string
-	Build bool // needed while building, not only while running -- model.Variable.BuildTime
+	Hosts  []string
+	Tags   []string
 }
 
 // handleProjects serves "/projects": every project, its environments, their
-// applications and managed databases, and each level's tags and variables.
+// applications, and each level's tags.
 // Every list is read once for the whole page and then grouped in Go, so the
 // page costs a handful of store calls whatever the number of projects,
-// environments, applications or databases on it -- never one per row.
+// environments or applications on it -- never one per row.
 func (s *server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	viewer := viewerFrom(ctx)
@@ -914,100 +728,11 @@ func (s *server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		s.serverError(w, err)
 		return
 	}
-	// A hub with no secrets key configured and no variable ever set is a
-	// normal hub: ErrNoSecretsKey means there is nothing to decrypt, not that
-	// this page is broken, so it renders with no variables rather than 500.
-	variables, err := s.svc.Variables(ctx, principal, store.VariableFilter{})
-	if err != nil && !errors.Is(err, store.ErrNoSecretsKey) {
-		s.serverError(w, err)
-		return
-	}
-
-	// One read of every application's newest few deployments, grouped here
-	// like every other list on this page: a call per application would be
-	// the one per row this page is built not to make.
-	deployments, err := s.svc.LatestDeploymentsPerApplication(ctx, principal, deploymentsPerApplication)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	// A hub with no secrets key has no git sources either, and that is an
-	// ordinary hub rather than a broken page -- the same reason the variable
-	// read above tolerates ErrNoSecretsKey.
-	sources, err := s.svc.ListGitSources(ctx, principal)
-	if err != nil && !errors.Is(err, store.ErrNoSecretsKey) {
-		s.serverError(w, err)
-		return
-	}
-	sourceNames := make(map[string]string, len(sources))
-	sourceRows := make([]gitSourceRow, 0, len(sources))
-	for _, src := range sources {
-		sourceNames[src.ID] = src.Name
-		sourceRows = append(sourceRows, gitSourceRow{
-			Name: src.Name, Kind: src.Kind, ID: src.ID, PublicKey: src.PublicKey,
-		})
-	}
-	// A hub with no secrets key has no registries either, for the same
-	// reason it has no git sources.
-	registries, err := s.svc.ListRegistries(ctx, principal)
-	if err != nil && !errors.Is(err, store.ErrNoSecretsKey) {
-		s.serverError(w, err)
-		return
-	}
-	registryNames := make(map[string]string, len(registries))
-	registryRows := make([]registryRow, 0, len(registries))
-	for _, reg := range registries {
-		registryNames[reg.ID] = reg.Name
-		registryRows = append(registryRows, registryRow{
-			Name: reg.Name, Server: reg.Server, Username: reg.Username, ID: reg.ID,
-		})
-	}
-	// The organization's tasks in one read, grouped below like every other
-	// list on this page.
-	tasks, err := s.svc.ListAllApplicationTasks(ctx, principal)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-
-	// The same for every environment's managed databases and the backups
-	// behind them: one read apiece, grouped in Go below.
-	databases, err := s.svc.Databases(ctx, principal, "")
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	backups, err := s.svc.Backups(ctx, principal, "", backupsPerPage)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	domains, err := s.svc.AllDomains(ctx, principal)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-	previewsOf, previewSettings, err := s.previewData(ctx, principal)
-	if err != nil {
-		s.serverError(w, err)
-		return
-	}
-
 	hostNames := make(map[string]string, len(hosts))
 	for _, h := range hosts {
 		hostNames[h.ID] = h.Name
 	}
-	previewHosts := previewHostOptions(hostNames)
-	deploymentsByApplication := groupDeployments(deployments)
-	databasesByEnvironment := groupDatabases(databases)
-	latestBackups := groupLatestBackups(backups)
-	domainsByApplication := groupDomains(domains)
-	tasksByApplication := make(map[string][]model.ApplicationTask, len(tasks))
-	for _, t := range tasks {
-		tasksByApplication[t.ApplicationID] = append(tasksByApplication[t.ApplicationID], t)
-	}
 	tagsByTarget := groupTags(tags)
-	varsByScope := groupVariables(variables)
 	environmentsByProject := make(map[string][]model.Environment, len(projects))
 	for _, e := range environments {
 		environmentsByProject[e.ProjectID] = append(environmentsByProject[e.ProjectID], e)
@@ -1025,42 +750,21 @@ func (s *server) handleProjects(w http.ResponseWriter, r *http.Request) {
 			apps := applicationsByEnvironment[env.ID]
 			appRows := make([]applicationRow, 0, len(apps))
 			for _, app := range apps {
-				// A preview is drawn under its base, never as an application of its own.
-				if app.PreviewOf != "" {
-					continue
-				}
 				appRows = append(appRows, applicationRow{
-					ID:          app.ID,
-					Name:        app.Name,
-					Kind:        app.Kind,
-					Health:      app.Health,
-					Source:      applicationSource(app.Source),
-					GitSource:   sourceNames[app.SourceID],
-					BaseDir:     app.BaseDir,
-					WatchPaths:  app.WatchPaths,
-					Registry:    registryNames[app.RegistryID],
-					BuildHost:   hostNames[app.BuildHostID],
-					Build:       buildSummary(app),
-					Hosts:       hostNamesOf(app.Hosts, hostNames),
-					Tags:        tagsByTarget[tagKey{model.TagApplication, app.ID}],
-					Variables:   resolvedVariableRows(varsByScope, project.ID, env.ID, app.ID),
-					Deployments: deploymentRows(deploymentsByApplication[app.ID], hostNames),
-					Domains:     domainRows(domainsByApplication[app.ID], hostNames),
-					HostOptions: hostOptions(app.Hosts, hostNames),
-					Settings:    settingsRows(app.Settings),
-					Tasks:       taskRows(tasksByApplication[app.ID]),
-					Previews:    previewPanelFor(viewer, app, previewsOf[app.ID], previewSettings, previewHosts),
+					Name:   app.Name,
+					Kind:   app.Kind,
+					Health: app.Health,
+					Hosts:  hostNamesOf(app.Hosts, hostNames),
+					Tags:   tagsByTarget[tagKey{model.TagApplication, app.ID}],
 				})
 			}
 			envRows = append(envRows, environmentRow{
 				Name:         env.Name,
 				Tags:         tagsByTarget[tagKey{model.TagEnvironment, env.ID}],
 				Applications: appRows,
-				Databases:    databaseRows(databasesByEnvironment[env.ID], latestBackups, hostNames),
 			})
 		}
 		rows = append(rows, projectRow{
-			ID:           project.ID,
 			Name:         project.Name,
 			Description:  project.Description,
 			Tags:         tagsByTarget[tagKey{model.TagProject, project.ID}],
@@ -1069,58 +773,9 @@ func (s *server) handleProjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, "projects", projectsPage{
-		page:            s.newPage(ctx, "projects", viewer),
-		Projects:        rows,
-		Sources:         sourceRows,
-		Registries:      registryRows,
-		CanOperate:      canOperate(viewer.Role),
-		RestartPolicies: model.RestartPolicies,
+		page:     s.newPage("projects", viewer),
+		Projects: rows,
 	})
-}
-
-// deploymentsPerApplication is how much history one application's card
-// shows. The page is a fleet's worth of applications; the deploy that is
-// running and the few before it are what an operator reads there, and
-// /deployments/{id} is where the rest of one is.
-const deploymentsPerApplication = 5
-
-// backupsPerPage is how many of the organization's newest backups this page
-// reads: a page shows the latest backup per database, and a few hundred rows
-// covers a fleet's worth without a query per database.
-const backupsPerPage = 200
-
-// groupDeployments buckets what the store already limited to the newest few
-// per application, keeping the order it returned them in.
-func groupDeployments(deployments []model.Deployment) map[string][]model.Deployment {
-	out := make(map[string][]model.Deployment)
-	for _, d := range deployments {
-		out[d.ApplicationID] = append(out[d.ApplicationID], d)
-	}
-	return out
-}
-
-// groupDatabases buckets every database Databases returned by its
-// environment, so an environment's row is a map lookup rather than a call of
-// its own.
-func groupDatabases(databases []model.Database) map[string][]model.Database {
-	out := make(map[string][]model.Database)
-	for _, db := range databases {
-		out[db.EnvironmentID] = append(out[db.EnvironmentID], db)
-	}
-	return out
-}
-
-// groupLatestBackups keeps the first backup seen for each database, which is
-// the newest: Backups already returns its rows newest first, so a subsequence
-// of them -- the ones naming one database -- stays newest first too.
-func groupLatestBackups(backups []model.Backup) map[string]model.Backup {
-	out := make(map[string]model.Backup, len(backups))
-	for _, b := range backups {
-		if _, seen := out[b.DatabaseID]; !seen {
-			out[b.DatabaseID] = b
-		}
-	}
-	return out
 }
 
 // tagKey is what a tag is attached to: a kind and the target id.
@@ -1140,50 +795,6 @@ func groupTags(tags []model.Tag) map[tagKey][]string {
 	return out
 }
 
-// scopeKey is where a variable is set: a scope and, for every scope but
-// organization, the project, environment or application id it is set on.
-type scopeKey struct {
-	scope model.VariableScope
-	id    string
-}
-
-// groupVariables buckets every variable Variables returned by its scope key,
-// so an application's row can look up what applies to it without a store
-// call of its own.
-func groupVariables(vars []model.Variable) map[scopeKey][]model.Variable {
-	out := make(map[scopeKey][]model.Variable, len(vars))
-	for _, v := range vars {
-		key := scopeKey{v.Scope, v.ScopeID}
-		out[key] = append(out[key], v)
-	}
-	return out
-}
-
-// resolvedVariableRows is what applies to one application: the same four
-// scopes Service.ResolvedVariables merges server side -- organization, then
-// project, then environment, then the application itself, each overriding
-// the last by name -- assembled here from the one grouped read instead of a
-// call per application.
-func resolvedVariableRows(byScope map[scopeKey][]model.Variable, projectID, environmentID, applicationID string) []variableRow {
-	merged := make(map[string]model.Variable)
-	for _, key := range []scopeKey{
-		{model.OrganizationScope, ""},
-		{model.ProjectScope, projectID},
-		{model.EnvironmentScope, environmentID},
-		{model.ApplicationScope, applicationID},
-	} {
-		for _, v := range byScope[key] {
-			merged[v.Name] = v
-		}
-	}
-	rows := make([]variableRow, 0, len(merged))
-	for _, v := range merged {
-		rows = append(rows, variableRow{Name: v.Name, Scope: v.Scope, Value: v.Value, Build: v.BuildTime})
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
-	return rows
-}
-
 // hostNamesOf resolves an application's host ids to names, from the one host
 // list the page already read rather than a lookup per application, skipping
 // an id that names no host on it.
@@ -1196,29 +807,6 @@ func hostNamesOf(ids []string, names map[string]string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-// applicationSource renders an application's source for a person to read.
-// Every kind on record points at its definition with "ref"; a source that
-// does not -- a future kind's shape -- is shown key by key rather than left
-// blank.
-func applicationSource(src model.Source) string {
-	if ref, ok := src["ref"].(string); ok && ref != "" {
-		return ref
-	}
-	if len(src) == 0 {
-		return "-"
-	}
-	keys := make([]string, 0, len(src))
-	for k := range src {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, k := range keys {
-		parts = append(parts, fmt.Sprintf("%s=%v", k, src[k]))
-	}
-	return strings.Join(parts, " ")
 }
 
 // sessionsPage is what "/settings/sessions" renders: every session this
@@ -1239,7 +827,7 @@ func (s *server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "sessions", sessionsPage{
-		page:     s.newPage(r.Context(), "sessions", viewer),
+		page:     s.newPage("sessions", viewer),
 		Sessions: sessions,
 	})
 }
@@ -1446,32 +1034,4 @@ func (s *server) handleMetricsJSON(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(out); err != nil {
 		s.log.Error("web: encode metrics", "host", host.Name, "error", err)
 	}
-}
-
-// buildSummary is the one line a built application's build fields read as:
-// only what was actually set, so an application whose Dockerfile is where
-// everyone puts it says nothing at all rather than repeating the default
-// back at whoever configured it.
-func buildSummary(app model.Application) string {
-	if !app.Kind.Built() {
-		return ""
-	}
-	source := model.DeploySourceOf(app.Source)
-	parts := make([]string, 0, 4)
-	switch app.Kind {
-	case model.KindDockerfile:
-		if source.Dockerfile != model.DefaultDockerfile {
-			parts = append(parts, "dockerfile "+source.Dockerfile)
-		}
-	case model.KindStatic:
-		if source.BuildDir != "" {
-			parts = append(parts, "serving "+source.BuildDir)
-		}
-	case model.KindBuildpack:
-		parts = append(parts, "builder "+source.Builder)
-	}
-	if source.Context != "" {
-		parts = append(parts, "context "+source.Context)
-	}
-	return strings.Join(parts, ", ")
 }

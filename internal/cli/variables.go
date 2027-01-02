@@ -3,44 +3,18 @@ package cli
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// runVar routes `machinator var`. See runHost for how it answers -h, --help,
-// help and a bare `var`.
-func runVar(ctx context.Context, e env, args []string) error {
-	if len(args) == 0 {
-		printVarUsage(e.stderr)
-		return &usageError{}
-	}
-	switch args[0] {
-	case "-h", "--help", "help":
-		printVarUsage(e.stdout)
-		return nil
-	case "set":
-		return runVarSet(ctx, e, args[1:])
-	case "list":
-		return runVarList(ctx, e, args[1:])
-	case "unset":
-		return runVarUnset(ctx, e, args[1:])
-	case "import":
-		return runVarImport(ctx, e, args[1:])
-	}
-	return usagef(func() { printVarUsage(e.stderr) }, "%q is not a var subcommand", args[0])
-}
-
 // runSecrets routes `machinator secrets`, which today is rotation and
-// nothing else.
+// nothing else. See runHost for how it answers -h, --help, help and a bare `secrets`.
 func runSecrets(ctx context.Context, e env, args []string) error {
 	if len(args) == 0 {
 		printSecretsUsage(e.stderr)
@@ -58,17 +32,6 @@ func runSecrets(ctx context.Context, e env, args []string) error {
 	return usagef(func() { printSecretsUsage(e.stderr) }, "%q is not a secrets subcommand", args[0])
 }
 
-func printVarUsage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: %s var <set|list|unset|import> ...\n", Program)
-	fmt.Fprintf(w, "  %s var set NAME=VALUE --scope S [--id ID] [--secret] [--build-time]\n", Program)
-	fmt.Fprintf(w, "  %s var list [--scope S] [--id ID]      a secret's value reads as %s\n", Program, model.Redacted)
-	fmt.Fprintf(w, "  %s var unset ID\n", Program)
-	fmt.Fprintf(w, "  %s var import --scope S [--id ID] --file .env\n", Program)
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "--scope is organization, project, environment or application; --id names the")
-	fmt.Fprintln(w, "project, environment or application for the last three.")
-}
-
 func printSecretsUsage(w io.Writer) {
 	fmt.Fprintf(w, "Usage: %s secrets <rotate|status> ...\n", Program)
 	fmt.Fprintf(w, "  %s secrets rotate                   a hub that keeps its data keys in the database: start,\n", Program)
@@ -79,174 +42,6 @@ func printSecretsUsage(w io.Writer) {
 	fmt.Fprintln(w, "In direct mode put the new key in MACHINATOR_SECRETS_KEY (or the key file) before the hub starts")
 	fmt.Fprintln(w, "again, or it will not open the values. In wrapped mode the key file is not touched; replace it")
 	fmt.Fprintln(w, "with the hub's --secrets-key-next-file.")
-}
-
-func runVarSet(ctx context.Context, e env, args []string) error {
-	fs := newFlagSet(e.stderr, "var set", "NAME=VALUE [flags]")
-	dsn := databaseFlag(fs)
-	orgName := orgFlag(fs)
-	key := secretsKeyFlag(fs)
-	scope := scopeFlag(fs)
-	scopeID := fs.String("id", "", "the project, environment or application the scope names")
-	secret := fs.Bool("secret", false, "the value is never shown again once it is set")
-	buildTime := fs.Bool("build-time", false, "needed while building, not only while running")
-	rest, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(rest) != 1 {
-		return usagef(fs.Usage, "var set takes exactly one NAME=VALUE")
-	}
-	name, value, ok := strings.Cut(rest[0], "=")
-	if !ok {
-		return usagef(fs.Usage, "%q is not NAME=VALUE", rest[0])
-	}
-	variableScope, err := parseScope(*scope, fs.Usage)
-	if err != nil {
-		return err
-	}
-	return withSecrets(ctx, *dsn, key, *orgName, fs.Usage, func(ctx context.Context, w *orgWork) error {
-		if err := w.checkScope(ctx, variableScope, *scopeID); err != nil {
-			return err
-		}
-		if *buildTime {
-			if err := model.CheckBuildVariable(name, false); err != nil {
-				return err
-			}
-		}
-		stored, err := w.org.SetVariable(ctx, model.Variable{
-			Scope: variableScope, ScopeID: *scopeID, Name: name, Value: value,
-			Secret: *secret, BuildTime: *buildTime,
-		})
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(e.stdout, "%s %s set at %s scope in %s (id %s)\n",
-			variableWord(stored), stored.Name, stored.Scope, w.orgName, stored.ID)
-		return nil
-	})
-}
-
-func runVarList(ctx context.Context, e env, args []string) error {
-	fs := newFlagSet(e.stderr, "var list", "[flags]")
-	dsn := databaseFlag(fs)
-	orgName := orgFlag(fs)
-	key := secretsKeyFlag(fs)
-	scope := fs.String("scope", "", "limit to organization, project, environment or application")
-	scopeID := fs.String("id", "", "limit to the project, environment or application with this id")
-	rest, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(rest) > 0 {
-		return usagef(fs.Usage, "unexpected argument %q", rest[0])
-	}
-	var filter store.VariableFilter
-	if *scope != "" {
-		parsed, err := parseScope(*scope, fs.Usage)
-		if err != nil {
-			return err
-		}
-		filter.Scope = parsed
-	}
-	filter.ScopeID = *scopeID
-	return withSecrets(ctx, *dsn, key, *orgName, fs.Usage, func(ctx context.Context, w *orgWork) error {
-		vars, err := w.org.ListVariables(ctx, filter)
-		if err != nil {
-			return err
-		}
-		out := tabwriter.NewWriter(e.stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(out, "NAME\tSCOPE\tSCOPE ID\tVALUE\tBUILD\tID")
-		for _, v := range vars {
-			fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\n",
-				v.Name, v.Scope, orDash(v.ScopeID), v.Value, yesNo(v.BuildTime), v.ID)
-		}
-		return out.Flush()
-	})
-}
-
-func runVarUnset(ctx context.Context, e env, args []string) error {
-	fs := newFlagSet(e.stderr, "var unset", "ID [flags]")
-	dsn := databaseFlag(fs)
-	orgName := orgFlag(fs)
-	key := secretsKeyFlag(fs)
-	rest, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(rest) != 1 {
-		return usagef(fs.Usage, "var unset takes exactly one variable id")
-	}
-	return withSecrets(ctx, *dsn, key, *orgName, fs.Usage, func(ctx context.Context, w *orgWork) error {
-		v, err := w.org.VariableByID(ctx, rest[0])
-		if err != nil {
-			return fmt.Errorf("no variable %q in %s", rest[0], w.orgName)
-		}
-		if err := w.org.DeleteVariable(ctx, v.ID); err != nil {
-			return err
-		}
-		fmt.Fprintf(e.stdout, "unset %s\n", v.Name)
-		return nil
-	})
-}
-
-func runVarImport(ctx context.Context, e env, args []string) error {
-	fs := newFlagSet(e.stderr, "var import", "[flags]")
-	dsn := databaseFlag(fs)
-	orgName := orgFlag(fs)
-	key := secretsKeyFlag(fs)
-	scope := scopeFlag(fs)
-	scopeID := fs.String("id", "", "the project, environment or application the scope names")
-	file := fs.String("file", "", "a .env file to read; required")
-	secret := fs.Bool("secret", false, "every value imported is a secret")
-	buildTime := fs.Bool("build-time", false, "every value imported is needed at build time")
-	rest, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-	if len(rest) > 0 {
-		return usagef(fs.Usage, "unexpected argument %q", rest[0])
-	}
-	if *file == "" {
-		return usagef(fs.Usage, "--file is required")
-	}
-	variableScope, err := parseScope(*scope, fs.Usage)
-	if err != nil {
-		return err
-	}
-	// os.ReadFile rather than e.stdin: the flag names a path, and a command
-	// that reads a file is not a command that reads the process's input.
-	body, err := os.ReadFile(*file)
-	if err != nil {
-		return err
-	}
-	pairs, err := hub.ParseEnv(string(body))
-	if err != nil {
-		return err
-	}
-	return withSecrets(ctx, *dsn, key, *orgName, fs.Usage, func(ctx context.Context, w *orgWork) error {
-		if err := w.checkScope(ctx, variableScope, *scopeID); err != nil {
-			return err
-		}
-		if *buildTime {
-			for _, pair := range pairs {
-				if err := model.CheckBuildVariable(pair.Name, false); err != nil {
-					return err
-				}
-			}
-		}
-		for _, pair := range pairs {
-			_, err := w.org.SetVariable(ctx, model.Variable{
-				Scope: variableScope, ScopeID: *scopeID, Name: pair.Name, Value: pair.Value,
-				Secret: *secret, BuildTime: *buildTime,
-			})
-			if err != nil {
-				return err
-			}
-		}
-		fmt.Fprintf(e.stdout, "imported %d variables at %s scope in %s\n", len(pairs), variableScope, w.orgName)
-		return nil
-	})
 }
 
 func runSecretsRotate(ctx context.Context, e env, args []string) error {
@@ -265,8 +60,7 @@ func runSecretsRotate(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Rotation is the one command that crosses organizations: it opens the store itself rather than going
-	// through withSecrets' one-organization handle.
+	// Rotation crosses organizations and may take long, so it has a limit of its own.
 	return withStoreFor(ctx, *dsn, rotateLimit, fs.Usage, func(ctx context.Context, st *store.Store) error {
 		wrapped, err := st.Wrapped(ctx)
 		if err != nil {
@@ -284,7 +78,7 @@ func runSecretsRotate(ctx context.Context, e env, args []string) error {
 		case *newKey == "":
 			return usagef(fs.Usage, "--new-key is required")
 		}
-		if err := useKeys(ctx, st, keys, fs.Usage); err != nil {
+		if err := useKeys(st, keys, fs.Usage); err != nil {
 			return err
 		}
 		rotation, err := st.RotateSecretsKey(ctx, *newKey)
@@ -474,67 +268,4 @@ func rotationSummary(kinds []rotationKind, totals []int) string {
 // in brackets, the ones already under the new key.
 func rotated(done, skipped int) string {
 	return fmt.Sprintf("%d (%d skipped)", done, skipped)
-}
-
-// scopeFlag registers the scope a variable is written at.
-func scopeFlag(fs *flag.FlagSet) *string {
-	return fs.String("scope", string(model.OrganizationScope),
-		"organization, project, environment or application")
-}
-
-// parseScope turns --scope into one. An unknown word is a mistake in the
-// invocation, and naming the four is more use than repeating the one that
-// does not exist.
-func parseScope(s string, usage func()) (model.VariableScope, error) {
-	scope := model.VariableScope(strings.TrimSpace(s))
-	if !scope.Valid() {
-		return "", usagef(usage, "unknown scope %q: use organization, project, environment or application", s)
-	}
-	return scope, nil
-}
-
-// withSecrets is withOrg plus the master key installed, which every variable
-// command needs before it can read or write a single row.
-func withSecrets(ctx context.Context, dsn string, key *secretsKeyArgs, orgName string, usage func(),
-	fn func(context.Context, *orgWork) error) error {
-	keys, err := key.resolve()
-	if err != nil {
-		return err
-	}
-	return withOrg(ctx, dsn, orgName, usage, func(ctx context.Context, w *orgWork) error {
-		if err := useKeys(ctx, w.st, keys, usage); err != nil {
-			return err
-		}
-		return fn(ctx, w)
-	})
-}
-
-// checkScope refuses a variable on a project, environment or application that
-// is not there -- the same check Service makes, made here because the CLI
-// writes through the store directly.
-func (w *orgWork) checkScope(ctx context.Context, scope model.VariableScope, scopeID string) error {
-	var err error
-	switch scope {
-	case model.OrganizationScope:
-		return nil
-	case model.ProjectScope:
-		_, err = w.org.ProjectByID(ctx, scopeID)
-	case model.EnvironmentScope:
-		_, err = w.org.EnvironmentByID(ctx, scopeID)
-	case model.ApplicationScope:
-		_, err = w.org.ApplicationByID(ctx, scopeID)
-	}
-	if err != nil {
-		return fmt.Errorf("no %s %q in %s", scope, scopeID, w.orgName)
-	}
-	return nil
-}
-
-// variableWord is what the confirmation calls one, so an operator can see
-// from the line whether the value is still readable.
-func variableWord(v model.Variable) string {
-	if v.Secret {
-		return "secret"
-	}
-	return "variable"
 }

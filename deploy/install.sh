@@ -19,15 +19,6 @@ REPO="blagojsk/machinator"
 GITHUB_API="https://api.github.com/repos/${REPO}/releases/latest"
 GITHUB_RELEASES="https://github.com/${REPO}/releases/download"
 
-# pack is the buildpack builder an application of kind buildpack is built
-# with — an external tool the agent does not ship, like git and the compose
-# plugin. The version is pinned rather than resolved: a host must not silently
-# gain a new build tool because upstream released one, and moving it is an
-# edit to this file that a person reads.
-PACK_REPO="buildpacks/pack"
-PACK_VERSION="v0.40.9"
-PACK_RELEASES="https://github.com/${PACK_REPO}/releases/download"
-
 # ---------------------------------------------------------------- helpers --
 
 die() {
@@ -42,7 +33,7 @@ usage() {
 Usage:
   $PROG agent --hub <url> [--token <token|-> | --env-file <path>] [--version <v>] [--interval 10s]
               [--docker /var/run/docker.sock|none] [--source <url-or-path>]
-              [--github-token <token>] [--with-pack]
+              [--github-token <token>]
               [--bin-dir /usr/local/bin] [--config-dir /etc/machinator]
               [--units <globs>] [--timers <name.timer=maxage,...>]
               [--certs <name[@host:port],...>] [--no-start]
@@ -63,10 +54,6 @@ is required alongside it, since there is then no releases API to ask.
 to the release asset downloads, for a private repository; get one with
 "gh auth token" if the GitHub CLI is set up, or from \$GH_TOKEN. Unused
 together with --source, since that path never talks to GitHub.
---with-pack installs the pinned pack release for this host's architecture to
-/usr/local/bin, verified against the SHA-256 published beside it. Only an
-application of kind buildpack needs it; a Dockerfile or a static site is
-built by Docker, which the host already has.
 --env-file reads MACHINATOR_AGENT_TOKEN and MACHINATOR_GITHUB_TOKEN from NAME=value lines of a file, without
 sourcing it, so neither is on a command line; it cannot be combined with --token.
 --token - reads the token from the first line of standard input, so it is
@@ -87,7 +74,7 @@ only; it needs one of --docker none and --docker-proxy. agent.env is then 0640 r
 socket: it writes the proxy's user, socket and service units, and enables and starts neither. A proxy that is
 already on is restarted at every install, with --no-start too.
 The agent only monitors: it reports and sends logs, and changes nothing on this host. --monitor-only is accepted and
-changes nothing. --act-units and --relay of earlier versions are accepted and ignored with a warning.
+changes nothing. --act-units, --relay and --with-pack of earlier versions are accepted and ignored with a warning.
 EOF
 }
 
@@ -395,33 +382,6 @@ install_binary() {
 	trap - EXIT
 }
 
-# install_pack downloads the pinned pack release for ARCH and installs it to
-# /usr/local/bin, verified against the SHA-256 the release publishes beside
-# the tarball. That sidecar is "<sha256>  <filename>", which is exactly the
-# shape sha256_check already reads, so the check here is the same one the
-# machinator tarball goes through.
-install_pack() {
-	arch=$1
-	case "$arch" in
-	amd64) pack_tarball="pack-${PACK_VERSION}-linux.tgz" ;;
-	arm64) pack_tarball="pack-${PACK_VERSION}-linux-arm64.tgz" ;;
-	*) die "no pack release for $arch" ;;
-	esac
-	tmp=$(mktemp -d)
-	trap 'rm -rf "$tmp"' EXIT
-
-	fetch "${PACK_RELEASES}/${PACK_VERSION}/${pack_tarball}" "$tmp/$pack_tarball"
-	fetch "${PACK_RELEASES}/${PACK_VERSION}/${pack_tarball}.sha256" "$tmp/checksums.txt"
-	sha256_check "$tmp/$pack_tarball" "$tmp/checksums.txt"
-
-	tar -C "$tmp" -xzf "$tmp/$pack_tarball"
-	[ -f "$tmp/pack" ] || die "pack binary not found inside $pack_tarball"
-	install -m 0755 "$tmp/pack" /usr/local/bin/pack
-
-	rm -rf "$tmp"
-	trap - EXIT
-}
-
 # http_status URL prints the HTTP status code URL answered with, or 000 if
 # the connection itself failed — never a token or a host secret to send, so
 # this is a plain reachability probe, not an authenticated one.
@@ -703,7 +663,6 @@ cmd_agent() {
 	source=""
 	github_token=""
 	env_file=""
-	with_pack=""
 	relay=""
 	bin_dir="/usr/local/bin"
 	config_dir="/etc/machinator"
@@ -760,7 +719,8 @@ cmd_agent() {
 			shift 2
 			;;
 		--with-pack)
-			with_pack=1
+			echo "--with-pack is ignored: machinator only monitors" >&2
+			[ ! -e /usr/local/bin/pack ] || echo "/usr/local/bin/pack is an earlier install's; remove it by hand" >&2
 			shift
 			;;
 		--relay)
@@ -863,11 +823,6 @@ cmd_agent() {
 	version=$(resolve_version "$version" "$source" "$github_token")
 	echo "installing machinator $version ($arch)..."
 	install_binary "$version" "$arch" "$source" "$github_token" "$bin_dir"
-
-	if [ -n "$with_pack" ]; then
-		echo "installing pack $PACK_VERSION ($arch)..."
-		install_pack "$arch"
-	fi
 
 	if [ -n "$run_user" ]; then
 		create_service_user "$run_user"
@@ -1578,7 +1533,6 @@ services:
       MACHINATOR_HUB_OIDC_CLIENT_ID: ${MACHINATOR_HUB_OIDC_CLIENT_ID:-}
       MACHINATOR_HUB_OIDC_CLIENT_SECRET: ${MACHINATOR_HUB_OIDC_CLIENT_SECRET:-}
       MACHINATOR_HUB_OIDC_SUBJECTS: ${MACHINATOR_HUB_OIDC_SUBJECTS:-}
-      MACHINATOR_HUB_INSTALLER_URL: ${MACHINATOR_HUB_INSTALLER_URL:-}
       MACHINATOR_LOG_LEVEL: ${MACHINATOR_LOG_LEVEL:-info}
     ports:
       - "${MACHINATOR_HUB_BIND:-127.0.0.1:8080}:8080"

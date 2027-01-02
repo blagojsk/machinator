@@ -68,7 +68,7 @@ func TestDockerWithoutTheProxyHeader(t *testing.T) {
 	}
 	for _, kind := range []model.CommandKind{model.ContainerLogs, model.StreamContainerLogs} {
 		t.Run(string(kind), func(t *testing.T) {
-			res := Execute(context.Background(), c, model.Command{ID: "1", Kind: kind, Target: "web", StreamID: "s"}, nil)
+			res := Execute(context.Background(), c, model.Command{ID: "1", Kind: kind, Target: "web", StreamID: "s"})
 			if res.OK || res.Error != "docker not available" {
 				t.Errorf("result = %+v", res)
 			}

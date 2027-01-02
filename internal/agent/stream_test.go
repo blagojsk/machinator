@@ -32,12 +32,6 @@ func (t *tailingSystemd) Available(context.Context) bool { return true }
 
 func (t *tailingSystemd) Units(context.Context) ([]model.Unit, error) { return nil, nil }
 
-func (t *tailingSystemd) Restart(context.Context, string) (string, error) { return "", nil }
-func (t *tailingSystemd) Start(context.Context, string) (string, error)   { return "", nil }
-func (t *tailingSystemd) Stop(context.Context, string) (string, error)    { return "", nil }
-func (t *tailingSystemd) Enable(context.Context, string) (string, error)  { return "", nil }
-func (t *tailingSystemd) Disable(context.Context, string) (string, error) { return "", nil }
-
 func (t *tailingSystemd) Logs(context.Context, string, int, string, string) (string, error) {
 	return "", nil
 }
@@ -168,7 +162,7 @@ func TestAgentStreamsUntilTheHubCloses(t *testing.T) {
 
 	cmd := model.Command{ID: "cmd-1", Kind: model.StreamUnitLogs, Target: "nginx.service", StreamID: "stream-1"}
 	done := make(chan model.CommandResult, 1)
-	go func() { done <- Execute(context.Background(), collectors, cmd, nil) }()
+	go func() { done <- Execute(context.Background(), collectors, cmd) }()
 
 	select {
 	case <-bothLines:
@@ -240,7 +234,7 @@ func TestExecuteStreamWithoutAnOpener(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			res := Execute(context.Background(), tt.c, tt.cmd, nil)
+			res := Execute(context.Background(), tt.c, tt.cmd)
 			if res.OK {
 				t.Fatalf("result = %+v, want a refusal", res)
 			}
@@ -312,7 +306,7 @@ func TestAgentStreamStopsAQuietTail(t *testing.T) {
 
 	cmd := model.Command{ID: "cmd-1", Kind: model.StreamUnitLogs, Target: "quiet.service", StreamID: "stream-1"}
 	done := make(chan model.CommandResult, 1)
-	go func() { done <- Execute(context.Background(), collectors, cmd, nil) }()
+	go func() { done <- Execute(context.Background(), collectors, cmd) }()
 
 	select {
 	case <-opened:

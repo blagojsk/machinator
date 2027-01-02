@@ -211,24 +211,14 @@ func TestStreamPerUserLimit(t *testing.T) {
 	}
 }
 
-// TestStreamIgnoresWorkNotices covers the one kind of update the page has no
-// frame for: a work notice is for the MCP endpoint's progress, and nothing
-// about it is written to the connection.
-func TestStreamIgnoresWorkNotices(t *testing.T) {
-	kinds := []string{
-		hub.WorkDeployment, hub.WorkBackup, hub.WorkRestore, hub.WorkDatabase, hub.WorkCloudServer, hub.WorkRunbookRun,
+// TestStreamSkipsAnUpdateWithNoFrame: an update the page has no frame for writes nothing and ends nothing.
+func TestStreamSkipsAnUpdateWithNoFrame(t *testing.T) {
+	var buf bytes.Buffer
+	if !writeUpdate(&buf, "", hub.Update{}) {
+		t.Error("writeUpdate ended the stream")
 	}
-	for _, kind := range kinds {
-		t.Run(kind, func(t *testing.T) {
-			var buf bytes.Buffer
-			ok := writeUpdate(&buf, "", hub.Update{Work: &hub.WorkNotice{Kind: kind, ID: "abc", State: "running"}})
-			if !ok {
-				t.Error("writeUpdate ended the stream on a work notice")
-			}
-			if buf.Len() != 0 {
-				t.Errorf("a work notice wrote %q to the stream", buf.String())
-			}
-		})
+	if buf.Len() != 0 {
+		t.Errorf("it wrote %q to the stream", buf.String())
 	}
 }
 
@@ -285,6 +275,56 @@ func TestStreamEndsWhenTheHubStops(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Error("the feed did not end with the hub")
+			}
+		})
+	}
+}
+
+// TestStreamFramesStayOnTheirOwnConnection covers what the organization's feed
+// carries to whom. Every chunk is published to the whole organization, and a
+// page without a stream of its own -- every other page anybody has open -- must
+// be sent none of them: without this filter a viewer, who may not read every
+// container's log, would receive every line of somebody else's tail.
+func TestStreamFramesStayOnTheirOwnConnection(t *testing.T) {
+	tests := []struct {
+		name     string
+		streamID string
+		update   hub.Update
+		want     bool
+	}{
+		{
+			name: "this connection's own stream", streamID: "s1",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s1", Data: "a line"}}, want: true,
+		},
+		{
+			name: "somebody else's stream", streamID: "s1",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s2", Data: "a line"}}, want: false,
+		},
+		{
+			name:   "a connection watching nothing",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s2", Data: "a line"}}, want: false,
+		},
+		{
+			name: "somebody else's end frame", streamID: "s1",
+			update: hub.Update{Stream: &hub.StreamChunk{ID: "s2", End: true, Reason: "idle"}}, want: false,
+		},
+		{
+			name: "an event, which every connection gets", streamID: "s1",
+			update: hub.Update{Event: &model.Event{Kind: model.EventHostOffline}}, want: true,
+		},
+		{
+			name: "a sample notice, the same", streamID: "s1",
+			update: hub.Update{Sample: &hub.SampleNotice{HostName: "web-1"}}, want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			if !writeUpdate(&out, tt.streamID, tt.update) {
+				t.Fatal("writeUpdate reported the connection was gone")
+			}
+			if got := out.Len() > 0; got != tt.want {
+				t.Errorf("wrote %q, want written = %v", out.String(), tt.want)
 			}
 		})
 	}

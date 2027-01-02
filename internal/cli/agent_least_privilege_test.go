@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,7 +21,6 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/tunnel"
 )
 
 // commandingHub answers an agent's first report with cmds and collects the results it posts until there is one for
@@ -60,8 +60,7 @@ func commandingHub(t *testing.T, cmds []model.Command, args ...string) (map[stri
 	done := make(chan int, 1)
 	var stderr strings.Builder
 	go func() {
-		all := append([]string{"agent", "--hub", srv.URL, "--token", "t", "--state-dir", t.TempDir(),
-			"--deploy-root", t.TempDir(), "--backup-root", t.TempDir()}, args...)
+		all := append([]string{"agent", "--hub", srv.URL, "--token", "t", "--state-dir", t.TempDir()}, args...)
 		done <- run(ctx, all, strings.NewReader(""), &strings.Builder{}, &stderr)
 	}()
 	got := map[string]model.CommandResult{}
@@ -86,10 +85,16 @@ func commandingHub(t *testing.T, cmds []model.Command, args ...string) (map[stri
 	return got, report, stderr.String()
 }
 
-// TestAgentActsOnNothing starts an agent with each setting that once let it act, and with values those refused: it
-// starts, says which one it ignores, and refuses a restart.
+// TestAgentActsOnNothing starts an agent with each setting that earlier releases read for acting, and with values those
+// refused: it starts, says once which one it ignores, makes no directory, and refuses a restart.
 func TestAgentActsOnNothing(t *testing.T) {
-	const monitor, units = "MACHINATOR_AGENT_MONITOR_ONLY", "MACHINATOR_AGENT_ACT_UNITS"
+	const (
+		monitor = "MACHINATOR_AGENT_MONITOR_ONLY"
+		units   = "MACHINATOR_AGENT_ACT_UNITS"
+		deploys = "MACHINATOR_AGENT_DEPLOY_ROOT"
+		backups = "MACHINATOR_AGENT_BACKUP_ROOT"
+	)
+	missing := filepath.Join(t.TempDir(), "missing")
 	tests := []struct {
 		name string
 		env  map[string]string
@@ -108,6 +113,16 @@ func TestAgentActsOnNothing(t *testing.T) {
 		{"a glob", map[string]string{units: "shop*.service"}, nil, []string{units}},
 		{"the units flag", nil, []string{"--act-units", "named.service"}, []string{units}},
 		{"read-only docker alone", map[string]string{"MACHINATOR_AGENT_DOCKER_READ_ONLY": "true"}, nil, nil},
+		{"the deploy root", map[string]string{deploys: missing}, nil, []string{deploys}},
+		{"the deploy root's flag", nil, []string{"--deploy-root", missing}, []string{deploys}},
+		{"the deploy root twice", map[string]string{deploys: "/x"}, []string{"--deploy-root", missing}, []string{deploys}},
+		{"the deploy root no path", map[string]string{deploys: "::\t?"}, nil, []string{deploys}},
+		{"the deploy root empty", map[string]string{deploys: ""}, nil, nil},
+		{"the backup root", map[string]string{backups: missing}, nil, []string{backups}},
+		{"the backup root's flag", nil, []string{"--backup-root", missing}, []string{backups}},
+		{"the backup root no path", nil, []string{"--backup-root", "::\t?"}, []string{backups}},
+		{"every one", map[string]string{monitor: "false", units: "a", deploys: missing, backups: missing}, nil,
+			[]string{monitor, units, deploys, backups}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,12 +130,12 @@ func TestAgentActsOnNothing(t *testing.T) {
 				t.Setenv(name, value)
 			}
 			got, _, stderr := commandingHub(t, []model.Command{
-				{ID: "restart", Kind: model.RestartUnit, Target: "named.service"},
+				{ID: "restart", Kind: "restart_unit", Target: "named.service"},
 			}, append([]string{"--docker", ""}, tt.args...)...)
 			if res := got["restart"]; res.OK || res.Error != model.ErrTextMonitorOnly {
 				t.Errorf("restart = %+v, want the refusal", res)
 			}
-			for _, name := range []string{monitor, units} {
+			for _, name := range []string{monitor, units, deploys, backups} {
 				want := 0
 				if slices.Contains(tt.warn, name) {
 					want = 1
@@ -128,6 +143,31 @@ func TestAgentActsOnNothing(t *testing.T) {
 				if n := strings.Count(stderr, name); n != want {
 					t.Errorf("%s is named %d times, want %d:\n%s", name, n, want, stderr)
 				}
+			}
+			if _, err := os.Stat(missing); !os.IsNotExist(err) {
+				t.Errorf("%s was made (stat: %v)", missing, err)
+			}
+		})
+	}
+}
+
+// TestAgentFlags pins every flag and variable of 1.0.0's agent: a unit an earlier install wrote may carry any of them.
+func TestAgentFlags(t *testing.T) {
+	_, _, usage := runCLI(t, "agent", "-h")
+	for flag, variable := range map[string]string{
+		"hub": "MACHINATOR_HUB_URL", "token": "MACHINATOR_AGENT_TOKEN", "interval": "MACHINATOR_AGENT_INTERVAL",
+		"docker": "MACHINATOR_AGENT_DOCKER", "docker-read-only": "MACHINATOR_AGENT_DOCKER_READ_ONLY",
+		"log-level": "MACHINATOR_LOG_LEVEL", "proc-root": "MACHINATOR_AGENT_PROC_ROOT",
+		"etc-root": "MACHINATOR_AGENT_ETC_ROOT", "root": "MACHINATOR_AGENT_ROOT",
+		"run-root": "MACHINATOR_AGENT_RUN_ROOT", "state-dir": "MACHINATOR_AGENT_STATE_DIR",
+		"apt-check": "MACHINATOR_AGENT_APT_CHECK", "units": "MACHINATOR_AGENT_UNITS",
+		"timers": "MACHINATOR_AGENT_TIMERS", "certs": "MACHINATOR_AGENT_CERTS",
+		"deploy-root": "MACHINATOR_AGENT_DEPLOY_ROOT", "backup-root": "MACHINATOR_AGENT_BACKUP_ROOT",
+		"monitor-only": "MACHINATOR_AGENT_MONITOR_ONLY", "act-units": "MACHINATOR_AGENT_ACT_UNITS",
+	} {
+		t.Run(flag, func(t *testing.T) {
+			if !regexp.MustCompile(`(?m)^  -`+flag+`( |$)`).MatchString(usage) || !strings.Contains(usage, "("+variable+")") {
+				t.Errorf("no --%s (%s) in:\n%s", flag, variable, usage)
 			}
 		})
 	}
@@ -164,18 +204,18 @@ func TestAgentReopensNoRelayTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	state, err := json.Marshal(map[string]any{"spec": model.TunnelSpec{
-		Provider: model.RelayTunnel, Enabled: true, RelayAddress: "127.0.0.1", RelayUser: model.RelayUser,
-		RelaySSHPort: relay.Addr().(*net.TCPAddr).Port, RelaySocket: model.RelaySocketPath("ab12cd34"),
-		PrivateKey: string(pem.EncodeToMemory(block)),
+	state, err := json.Marshal(map[string]any{"spec": map[string]any{
+		"provider": "relay", "enabled": true, "relay_address": "127.0.0.1", "relay_user": "machinator-relay",
+		"relay_ssh_port": relay.Addr().(*net.TCPAddr).Port, "relay_socket": "/var/lib/machinator/relay/ab12cd34.sock",
+		"private_key": string(pem.EncodeToMemory(block)),
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, tunnel.Dir), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "tunnel"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, tunnel.Dir, tunnel.StateName), state, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "tunnel", "relay.json"), state, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	commandingHub(t, []model.Command{{ID: "logs", Kind: model.ContainerLogs, Target: "web"}},
@@ -219,25 +259,5 @@ func TestAgentDockerReadOnlyWired(t *testing.T) {
 	defer mu.Unlock()
 	if len(seen) == 0 || slices.ContainsFunc(seen, func(p string) bool { return p != "/_ping" }) {
 		t.Errorf("the socket was sent %q, want pings alone", seen)
-	}
-}
-
-func TestEngineDial(t *testing.T) {
-	tests := []struct {
-		name     string
-		socket   string
-		readOnly bool
-		dials    bool
-	}{
-		{"a socket", "/run/d.sock", false, true},
-		{"behind the proxy", "/run/d.sock", true, false},
-		{"no socket", "", false, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := engineDial(tt.socket, tt.readOnly) != nil; got != tt.dials {
-				t.Errorf("dials = %v, want %v", got, tt.dials)
-			}
-		})
 	}
 }

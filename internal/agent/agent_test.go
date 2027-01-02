@@ -46,25 +46,18 @@ func (f fakeHost) Listeners() []model.Listener { return f.listeners }
 // fakeSystemd is a SystemdCollector that records every call it receives and
 // returns canned answers, standing in for collect.Systemd.
 type fakeSystemd struct {
-	available  bool
-	units      []model.Unit
-	unitsErr   error
-	restartOut string
-	restartErr error
-	logsOut    string
-	logsErr    error
+	available bool
+	units     []model.Unit
+	unitsErr  error
+	logsOut   string
+	logsErr   error
 
 	// logged, when set, receives the target of every Logs call, so a test can wait for one without polling.
 	logged chan string
 
 	mu        sync.Mutex
-	restarts  []string
 	logCalls  []logCall
 	tailCalls []logCall
-	// verbOut and verbErr answer Start, Stop, Enable and Disable, and verbCalls records them as "<verb> <unit>".
-	verbOut   string
-	verbErr   error
-	verbCalls []string
 }
 
 // logCall records every argument a test might want to assert Execute()
@@ -82,13 +75,6 @@ func (f *fakeSystemd) Available(context.Context) bool { return f.available }
 
 func (f *fakeSystemd) Units(context.Context) ([]model.Unit, error) { return f.units, f.unitsErr }
 
-func (f *fakeSystemd) Restart(_ context.Context, unit string) (string, error) {
-	f.mu.Lock()
-	f.restarts = append(f.restarts, unit)
-	f.mu.Unlock()
-	return f.restartOut, f.restartErr
-}
-
 func (f *fakeSystemd) logTargets() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -97,26 +83,6 @@ func (f *fakeSystemd) logTargets() []string {
 		units = append(units, call.target)
 	}
 	return units
-}
-
-func (f *fakeSystemd) verb(verb, unit string) (string, error) {
-	f.mu.Lock()
-	f.verbCalls = append(f.verbCalls, verb+" "+unit)
-	f.mu.Unlock()
-	return f.verbOut, f.verbErr
-}
-
-func (f *fakeSystemd) Start(_ context.Context, unit string) (string, error) {
-	return f.verb("start", unit)
-}
-func (f *fakeSystemd) Stop(_ context.Context, unit string) (string, error) {
-	return f.verb("stop", unit)
-}
-func (f *fakeSystemd) Enable(_ context.Context, unit string) (string, error) {
-	return f.verb("enable", unit)
-}
-func (f *fakeSystemd) Disable(_ context.Context, unit string) (string, error) {
-	return f.verb("disable", unit)
 }
 
 func (f *fakeSystemd) Logs(_ context.Context, unit string, lines int, since, match string) (string, error) {
@@ -142,12 +108,6 @@ func (f *fakeSystemd) Tail(_ context.Context, unit string, lines int, since, mat
 	return nil
 }
 
-func (f *fakeSystemd) restartCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.restarts)
-}
-
 // fakeDocker is a DockerCollector that records every call it receives and
 // returns canned answers, standing in for collect.Docker.
 type fakeDocker struct {
@@ -169,29 +129,14 @@ type fakeDocker struct {
 	exitFail     map[string]bool
 	exitCalls    []string
 	// gate, when set, holds every Stats and ExitCode call until the test lets it go.
-	gate       *callGate
-	restartOut string
-	restartErr error
-	logsOut    string
-	logsErr    error
-	// pruneResults is what Prune returns verbatim; a test that wants a
-	// specific kind to fail sets that kind's Error field on one of these
-	// rather than reaching for a separate error field, the way collect.Docker
-	// itself never fails Prune as a whole.
-	pruneResults []model.PruneResult
+	gate    *callGate
+	logsOut string
+	logsErr error
 
-	mu         sync.Mutex
-	restarts   []string
-	statCalls  []string
-	logCalls   []logCall
-	tailCalls  []logCall
-	pruneCalls [][]model.PruneKind
-	// verbOut and verbErr answer Start and Stop, and verbCalls records them as "<verb> <container>".
-	verbOut   string
-	verbErr   error
-	verbCalls []string
-	// stackCalls records StartStack, StopStack and RestartStack as "<verb> <project>"; verbOut and verbErr answer them.
-	stackCalls []string
+	mu        sync.Mutex
+	statCalls []string
+	logCalls  []logCall
+	tailCalls []logCall
 }
 
 var _ DockerCollector = (*fakeDocker)(nil)
@@ -257,44 +202,6 @@ func (g *callGate) pass() {
 	g.now.Add(-1)
 }
 
-func (f *fakeDocker) Restart(_ context.Context, nameOrID string) (string, error) {
-	f.mu.Lock()
-	f.restarts = append(f.restarts, nameOrID)
-	f.mu.Unlock()
-	return f.restartOut, f.restartErr
-}
-
-func (f *fakeDocker) verb(verb, nameOrID string) (string, error) {
-	f.mu.Lock()
-	f.verbCalls = append(f.verbCalls, verb+" "+nameOrID)
-	f.mu.Unlock()
-	return f.verbOut, f.verbErr
-}
-
-func (f *fakeDocker) Start(_ context.Context, nameOrID string) (string, error) {
-	return f.verb("start", nameOrID)
-}
-func (f *fakeDocker) Stop(_ context.Context, nameOrID string) (string, error) {
-	return f.verb("stop", nameOrID)
-}
-
-func (f *fakeDocker) stack(verb, project string) (string, error) {
-	f.mu.Lock()
-	f.stackCalls = append(f.stackCalls, verb+" "+project)
-	f.mu.Unlock()
-	return f.verbOut, f.verbErr
-}
-
-func (f *fakeDocker) StartStack(_ context.Context, project string) (string, error) {
-	return f.stack("start", project)
-}
-func (f *fakeDocker) StopStack(_ context.Context, project string) (string, error) {
-	return f.stack("stop", project)
-}
-func (f *fakeDocker) RestartStack(_ context.Context, project string) (string, error) {
-	return f.stack("restart", project)
-}
-
 func (f *fakeDocker) Logs(_ context.Context, nameOrID string, lines int, since, match string) (string, error) {
 	f.mu.Lock()
 	f.logCalls = append(f.logCalls, logCall{target: nameOrID, lines: lines, since: since, match: match})
@@ -310,23 +217,6 @@ func (f *fakeDocker) Tail(_ context.Context, nameOrID string, lines int, since, 
 	f.tailCalls = append(f.tailCalls, logCall{target: nameOrID, lines: lines, since: since, match: match})
 	f.mu.Unlock()
 	return nil
-}
-
-// Prune records the kinds it was asked to run and returns pruneResults
-// verbatim, filling in Kind from the matching request when a test left it
-// unset so a canned reclaimed figure need not repeat the kind it belongs to.
-func (f *fakeDocker) Prune(_ context.Context, kinds []model.PruneKind) []model.PruneResult {
-	f.mu.Lock()
-	f.pruneCalls = append(f.pruneCalls, kinds)
-	f.mu.Unlock()
-	if f.pruneResults != nil {
-		return f.pruneResults
-	}
-	out := make([]model.PruneResult, len(kinds))
-	for i, k := range kinds {
-		out[i] = model.PruneResult{Kind: k, Reclaimed: 100}
-	}
-	return out
 }
 
 // testConfig is the Config every test starts from: a short interval so the
@@ -1021,9 +911,9 @@ func TestRun_NilDockerCollector(t *testing.T) {
 func TestRun_ResultRetry(t *testing.T) {
 	useFastTimings(t)
 
-	systemd := &fakeSystemd{available: true, restartOut: "ok"}
+	systemd := &fakeSystemd{available: true, logsOut: "ok"}
 	host := fakeHost{info: model.HostInfo{Hostname: "box1"}}
-	cmd := model.Command{ID: "cmd-retry", Kind: model.RestartUnit, Target: "svc.service", IssuedAt: time.Now()}
+	cmd := model.Command{ID: "cmd-retry", Kind: model.UnitLogs, Target: "svc.service", IssuedAt: time.Now()}
 
 	var reportCalls int32
 	mux := http.NewServeMux()
@@ -1163,7 +1053,7 @@ func TestExecute_LogsForwardSinceAndMatch(t *testing.T) {
 				ID: "cmd-1", Kind: tt.kind, Target: "nginx.service",
 				Lines: 42, Since: "30m", Match: "error",
 			}
-			result := Execute(context.Background(), c, cmd, nil)
+			result := Execute(context.Background(), c, cmd)
 			if !result.OK {
 				t.Fatalf("result = %+v, want ok", result)
 			}
@@ -1189,105 +1079,14 @@ func TestExecute_LogsForwardSinceAndMatch(t *testing.T) {
 	}
 }
 
-// fakeDeploy is agent.DeployExecutor: it records the spec it was handed and
-// answers with whatever the test set, so the executor's own contract -- one
-// result per command, carrying the log either way -- is what is under test
-// rather than anything git or Docker does.
-type fakeDeploy struct {
-	mu          sync.Mutex
-	deploys     []model.DeploySpec
-	rollbacks   []model.DeploySpec
-	builds      []model.DeploySpec
-	tasks       []model.TaskSpec
-	removed     []string
-	removedApps []model.DeploySpec
-
-	log    string
-	commit string
-	images map[string]string
-	output string
-	err    error
-}
-
-func (f *fakeDeploy) Deploy(_ context.Context, spec model.DeploySpec, _ io.Writer) (string, string, map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deploys = append(f.deploys, spec)
-	return f.log, f.commit, f.images, f.err
-}
-
-func (f *fakeDeploy) Rollback(_ context.Context, spec model.DeploySpec, _ io.Writer) (string, string, map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.rollbacks = append(f.rollbacks, spec)
-	return f.log, f.commit, f.images, f.err
-}
-
-func (f *fakeDeploy) Build(_ context.Context, spec model.DeploySpec, _ io.Writer) (string, string, map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.builds = append(f.builds, spec)
-	return f.log, f.commit, f.images, f.err
-}
-
-func (f *fakeDeploy) RunTask(_ context.Context, spec model.TaskSpec) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.tasks = append(f.tasks, spec)
-	return f.output, f.err
-}
-
-func (f *fakeDeploy) RemoveDatabase(_ context.Context, databaseID string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removed = append(f.removed, databaseID)
-	return f.output, f.err
-}
-
-func (f *fakeDeploy) RemoveApplication(_ context.Context, spec model.DeploySpec) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removedApps = append(f.removedApps, spec)
-	return f.output, f.err
-}
-
-func TestTimeoutForDeployIsLongerThanACommand(t *testing.T) {
-	// A deploy clones a repository and pulls images; the 25 seconds a restart
-	// gets would fail every real one.
-	if timeoutFor(model.DeployApplication) <= timeoutFor(model.RestartUnit) {
-		t.Errorf("a deploy is bounded at %s, a restart at %s: a deploy needs the longer one",
-			timeoutFor(model.DeployApplication), timeoutFor(model.RestartUnit))
-	}
-	if timeoutFor(model.RollbackApplication) != timeoutFor(model.DeployApplication) {
-		t.Error("a rollback is bounded differently from a deploy")
-	}
-}
-
-// TestTimeoutForConfigureProxy checks that a configure_proxy command is
-// bounded by proxyTimeout rather than the 25-second commandTimeout every
-// other kind gets: the first one on a host pulls the Caddy image, which the
-// hub is deliberately not waiting on inside a request.
-func TestTimeoutForConfigureProxy(t *testing.T) {
-	if got, want := timeoutFor(model.ConfigureProxy), proxyTimeout; got != want {
-		t.Errorf("timeoutFor(ConfigureProxy) = %s, want proxyTimeout %s", got, want)
-	}
-	if timeoutFor(model.ConfigureProxy) == commandTimeout {
-		t.Error("configure_proxy must not use the 25-second command timeout")
-	}
-}
-
-func TestTimeoutForBackupIsLongerThanACommand(t *testing.T) {
-	// A dump moves a whole database over the network; the 25 seconds a
-	// restart gets would fail every real one.
-	if timeoutFor(model.BackupDatabase) <= timeoutFor(model.RestartUnit) {
-		t.Errorf("a backup is bounded at %s, a restart at %s: a backup needs the longer one",
-			timeoutFor(model.BackupDatabase), timeoutFor(model.RestartUnit))
-	}
-	if timeoutFor(model.SaveDatabase) != timeoutFor(model.BackupDatabase) {
-		t.Error("a save is bounded differently from a backup")
-	}
-	if timeoutFor(model.RestoreDatabase) != timeoutFor(model.BackupDatabase) {
-		t.Error("a restore is bounded differently from a backup")
+func TestTimeoutFor(t *testing.T) {
+	for kind, want := range map[model.CommandKind]time.Duration{
+		model.UnitLogs: commandTimeout, model.ContainerLogs: commandTimeout,
+		model.StreamUnitLogs: streamTimeout, model.StreamContainerLogs: streamTimeout,
+	} {
+		if got := timeoutFor(kind); got != want {
+			t.Errorf("timeoutFor(%s) = %s, want %s", kind, got, want)
+		}
 	}
 }
 

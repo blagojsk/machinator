@@ -1,7 +1,7 @@
 # Security
 
-machinator holds host tokens, a secrets key and the means to restart units on a fleet, so access bugs matter.
-Examples: acting on a host without the `act` scope, reading another organization's hosts or variables, a secret
+machinator holds host tokens, a secrets key and a view of every host in a fleet, so access bugs matter.
+Examples: changing the hub's records without the `act` scope, reading another organization's hosts or logs, a secret
 stored or shown in clear, or an agent that accepts a command outside `model.CommandKind`.
 
 ## Reporting

@@ -301,8 +301,8 @@ offline and a host whose numbers are zero.
 
 A discovered application and a stack SHALL carry `health` derived by the same function over their own
 containers, with no bound checks: a check is bound to a row in `applications`, and a discovered application or
-a stack has no such row to be bound to. An operator who wants a check counted against something machinator
-did not deploy SHALL make it an application, which is what `applications` is for.
+a stack has no such row to be bound to. No row can be added there any more, so a check can be bound only to an
+application an earlier release stored.
 
 For a stack, `health` SHALL sit beside the `state` the `compose-stacks` spec defines and SHALL NOT replace it.
 The two answer different questions and the mapping between them SHALL be exactly this: a stack on an offline
@@ -359,12 +359,11 @@ alone and nothing is missing from either.
 ### Requirement: Health is a read, and alerting reaches it through the events beneath it
 
 `health` SHALL travel with the application: `GET /api/projects/{project}/environments/{env}/applications` and
-`…/applications/{app}`, `GET /api/applications`, the `list_applications` and `get_application` tools, the
-answers of `POST` and `PUT` on an application and of `create_application` and `update_application`,
+`…/applications/{app}`, `GET /api/applications`, the `list_applications` and `get_application` tools,
 `GET /api/hosts/{host}/discovered`, the `list_discovered_applications` tool, `get_host`'s
 `discovered_applications` and with it the `machinator://hosts/{host}` resource, and the projects page
 (`/projects`) and the host page on the dashboard SHALL each carry it. Every one of these is an added key on a
-shape that already exists. A `health` a caller sends in a body SHALL be ignored: it is derived, never stored.
+shape that already exists. It is derived, never stored.
 
 A list SHALL derive health in bulk — the containers of every host the listed applications name in one read,
 and every bound check's latest result in one read — never one query per application, the rule the `dashboard`

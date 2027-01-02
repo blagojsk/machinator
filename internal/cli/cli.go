@@ -19,8 +19,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/blagojsk/machinator/internal/hub/store"
 )
 
 // Program is the name the binary was invoked by; main sets it so usage and
@@ -44,13 +42,6 @@ type env struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
-	// cloudProviders builds the client for one cloud provider account, the seam a test hands a fake.
-	cloudProviders cloudProviderBuilder
-}
-
-// defaultEnv is the one env built outside a test: the process's streams and the real provider clients.
-func defaultEnv(stdin io.Reader, stdout, stderr io.Writer) env {
-	return env{stdin: stdin, stdout: stdout, stderr: stderr, cloudProviders: cloudProviderFor}
 }
 
 // Run executes the command line (arguments without the program name) and
@@ -67,12 +58,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runWith(ctx, defaultEnv(stdin, stdout, stderr), args)
-}
-
-// runWith is run over an env a test has built.
-func runWith(ctx context.Context, e env, args []string) int {
-	stderr := e.stderr
+	e := env{stdin: stdin, stdout: stdout, stderr: stderr}
 	err := dispatch(ctx, e, args)
 	switch {
 	case err == nil:
@@ -94,7 +80,7 @@ func runWith(ctx context.Context, e env, args []string) int {
 		}
 		return exitUsage
 	}
-	fmt.Fprintf(stderr, "%s: %v\n", Program, previewSentence(err))
+	fmt.Fprintf(stderr, "%s: %v\n", Program, err)
 	return exitError
 }
 
@@ -147,8 +133,6 @@ func dispatch(ctx context.Context, e env, args []string) error {
 		return runHost(ctx, e, args[1:])
 	case "token":
 		return runToken(ctx, e, args[1:])
-	case "fleet":
-		return runFleet(ctx, e, args[1:])
 	case "channel":
 		return runChannel(ctx, e, args[1:])
 	case "route":
@@ -161,14 +145,8 @@ func dispatch(ctx context.Context, e env, args []string) error {
 		return runEnv(ctx, e, args[1:])
 	case "app":
 		return runApp(ctx, e, args[1:])
-	case "source":
-		return runSource(ctx, e, args[1:])
-	case "registry":
-		return runRegistry(ctx, e, args[1:])
 	case "tag":
 		return runTag(ctx, e, args[1:])
-	case "var":
-		return runVar(ctx, e, args[1:])
 	case "secrets":
 		return runSecrets(ctx, e, args[1:])
 	case "events":
@@ -177,20 +155,8 @@ func dispatch(ctx context.Context, e env, args []string) error {
 		return runStatusPage(ctx, e, args[1:])
 	case "plan":
 		return runPlan(ctx, e, args[1:])
-	case "tunnel":
-		return runTunnel(ctx, e, args[1:])
-	case "cloud":
-		return runCloud(ctx, e, args[1:])
 	case "rule":
 		return runRule(ctx, e, args[1:])
-	case "cleanup":
-		return runCleanup(ctx, e, args[1:])
-	case "db":
-		return runDB(ctx, e, args[1:])
-	case "storage":
-		return runStorage(ctx, e, args[1:])
-	case "runbook":
-		return runRunbook(ctx, e, args[1:])
 	case "remote":
 		return runRemote(ctx, e, args[1:])
 	}
@@ -364,7 +330,7 @@ func newLogger(w io.Writer, level string) (*slog.Logger, error) {
 
 func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "%s: application monitoring for a VPS fleet\n", Program)
-	fmt.Fprintln(w, "It only monitors: a command that would change a host or a provider is refused.")
+	fmt.Fprintln(w, "It only monitors: no command changes a host or a provider.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintf(w, "  %s hub [flags]                  serve the API, MCP endpoint and dashboard\n", Program)
@@ -388,8 +354,6 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s host list\n", Program)
 	fmt.Fprintf(w, "  %s host remove HOST              by id or by name\n", Program)
 	fmt.Fprintf(w, "  %s host rotate HOST --org ORG    give an agent host a new token\n", Program)
-	fmt.Fprintf(w, "  %s host update HOST --version V --hub URL --token T   update one host's agent\n", Program)
-	fmt.Fprintf(w, "  %s fleet update --version V --hub URL --token T       update every online host's agent\n", Program)
 	fmt.Fprintf(w, "  %s token create --name N --org ORG   create an API token and print it\n", Program)
 	fmt.Fprintf(w, "  %s token list\n", Program)
 	fmt.Fprintf(w, "  %s token revoke ID\n", Program)
@@ -408,47 +372,17 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s rule add --name N --org ORG --metric M --op gt|lt --threshold T [--host H]\n", Program)
 	fmt.Fprintf(w, "  %s rule list\n", Program)
 	fmt.Fprintf(w, "  %s rule remove ID\n", Program)
-	fmt.Fprintf(w, "  %s cleanup add --host H --kinds images,volumes --every 24h   schedule Docker cleanup\n", Program)
-	fmt.Fprintf(w, "  %s cleanup list\n", Program)
-	fmt.Fprintf(w, "  %s cleanup remove ID\n", Program)
-	fmt.Fprintf(w, "  %s cleanup run --host H --kinds images,volumes   run it now\n", Program)
-	fmt.Fprintf(w, "  %s db add|list|show|remove|backup|backups|verify|restore|schedule ...   managed databases\n",
-		Program)
-	fmt.Fprintf(w, "  %s storage add|list|remove ...   S3-compatible targets backups are written to\n", Program)
-	fmt.Fprintf(w, "  %s runbook add|list|show|remove|run|runs|approve|reject ...   plans of act steps, gated on approval\n", Program)
 	fmt.Fprintf(w, "  %s remote <command> --hub URL --token TOKEN     drive a hub remotely; see remote -h\n", Program)
-	fmt.Fprintf(w, "  %s project add|list|remove ...     projects, and the environments in them\n", Program)
-	fmt.Fprintf(w, "  %s env add|list|remove --project P\n", Program)
-	fmt.Fprintf(w, "  %s app add|list|remove|set ...     applications, on the hosts they run on\n", Program)
-	fmt.Fprintf(w, "  %s source add|list|show|remove ... git credentials an application clones with\n", Program)
-	fmt.Fprintf(w, "  %s registry add|list|remove ...    image registries a build pushes to and a deploy pulls from\n", Program)
+	fmt.Fprintf(w, "  %s project list|remove ...         projects, and the environments in them\n", Program)
+	fmt.Fprintf(w, "  %s env list|remove --project P\n", Program)
+	fmt.Fprintf(w, "  %s app list|remove ...             applications, on the hosts they run on\n", Program)
 	fmt.Fprintf(w, "  %s tag add|remove|list ...\n", Program)
-	fmt.Fprintf(w, "  %s var set|list|unset|import ...   environment variables and secrets\n", Program)
 	fmt.Fprintf(w, "  %s secrets rotate|status ...         rotate the secrets key, or show where it stands\n", Program)
 	fmt.Fprintf(w, "  %s plan list                     the hosted mode's plans\n", Program)
 	fmt.Fprintf(w, "  %s plan set ID --host-limit N --price MINOR --provider-ref LINK\n", Program)
-	fmt.Fprintf(w, "  %s cloud credential add|list|remove ...   provider accounts, by their token\n", Program)
-	fmt.Fprintf(w, "  %s cloud server add|list|remove ...       create and delete servers at a provider\n", Program)
-	fmt.Fprintf(w, "  %s cloud options --credential C\n", Program)
-	fmt.Fprintf(w, "  %s tunnel credential add|list|remove ...  reaching hosts with no public address\n", Program)
 	fmt.Fprintf(w, "  %s version\n", Program)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "--org may be left out while the hub has exactly one organization.")
-	fmt.Fprintln(w, "cleanup, db and storage talk to a running hub over --hub and --token (an API token with the")
-	fmt.Fprintln(w, "act scope for anything that changes something), rather than opening the database the way")
-	fmt.Fprintln(w, "host and token do.")
 	fmt.Fprintln(w, "Every flag has an environment variable of the same meaning; the flag wins.")
 	fmt.Fprintln(w, "Run a command with -h for its flags.")
-}
-
-// previewSentence is err, except that a refusal because a preview is involved is answered by its one sentence and
-// not by the store's wrapping of it: the three commands that change an application, and the three that delete one
-// or what is above one, all end in the store's check.
-func previewSentence(err error) error {
-	for _, target := range []error{store.ErrIsPreview, store.ErrHasPreviews} {
-		if errors.Is(err, target) {
-			return target
-		}
-	}
-	return err
 }

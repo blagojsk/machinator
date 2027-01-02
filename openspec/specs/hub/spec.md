@@ -2,17 +2,17 @@
 
 ## Purpose
 
-The hub is the one process every agent reports to and every API, MCP and dashboard request reaches the store
-through. It ingests reports, turns every state change into an event, brokers commands and live output back to
-hosts, runs checks and alerting, and is the only thing that ever deletes history.
+The hub is the one process every agent reports to and every API, MCP and dashboard request reaches the store through.
+It ingests reports, turns every state change into an event, asks hosts for their logs, runs checks and alerting, and
+is the only thing that ever deletes history.
 
 ## Requirements
 
 ### Requirement: Service is the only door to the store
 
 `internal/hub.Service` SHALL be the only door to the store. It SHALL own ingest, the command broker, the
-subscriber broker, the stream broker, the terminal registry, offline detection, releases, checks, alerting,
-deploys, discovered applications, databases and backups, scheduled tasks, retention, rollups and cleanup.
+subscriber broker, the stream broker, offline detection, releases, checks, alerting, discovered applications,
+retention and rollups.
 
 #### Scenario: A handler, tool or dashboard page needs the store
 - **WHEN** an API handler, an MCP tool, or a dashboard page needs anything from the store
@@ -42,51 +42,6 @@ row the same fact rather than three readings of it.
 - **WHEN** ingest detects that a unit has entered `failed`
 - **THEN** the difference becomes an event through `Emit`
 - **AND** alerting sees that event, never the report it came from
-
-### Requirement: A request handler never waits on an agent beyond the command timeout
-
-A request handler SHALL NOT wait on an agent beyond the command timeout for its kind. A host that is not polling
-SHALL be answered inside that bound: `RunCommand` returns `ErrHostUnreachable`, which the API answers 503 and a
-tool answers as a tool error, and a command whose result never arrives within the bound returns
-`ErrCommandTimeout`, which the API answers 504. No request SHALL be left parked on a silent host.
-
-`restart_unit`, `restart_container` and the six lifecycle kinds write an `action` event naming the actor even when
-the command was delivered and no result arrived inside the bound (`ErrCommandTimeout`), because such a command
-may have run: the event's Message SHALL be `<verb> of <target> requested by <actor>: no answer within <timeout>;
-the agent may still run it` when an agent had taken the command, and `<verb> of <target> requested by <actor>:
-withdrawn: no agent took it within <timeout>` when it had not, the verb being `restart`, `start`, `stop`, `enable`
-or `disable`. When the wait ends without an answer, whether on the timeout or because the caller left, the hub
-SHALL withdraw the command from the host's queue if no agent has collected it, so an agent that comes back does not
-run what nobody is waiting for; a command an agent already took cannot be withdrawn. A streaming command, which
-nobody waits for, is never withdrawn. A command that was never delivered
-(`ErrHostUnreachable`) SHALL write none, since it changed nothing on the host. The error the caller receives is
-the same in both cases.
-
-#### Scenario: A restart is asked of a host that is not polling
-- **WHEN** a request asks for a restart on a host whose last poll is older than the offline threshold
-- **THEN** the hub answers inside the command timeout with `ErrHostUnreachable`
-- **AND** the API renders that as 503
-- **AND** no `action` event is written
-
-#### Scenario: A restart is delivered and never answered
-- **WHEN** a request asks for a restart on a host that is polling, and no result arrives inside the command
-  timeout
-- **THEN** the hub answers with `ErrCommandTimeout`, which the API renders as 504
-- **AND** an `action` event is written naming the actor, with the message
-  `restart of <target> requested by <actor>: no answer within <timeout>; the agent may still run it` when an
-  agent had taken the command
-- **AND** when no agent had, the command is withdrawn from the queue, so an agent that connects later is handed
-  nothing, and the message is `restart of <target> requested by <actor>: withdrawn: no agent took it within <timeout>`
-
-### Requirement: Retention is the store's job, run from one ticker, and nothing else deletes
-
-Deleting history SHALL be the store's job, driven from the hub's one retention ticker; nothing else in the hub
-SHALL delete. The one other deletion — pruning backups past each schedule's `keep` — is retention too: a `keep`
-is a window, run from a ticker like the other. See the retention requirement below for the windows themselves.
-
-#### Scenario: Nothing but the two tickers deletes
-- **WHEN** any part of the hub other than the retention ticker or the backup prune wants history gone
-- **THEN** there is no path for it: deletion happens on those tickers, in the store, and nowhere else
 
 ### Requirement: A report updates the host and appends samples and snapshots
 
@@ -120,26 +75,25 @@ SHALL become an event:
 - a listener appearing or disappearing (by proto, address and port, not by the pid that happens to hold it) →
   `listener_opened` / `listener_closed`, with Subject `"tcp:443"`, proto and port only
 - a host that was offline reporting → `host_online`
-- a report's `HostInfo.AgentVersion` differing from the one the host last reported → `agent_updated`, which is
-  what a `self_update` command's restart looks like from here
+- a report's `HostInfo.AgentVersion` differing from the one the host last reported → `agent_updated`
 
-A container that disappears while running SHALL be `container_exited`, unless it is a one-off: its stored restart policy
-is `no` and it is of no compose project the hub itself runs, an application's, a preview's or a database's. Nothing was
-meant to bring a one-off back, so it SHALL be `container_removed` (info), which opens no alert, and
-`container_healthy` as well when its `container_unhealthy` alert is open. A restart policy that is not known, or any
-other, SHALL be `container_exited`. A container that disappears while stopped SHALL be `container_recovered`, so its
-alert resolves, and `container_healthy` as well when its `container_unhealthy` alert is open; a stack that disappears
-while `running` SHALL be `stack_degraded`, unless every container of it was a one-off, and one that
-disappears while `partial` or `stopped` `stack_recovered`. A report with Docker absent SHALL clear the snapshot
-without raising anything. A report with `containers_failed` `true` says nothing about containers: ingest SHALL leave
-the container snapshot, the open container alerts and the container restart clocks as they are. A report with
-`units_failed` `true` says nothing about units: ingest SHALL leave the unit snapshot, the open unit alerts and the
-unit restart clocks as they are. A report with a non-empty `units_unknown` says the agent could not compute some unit
-rows this time: ingest SHALL carry the previous row of each unit `units_unknown` names, and of no other unit, that
-the report has no row for into the new snapshot, so it is neither replaced by a guess nor read as gone, and a name
-with no previous row SHALL stay absent. A name the report has a row for SHALL NOT be duplicated. The process snapshot
-SHALL NOT be diffed: an inventory of what is running is not a state machine, and there is no `process_failed` to
-raise.
+A container that disappears while running SHALL be `container_exited`, unless it is a one-off: its stored restart
+policy is `no` and it is of no compose project an earlier release named as its own, an application's, a preview's or a
+database's. Nothing was meant to bring a one-off back, so it SHALL be `container_removed` (info), which opens no
+alert, and `container_healthy` as well when its `container_unhealthy` alert is open. A restart policy that is not
+known, or any other, SHALL be `container_exited`. A container that disappears while stopped SHALL be
+`container_recovered`, so its alert resolves, and `container_healthy` as well when its `container_unhealthy` alert is
+open; a stack that disappears while `running` SHALL be `stack_degraded`, unless every container of it was a one-off,
+and one that disappears while `partial` or `stopped` `stack_recovered`. A report with Docker absent SHALL clear the
+snapshot without raising anything. A report with `containers_failed` `true` says nothing about containers: ingest
+SHALL leave the container snapshot, the open container alerts and the container restart clocks as they are. A report
+with `units_failed` `true` says nothing about units: ingest SHALL leave the unit snapshot, the open unit alerts and
+the unit restart clocks as they are. A report with a non-empty `units_unknown` says the agent could not compute some
+unit rows this time: ingest SHALL carry the previous row of each unit `units_unknown` names, and of no other unit,
+that the report has no row for into the new snapshot, so it is neither replaced by a guess nor read as gone, and a
+name with no previous row SHALL stay absent. A name the report has a row for SHALL NOT be duplicated. The process
+snapshot SHALL NOT be diffed: an inventory of what is running is not a state machine, and there is no `process_failed`
+to raise.
 
 #### Scenario: A container disappears while it was running
 - **WHEN** a running container is absent from the next report
@@ -150,8 +104,8 @@ raise.
 - **THEN** ingest raises `container_removed`, and no alert opens and nobody is notified
 
 #### Scenario: A deployed application's container is removed
-- **WHEN** a running container of an application machinator deployed, whose restart policy is `no`, is absent from the
-  next report
+- **WHEN** a running container of an application an earlier release deployed, whose restart policy is `no`, is absent
+  from the next report
 - **THEN** ingest raises `container_exited`
 
 #### Scenario: The restart policy is not known
@@ -182,112 +136,36 @@ raise.
 
 ### Requirement: The command broker runs one command at a time per host and times out waiting for a result
 
-The command broker SHALL keep an in-memory queue and the parked long-poll per host. `RunCommand` SHALL queue a
-command, wait for its result or the command timeout, and SHALL return `ErrHostUnreachable` when no poll has
-arrived within the offline threshold.
+The command broker SHALL keep an in-memory queue and the parked long-poll per host. It SHALL queue a
+command, wait for its result or the log timeout, and SHALL return `ErrHostUnreachable` when the host is offline.
 
-How long the hub waits is stated here and nowhere else: `command_timeout` (default 30 s) for an ordinary kind,
-`logs_timeout` (15 s) for a log fetch, `update_timeout` (60 s) for a `self_update`, `deploy_timeout` (20 min) for
-the three deploy kinds and the two backup kinds, `proxy_timeout` (6 min) for a proxy or a tunnel configuration,
-and 5 minutes for `run_application_task`. Every one of them is longer than the agent's own bound on the same kind
-— those are stated once in the `agent` spec — so the agent gives up first and the hub is still waiting to record
-the result that says why.
+The broker SHALL take the four log kinds and no other (see the `monitor-only` spec). How long the hub waits is stated
+here and nowhere else: 15 s for a log fetch, the only kind whose result it waits for. That is shorter than the agent's
+own bound on it, which the `agent` spec states, so the hub gives up first and a result that comes later reaches nobody.
 
 #### Scenario: A host stops polling before its command completes
-- **WHEN** `RunCommand` is waiting on a host that has not polled within the offline threshold
-- **THEN** it returns `ErrHostUnreachable`
+- **WHEN** a log is asked of a host that is offline
+- **THEN** the broker returns `ErrHostUnreachable` and queues nothing
 
 #### Scenario: The hub outwaits the agent on every kind
-- **WHEN** a command of any kind is queued to a host
+- **WHEN** a log fetch is queued to a host
 - **THEN** the hub's wait for its result is longer than the bound the agent puts on running it
 - **AND** a command that outlasts the agent's bound comes back as a result, not as a timeout on the hub's side
 
-### Requirement: The subscriber broker fans out events and sample notices per organization, in-memory, per process
-
-`Subscribe(orgID)` SHALL hand its caller — the dashboard's `/ui/stream`, and the MCP endpoint for progress and
-for resource subscriptions — a channel of every event, sample notice and work notice in that organization from
-that moment on. `Emit` SHALL publish right after its own store write, so a subscriber SHALL be fed only what
-already reached the database; `Ingest` SHALL publish a sample notice once every write of the report it accepted
-has landed. Fan-out SHALL be per organization and SHALL live in this one process's memory only — a second hub
-process behind a load balancer publishes only to the subscribers that connected to it — and a subscriber whose
-buffer is full SHALL be dropped from that push rather than waited for.
-
-A work notice SHALL say that a queued piece of work changed state, and nothing else: its `Kind` (`deployment`,
-`backup`, `restore`, `database`, `cloud_server` or `runbook_run`), the row's `ID`, its new `State` in the words
-the row uses, and `Done` when that state is terminal. The hub SHALL publish one, after the store write that
-made the change and after `Emit` where the change has an outcome event, when: a deployment is claimed
-(`running`) and when it finishes; a backup finishes; a restore that is not a verification finishes (`succeeded`
-or `failed`, the backup's id); a database leaves `creating`; a provisioned server leaves `creating`; and a
-runbook run is claimed, records a step (`step_succeeded` or `step_failed`), and ends. A work notice SHALL NOT be
-stored, SHALL NOT reach the event handler and SHALL NOT be written to `/ui/stream`, which ignores it as it ignores
-any update it has no frame for.
-
-#### Scenario: A subscriber's buffer is full
-- **WHEN** a subscriber's channel buffer is full at the moment an event or sample notice is published
-- **THEN** that subscriber is dropped from that one push rather than blocking the publisher
-
-#### Scenario: A deployment is claimed
-- **WHEN** the dispatcher claims a queued deployment
-- **THEN** the organization's subscribers receive a work notice of kind `deployment` with that row's id and the
-  state `running`, and no event is written for it
-
-#### Scenario: A work notice stays inside its organization
-- **WHEN** a deployment in one organization changes state
-- **THEN** no subscriber of another organization receives its work notice
-
 ### Requirement: The stream broker delivers a host's live output to watchers as one more kind of update
 
-The stream broker SHALL hold one live channel from a host to whoever is watching it, in this same process's
-memory: a followed log, or a deploy's build log arriving as it is written. `TailUnitLogs` and
-`TailContainerLogs` SHALL create a stream, queue the streaming command that will fill it, and return its id
-without waiting for the host; an offline host SHALL be refused there and then, exactly as a restart is. What
-the host writes SHALL arrive through `ReceiveStream` — the agent's own chunked request, read and published as
-it lands, never buffered — or, for an SSH host, through `WriteStream` straight from the poller, since the hub
-is already the one running the follow. Each chunk SHALL be fanned out as an `Update` through the subscriber
-broker, so a stream is one more kind of update and not a second delivery mechanism, and a watcher too slow to
-keep up SHALL drop chunks rather than holding up the host.
+The stream broker SHALL hold one live channel from a host to whoever is watching it, in this same process's memory: a
+followed log. `TailUnitLogs` and `TailContainerLogs` SHALL create a stream, queue the streaming command that will fill
+it, and return its id without waiting for the host; an offline host SHALL be refused there and then, exactly as a log
+fetch is. What the host writes SHALL arrive through `ReceiveStream` — the agent's own chunked request, read and
+published as it lands, never buffered — or, for an SSH host, through `WriteStream` straight from the poller, since the
+hub is already the one running the follow. Each chunk SHALL be fanned out as an `Update` through the subscriber
+broker, so a stream is one more kind of update and not a second delivery mechanism, and a watcher too slow to keep up
+SHALL drop chunks rather than holding up the host.
 
 #### Scenario: TailUnitLogs is called against an offline host
 - **WHEN** `TailUnitLogs` or `TailContainerLogs` is called against a host that is offline
-- **THEN** the call is refused immediately, exactly as a restart against that host would be
-
-### Requirement: A stream ends for one of a fixed set of reasons, each announced by a final chunk
-
-A stream SHALL end when its last watcher goes away, when nobody ever came to watch it (30 s), when
-`MACHINATOR_HUB_STREAM_MAX` passes, when the hub stops, or when the host is done; every ending SHALL be published as a
-final chunk saying why. A build log's stream SHALL be the one exception to the first two reasons: it SHALL be produced
-whether or not anybody is watching, so it lives as long as the deploy does and somebody opening the page
-halfway through still sees the rest.
-
-#### Scenario: Nobody ever watches a stream
-- **WHEN** a stream is created and 30 seconds pass with no watcher
-- **THEN** the stream ends
-- **AND** a final chunk is published saying why
-
-#### Scenario: A deploy's build log stream has no watcher
-- **WHEN** a deploy's build log stream has no current watcher
-- **THEN** the stream is still produced for as long as the deploy runs
-
-#### Scenario: The hub stops while a stream is watched
-- **WHEN** the hub is told to stop while a stream has a watcher
-- **THEN** the stream ends and its final chunk says `the hub is stopping`
-
-### Requirement: The terminal registry tracks one open shell per session and refuses ineligible requests up front
-
-The terminal registry SHALL hold, per open shell, in this same process's memory: who opened it, on which host,
-inside which container, the stream carrying its output, and the queue its keystrokes wait in. `OpenTerminal`
-SHALL refuse a token outright, SHALL refuse a person who may only read, SHALL refuse an SSH host, and SHALL
-refuse a host that is not reporting; otherwise it SHALL create the stream, queue the command, and answer with
-both ids without waiting for the host. A ticker every 30 s SHALL end every session past one of its limits — see
-the `web-terminal` spec for all of them. Nothing about a session SHALL be stored; its two events are.
-
-#### Scenario: A read-only principal opens a terminal
-- **WHEN** a principal who may only read requests a terminal
-- **THEN** `OpenTerminal` refuses the request
-
-#### Scenario: A terminal is requested against a host that is not reporting
-- **WHEN** `OpenTerminal` is called against a host that is not currently reporting
-- **THEN** the request is refused
+- **THEN** the call is refused immediately, exactly as a log fetch against that host would be
 
 ### Requirement: Offline detection marks a silent host offline on a ticker
 
@@ -298,31 +176,6 @@ and SHALL emit `host_offline`.
 - **WHEN** a host's last report is older than `offline_after`
 - **THEN** the offline ticker marks it offline
 - **AND** the hub emits `host_offline`
-
-### Requirement: Releases are listed and downloaded from GitHub through a cached interface
-
-`internal/hub/release.Source` SHALL list the repository's releases through the GitHub API and SHALL download
-one release's binary by asset id, verifying it against the release's own checksums file exactly as
-`deploy/install.sh` does. Both the version list and an extracted binary SHALL be cached for ten minutes, so a
-fleet of agents asking about the same release in the same window costs GitHub one call, not one per agent.
-`GET /api/releases` and `GET /api/agent/release/{version}/{arch}` SHALL be `hub.Service` methods over a
-`ReleaseSource` interface, so a test never has to reach GitHub to exercise either. `MACHINATOR_GITHUB_TOKEN`
-SHALL be optional, needed only for a private repository or to lift GitHub's anonymous rate limit;
-`MACHINATOR_RELEASES_REPO` defaults to `blagojsk/machinator`.
-
-A download SHALL go on when the request that started it ends, and SHALL be given up after ten minutes. A request for an
-agent's binary SHALL wait for it 30 seconds at most, less than an agent waits for its hub, and then answer 503 with
-`the hub is still downloading this release: try again in a minute`. Every other answer from GitHub, and the start of
-each, SHALL have 30 seconds.
-
-#### Scenario: The hub's connection is slow
-- **WHEN** an agent asks for a release whose download takes the hub longer than 30 seconds
-- **THEN** the answer is a 503 that says the download goes on
-- **AND** the same request, once the download has ended, answers the binary without a second download
-
-#### Scenario: A fleet of agents asks about the same release within the cache window
-- **WHEN** many agents request the same release within ten minutes of each other
-- **THEN** the hub calls GitHub once for that release, not once per agent
 
 ### Requirement: Checks probe their URL on their own interval and raise check_down and check_up
 
@@ -358,9 +211,9 @@ that heard it open.
 An alert SHALL record its `severity` and `message` from the event that opens it, held or not. An opening SHALL be
 held, and a resolution SHALL be silent, as the requirement "A snooze holds notifications by level, the most
 specific level deciding" says: a resolution is silent if and only if the alert's `held_by` is set at the moment it
-resolves, whatever the snoozes now are, and is otherwise sent exactly as without a snooze. `runbook_pending` and
-`subscription_lapsed`, and their resolutions `runbook_decided` and `subscription_activated`, SHALL be exempt from
-every snooze: they ask a person to act, and holding them would hide the one request that waits on that person.
+resolves, whatever the snoozes now are, and is otherwise sent exactly as without a snooze. `subscription_lapsed`, and
+its resolution `subscription_activated`, SHALL be exempt from every snooze: it asks a person to act, and holding it
+would hide the one request that waits on that person.
 
 `container_unhealthy` and `container_healthy`, and `stack_degraded` and `stack_recovered`, SHALL each be one such
 pair, exactly as `container_exited` and `container_recovered` are.
@@ -370,7 +223,7 @@ pair, exactly as `container_exited` and `container_recovered` are.
 - **THEN** no new notification is sent
 
 #### Scenario: A person is asked to act during a snooze
-- **WHEN** an `org` snooze is active and a `runbook_pending` event is recorded
+- **WHEN** an `org` snooze is active and a `subscription_lapsed` event is recorded
 - **THEN** its alert opens with `held_by` empty and every matching channel is notified
 
 #### Scenario: A recovery event has a lower severity than a route's floor
@@ -414,16 +267,6 @@ exists yet.
 - **WHEN** the hub starts with `MACHINATOR_HUB_WEBHOOK` set and a channel named `default-webhook` already exists
 - **THEN** the hub does not create another one
 
-### Requirement: The hub queues deploys and rollbacks and drains them on a ticker
-
-`Deploy` and `Rollback` SHALL write one `deployments` row per host and return; a ticker every five seconds
-SHALL claim whatever is queued, send its host one command, and record the result — see the `deploys` spec.
-
-#### Scenario: A deploy is requested
-- **WHEN** `Deploy` is called for a host
-- **THEN** it writes one `deployments` row for that host and returns without waiting
-- **AND** the five-second ticker later claims it, sends the host one command, and records the result
-
 ### Requirement: The hub groups a host's containers into discovered applications
 
 `DiscoveredApplications` SHALL group a host's containers into the applications an existing deployment tool
@@ -435,35 +278,14 @@ already manages, from the labels it left on them, and SHALL add the systemd serv
   labels
 - **THEN** it groups those containers into that tool's applications
 
-### Requirement: The hub queues managed-database provisioning and prunes backups past their own retention on a ticker
-
-`CreateDatabase` SHALL queue the deploy that brings a managed database up; a ticker every minute SHALL queue the
-backup schedules that have come round and SHALL prune what is past each one's `keep`, at the storage target and
-in the table — see the `databases` spec. This is the one deletion in the hub besides retention, and it is
-retention: a `keep` is a window, run from one ticker like the other.
-
-#### Scenario: A backup schedule's keep window has passed
-- **WHEN** a backup is older than its schedule's `keep`
-- **THEN** the minute ticker prunes it from the storage target and from the table
-
-### Requirement: The hub runs due scheduled application tasks on a ticker and records the outcome as an event
-
-A ticker every minute SHALL claim every application task whose schedule is due, run it inside the application's
-own container on one of its hosts, and record the outcome as an event — see the `scheduled-tasks` spec.
-
-#### Scenario: A scheduled application task comes due
-- **WHEN** an application task's schedule is due
-- **THEN** the minute ticker claims it, runs it inside the application's own container on one of its hosts, and
-  records the outcome as an event
-
 ### Requirement: Retention deletes each tier of history past its own window on an hourly ticker
 
-One ticker an hour SHALL delete every tier of history older than its own window: raw samples, disk samples,
-container samples, the two engine series (`postgresql_samples`, `nginx_samples`), check results and events older
-than `retention` (default 48 h); their 5-minute rollups older
-than `retention_5m` (default 30 d); their hourly rollups older than `retention_1h` (default 400 d). The same ticker
-SHALL delete the OAuth authorization codes past their `expires_at` and the registered OAuth clients more than 30
-days old that no token names. Nothing else in the hub SHALL delete but the backup prune.
+One ticker an hour SHALL delete every tier of history older than its own window: raw samples, disk samples, container
+samples, the two engine series an earlier release stored (`postgresql_samples`, `nginx_samples`), check results and
+events older than `retention` (default 48 h); their 5-minute rollups older than `retention_5m` (default 30 d); their
+hourly rollups older than `retention_1h` (default 400 d). The same ticker SHALL delete the OAuth authorization codes
+past their `expires_at` and the registered OAuth clients more than 30 days old that no token names. Nothing else in
+the hub SHALL delete history.
 
 #### Scenario: Raw samples age past retention
 - **WHEN** raw samples are older than `retention` (default 48 h)
@@ -491,27 +313,6 @@ so a restart resumes from there instead of from the beginning.
 - **WHEN** the hub restarts after having rolled up some but not all of a bucket
 - **THEN** `rollup_marks` lets the next run resume from where it left off
 - **AND** the recomputed bucket overwrites itself rather than doubling
-
-### Requirement: Cleanup schedules run docker_prune when due and record the outcome as an event
-
-A ticker every 15 minutes SHALL sweep every organization's enabled `cleanup_schedules` and SHALL run the ones
-due: every `every_hours`, or as soon as the host's root filesystem crosses `when_disk_over` percent, whichever
-comes first, but never more often than once an hour either way. A due schedule's `docker_prune` command SHALL
-run through the same broker a restart does; its result SHALL become one event, `cleanup_ran` (info, its message
-naming the bytes reclaimed) on success or `cleanup_failed` (warning, its message naming the error) otherwise,
-with an actor when a principal asked for it through the API or MCP and none when the ticker ran it on its own.
-A host that is not online SHALL be left alone entirely — the schedule stays due and is swept again once it is
-back, rather than move `last_run` forward for a cleanup that never ran.
-
-#### Scenario: A cleanup schedule's host is offline when it comes due
-- **WHEN** a `cleanup_schedules` entry comes due but its host is offline
-- **THEN** the hub leaves it alone
-- **AND** `last_run` is not moved forward
-- **AND** the schedule is swept again once the host is back
-
-#### Scenario: A cleanup runs successfully
-- **WHEN** a due cleanup schedule's `docker_prune` command succeeds
-- **THEN** the hub records `cleanup_ran` (info), its message naming the bytes reclaimed
 
 ### Requirement: SSH mode gathers, reports and executes commands for SSH hosts alongside the service
 
@@ -833,24 +634,6 @@ its resolving event and be forgotten. A report without `certificates` SHALL leav
 - **WHEN** the store refuses a certificate event
 - **THEN** the state does not advance and the next report tries the same change again
 
-### Requirement: Stored and emitted text carries no internal cause
-The deployment log, the backup log, a runbook step's output, an event and a channel test's result SHALL carry an
-error's own text only when it is a refusal, a provider outage or a named state such as "not found" or "the host is not
-reporting". For any other failure they SHALL say in fixed words what failed, and the hub MUST log the cause.
-
-#### Scenario: A read fails while a deploy is prepared
-- **WHEN** the database fails while the hub prepares a deployment
-- **THEN** the deployment's log says the deploy failed and that the hub's log has the cause, and nothing of the
-  database's error
-
-#### Scenario: A provider cannot be reached
-- **WHEN** a tunnel's routes cannot be written because the provider cannot be dialled
-- **THEN** the `tunnel_failed` event holds no address, and the hub logs the cause
-
-#### Scenario: A named state
-- **WHEN** a runbook step names a host that does not exist
-- **THEN** the step's output says it was not found
-
 ### Requirement: An SMTP URL that cannot be used is refused without quoting it
 A `MACHINATOR_SMTP_URL` that does not parse, that has a path other than `/`, or that lacks a host, a port, a `from` or
 the scheme `smtp` or `smtps` SHALL stop the hub at startup with a fixed sentence. The sentence MUST NOT hold any part
@@ -925,7 +708,7 @@ and why:
 
 The last report is the last one since the hub started, and an offline host that has sent none shows no cause.
 
-`runbook_pending` and `subscription_lapsed` SHALL be refused with `this alert waits on a decision and closes with it`.
+`subscription_lapsed` SHALL be refused with `this alert waits on a decision and closes with it`.
 
 An alert SHALL NOT end closed because its cause arrived while it was being closed: the cause SHALL be asked for again
 after the close is written, and where it is there the alert SHALL be open, the close refused, and nothing written or
@@ -968,3 +751,94 @@ silent.
 #### Scenario: An alert of another organization
 - **WHEN** an alert id of another organization is closed
 - **THEN** it is not found and that alert is unchanged
+
+### Requirement: A request handler never waits on an agent beyond the log timeout
+
+A request handler SHALL NOT wait on an agent beyond the log timeout. A host that is not reporting SHALL be answered
+inside that bound: the service returns `ErrHostUnreachable`, which the API answers 503 and a tool answers as a tool
+error, and a command whose result never arrives within the bound returns `ErrCommandTimeout`, which the API answers
+504. No request SHALL be left parked on a silent host.
+
+When the wait ends without an answer, whether on the timeout or because the caller left, the hub SHALL withdraw the
+command from the host's queue if no agent has collected it, so an agent that comes back does not run what nobody is
+waiting for; a command an agent already took cannot be withdrawn. A streaming command, which nobody waits for, is
+never withdrawn. Reading a log writes no event.
+
+#### Scenario: A log is asked of a host that is not reporting
+- **WHEN** a request asks for a unit's log on a host that is offline
+- **THEN** the hub answers at once with `ErrHostUnreachable`, which the API renders as 503
+
+#### Scenario: A log is asked for and never answered
+- **WHEN** a request asks for a unit's log on a host that is online, and no result arrives inside the log timeout
+- **THEN** the hub answers with `ErrCommandTimeout`, which the API renders as 504
+- **AND** when no agent had taken the command, it is withdrawn from the queue, so an agent that connects later is
+  handed nothing
+
+### Requirement: Retention is the store's job, run from one ticker, and no other history is deleted
+
+Deleting history SHALL be the store's job, driven from the hub's one retention ticker; nothing else in the hub
+SHALL delete it. The backups an earlier release recorded SHALL NOT be pruned. See the retention requirement below for
+the windows themselves.
+
+#### Scenario: Nothing but the retention ticker deletes history
+- **WHEN** any part of the hub other than the retention ticker wants history gone
+- **THEN** there is no path for it: deletion happens on that ticker, in the store, and nowhere else
+
+### Requirement: The subscriber broker fans out events and sample notices, never work, per organization and in memory
+
+`Subscribe(orgID)` SHALL hand its caller — the dashboard's `/ui/stream`, and the MCP endpoint for resource
+subscriptions — a channel of every event and sample notice in that organization from that
+moment on. `Emit` SHALL publish right after its own store write, so a subscriber SHALL be fed only what
+already reached the database; `Ingest` SHALL publish a sample notice once every write of the report it accepted
+has landed. Fan-out SHALL be per organization and SHALL live in this one process's memory only — a second hub
+process behind a load balancer publishes only to the subscribers that connected to it — and a subscriber whose
+buffer is full SHALL be dropped from that push rather than waited for.
+
+#### Scenario: A subscriber's buffer is full
+- **WHEN** a subscriber's channel buffer is full at the moment an event or sample notice is published
+- **THEN** that subscriber is dropped from that one push rather than blocking the publisher
+
+#### Scenario: An event stays inside its organization
+- **WHEN** an event is recorded in one organization
+- **THEN** no subscriber of another organization receives it
+
+### Requirement: A followed log ends for one of a fixed set of reasons, each announced by a final chunk
+
+A stream SHALL end when its last watcher goes away, when nobody ever came to watch it (30 s), when
+`MACHINATOR_HUB_STREAM_MAX` passes, when the hub stops, or when the host is done; every ending SHALL be published as a
+final chunk saying why.
+
+#### Scenario: Nobody ever watches a stream
+- **WHEN** a stream is created and 30 seconds pass with no watcher
+- **THEN** the stream ends
+- **AND** a final chunk is published saying why
+
+#### Scenario: The hub stops while a stream is watched
+- **WHEN** the hub is told to stop while a stream has a watcher
+- **THEN** the stream ends and its final chunk says `the hub is stopping`
+
+### Requirement: Releases are listed from GitHub through a cached interface
+
+`internal/hub/release.Source` SHALL list the repository's releases through the GitHub API. The list SHALL be cached for
+ten minutes. `GET /api/releases` SHALL be a `hub.Service` method over a `ReleaseSource` interface, so a test never has
+to reach GitHub to exercise it. `MACHINATOR_GITHUB_TOKEN` SHALL be optional, needed only for a private repository or to
+lift GitHub's anonymous rate limit; `MACHINATOR_RELEASES_REPO` defaults to `blagojsk/machinator`.
+
+`machinator hub update` SHALL download the hub's own binary through the same source, by asset id, verifying it against
+the release's own checksums file exactly as `deploy/install.sh` does. A download SHALL be given up after ten minutes.
+Every other answer from GitHub, and the start of each, SHALL have 30 seconds.
+
+#### Scenario: The releases are asked for twice within the cache window
+- **WHEN** two clients call `GET /api/releases` within ten minutes of each other
+- **THEN** the hub calls GitHub once
+
+### Requirement: An event and a channel test's result carry no internal cause
+
+An event and a channel test's result SHALL carry an error's own text only when it is a refusal or a named state such as
+"not found" or "the host is not reporting". For any other failure they SHALL say in fixed words what failed, and the
+hub MUST log the cause.
+
+#### Scenario: A test notification fails for a cause of the hub's own
+- **WHEN** a channel is tested and the database fails while its configuration is read for the delivery
+- **THEN** the result says that the delivery failed and that the hub's log has the cause, and nothing of the database's
+  error, and the hub logs it

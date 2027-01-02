@@ -11,8 +11,8 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-const descListReleases = "List the agent releases the hub knows about, newest first, with the one the hub itself " +
-	"is running marked current. Use it to find the version update_agent takes."
+const descListReleases = "List the releases the hub knows about, newest first, with the one the hub itself " +
+	"is running marked current."
 
 // listReleases returns every release.
 func (t *toolset) listReleases(ctx context.Context, _ *mcp.CallToolRequest, _ noIn) (*mcp.CallToolResult, []model.Release, error) {

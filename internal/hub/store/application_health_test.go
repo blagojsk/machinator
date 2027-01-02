@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -154,31 +153,17 @@ func TestContainersOnHosts(t *testing.T) {
 	})
 }
 
-func appOn(
-	t *testing.T, org *store.OrgStore, project model.Project, env model.Environment, name string,
-) model.Application {
-	t.Helper()
-	app, err := org.AddApplication(context.Background(), model.Application{
-		ProjectID: project.ID, EnvironmentID: env.ID, Name: name, Kind: model.KindCompose,
-	})
-	if err != nil {
-		t.Fatalf("AddApplication(%s): %v", name, err)
-	}
-	return app
-}
-
 func TestBoundChecks(t *testing.T) {
-	s, org := newStore(t)
+	s, _, org, rows := earlierStore(t)
 	ctx := context.Background()
-	project, env := projectWithProduction(t, org, "shop")
-	app := appOn(t, org, project, env, "storefront")
+	app := rows.One.Application
 
 	add := func(name string, bound, enabled bool, results ...bool) model.Check {
 		t.Helper()
 		c := check(name)
 		c.Enabled = enabled
 		if bound {
-			c.ApplicationID = app.ID
+			c.ApplicationID = app
 		}
 		created, err := org.AddCheck(ctx, c)
 		if err != nil {
@@ -200,8 +185,8 @@ func TestBoundChecks(t *testing.T) {
 
 	t.Run("a bound check round-trips", func(t *testing.T) {
 		got, err := org.CheckByID(ctx, up.ID)
-		if err != nil || got.ApplicationID != app.ID {
-			t.Errorf("CheckByID = %+v, %v, want application_id %q", got, err, app.ID)
+		if err != nil || got.ApplicationID != app {
+			t.Errorf("CheckByID = %+v, %v, want application_id %q", got, err, app)
 		}
 		list, err := org.ListChecks(ctx)
 		if err != nil {
@@ -209,7 +194,7 @@ func TestBoundChecks(t *testing.T) {
 		}
 		bound := 0
 		for _, c := range list {
-			if c.ApplicationID == app.ID {
+			if c.ApplicationID == app {
 				bound++
 			}
 		}
@@ -231,8 +216,8 @@ func TestBoundChecks(t *testing.T) {
 			if g.Reported {
 				reported++
 			}
-			if g.ApplicationID != app.ID {
-				t.Errorf("row = %+v, want application %q", g, app.ID)
+			if g.ApplicationID != app {
+				t.Errorf("row = %+v, want application %q", g, app)
 			}
 			if g.Down {
 				downs++
@@ -260,11 +245,10 @@ func TestBoundChecks(t *testing.T) {
 
 func TestMigration031(t *testing.T) {
 	ctx := context.Background()
-	s, _, org := storetest.OrgFixture(t)
-	project, env := projectWithProduction(t, org, "shop")
-	app := appOn(t, org, project, env, "storefront")
+	s, _, org, rows := earlierStore(t)
+	app := rows.One.Application
 	c := check("api")
-	c.ApplicationID = app.ID
+	c.ApplicationID = app
 	bound, err := org.AddCheck(ctx, c)
 	if err != nil {
 		t.Fatalf("AddCheck: %v", err)
@@ -279,7 +263,7 @@ func TestMigration031(t *testing.T) {
 			t.Fatalf("second run: %v", err)
 		}
 		got, err := org.CheckByID(ctx, bound.ID)
-		if err != nil || got.ApplicationID != app.ID {
+		if err != nil || got.ApplicationID != app {
 			t.Errorf("check after the second run = %+v, %v", got, err)
 		}
 	})
@@ -291,14 +275,14 @@ func TestMigration031(t *testing.T) {
 		}
 		err = s.Exec(ctx, `INSERT INTO checks (org_id, name, url, interval_seconds, timeout_seconds, expect_status,
 			enabled, application_id) VALUES ($1, 'stray', 'https://x.example.com', 60, 5, 200, true, $2)`,
-			other.ID, app.ID)
+			other.ID, app)
 		if err == nil {
 			t.Fatal("insert naming another organization's application succeeded, want the foreign key to refuse it")
 		}
 	})
 
 	t.Run("deleting the application clears the binding and keeps the check", func(t *testing.T) {
-		if err := org.DeleteApplication(ctx, app.ID); err != nil {
+		if err := org.DeleteApplication(ctx, app); err != nil {
 			t.Fatalf("DeleteApplication: %v", err)
 		}
 		got, err := org.CheckByID(ctx, bound.ID)

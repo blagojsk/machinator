@@ -1,8 +1,6 @@
 package web
 
 import (
-	"context"
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,157 +8,101 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// seededProject installs a non-zero secrets key on the fixture's store and
-// seeds a project with one environment's application: one host, one tag,
-// and two variables -- a plain one and a secret -- so both the projects page
-// and the host page's application table have something to show.
-func (f *fixture) seededProject(t *testing.T) (model.Project, model.Environment, model.Application) {
-	t.Helper()
-	ctx := context.Background()
-
-	key := make([]byte, 32)
-	for i := range key {
-		key[i] = byte(i + 1)
-	}
-	if err := f.st.UseSecretsKey(base64.StdEncoding.EncodeToString(key)); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
-	}
-
-	project, err := f.org.AddProject(ctx, "shop", "the storefront")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	// The operator and the viewer reach the project through grants, as a member below admin does.
-	for user, role := range map[string]model.Role{f.operator.user.ID: model.RoleOperator, f.member.user.ID: model.RoleViewer} {
-		if _, _, err := f.org.SetGrant(ctx, project.ID, user, role); err != nil {
-			t.Fatalf("SetGrant: %v", err)
-		}
-	}
-	envs, err := f.org.ListEnvironments(ctx, project.ID)
-	if err != nil {
-		t.Fatalf("ListEnvironments: %v", err)
-	}
-	if len(envs) == 0 {
-		t.Fatalf("project %q was created with no environments", project.Name)
-	}
-	env := envs[0]
-
-	host, err := f.org.HostByName(ctx, f.hostName)
-	if err != nil {
-		t.Fatalf("HostByName(%q): %v", f.hostName, err)
-	}
-
-	app, err := f.org.AddApplication(ctx, model.Application{
-		ProjectID:     project.ID,
-		EnvironmentID: env.ID,
-		Name:          "web",
-		Kind:          model.KindCompose,
-		Source:        model.SourceOf(model.KindCompose, "github.com/x/y"),
-		Hosts:         []string{host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-
-	if err := f.org.SetTag(ctx, model.TagApplication, app.ID, "payments"); err != nil {
-		t.Fatalf("SetTag: %v", err)
-	}
-
-	if _, err := f.org.SetVariable(ctx, model.Variable{
-		Scope: model.ApplicationScope, ScopeID: app.ID, Name: "API_URL", Value: "https://x", Secret: false,
-	}); err != nil {
-		t.Fatalf("SetVariable (plain): %v", err)
-	}
-	if _, err := f.org.SetVariable(ctx, model.Variable{
-		Scope: model.ApplicationScope, ScopeID: app.ID, Name: "API_KEY", Value: "hunter2", Secret: true,
-	}); err != nil {
-		t.Fatalf("SetVariable (secret): %v", err)
-	}
-
-	return project, env, app
-}
-
 func TestProjectsPage(t *testing.T) {
-	t.Run("no secrets key, nothing seeded", func(t *testing.T) {
+	t.Run("nothing stored", func(t *testing.T) {
 		f := newFixture(t)
 		rec := f.get(t, "/projects", f.signIn(t, f.owner))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /projects = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body)
 		}
 		if !strings.Contains(rec.Body.String(), "no projects configured") {
-			t.Errorf("projects page with nothing seeded does not show its empty state: %s", rec.Body)
+			t.Errorf("projects page with nothing stored does not show its empty state: %s", rec.Body)
 		}
 	})
 
-	t.Run("shows the hierarchy, the host and the tag", func(t *testing.T) {
-		f := newFixture(t)
-		project, env, app := f.seededProject(t)
+	f := newFixture(t)
+	rows := f.earlier(t)
+	owner := f.signIn(t, f.owner)
 
-		rec := f.get(t, "/projects", f.signIn(t, f.owner))
+	t.Run("shows the hierarchy, the kind, the hosts and the tags", func(t *testing.T) {
+		rec := f.get(t, "/projects", owner)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /projects = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body)
 		}
 		body := rec.Body.String()
-		for _, want := range []string{project.Name, env.Name, app.Name, f.hostName, "payments"} {
+		tag := ` <span class="badge muted">payments</span>`
+		for _, want := range []string{
+			"<h2>" + rows.One.ProjectName + tag + "</h2>", "<h2>" + rows.Two.ProjectName + "</h2>",
+			"<h3>production" + tag + "</h3>", "<h3>staging</h3>",
+			"<h4>" + rows.One.ApplicationName + ` <span class="badge muted">compose</span>` +
+				` <span class="badge health-unknown">unknown</span>` + tag + "</h4>",
+			"<h4>" + rows.Two.ApplicationName + ` <span class="badge muted">dockerfile</span>`,
+			`<p>Hosts: <a href="/hosts/` + f.hostName + `">` + f.hostName + "</a></p>",
+		} {
 			if !strings.Contains(body, want) {
-				t.Errorf("projects page does not mention %q: %s", want, body)
+				t.Errorf("projects page does not contain %s:\n%s", want, body)
 			}
 		}
 	})
 
-	t.Run("redacts the secret but not the plain variable", func(t *testing.T) {
-		f := newFixture(t)
-		f.seededProject(t)
+	t.Run("an application that held a preview is listed in its environment", func(t *testing.T) {
+		_, environment, ok := strings.Cut(f.get(t, "/projects", owner).Body.String(), "<h3>preview")
+		if !ok {
+			t.Fatal("the environment is not listed")
+		}
+		for _, want := range []string{"<h4>storefront-pr-7 ", "<h4>storefront-next ", `<a href="/hosts/relay-1">`} {
+			if !strings.Contains(environment, want) {
+				t.Errorf("the environment does not contain %s:\n%s", want, environment)
+			}
+		}
+	})
 
-		rec := f.get(t, "/projects", f.signIn(t, f.owner))
-		body := rec.Body.String()
-		if !strings.Contains(body, "https://x") {
-			t.Errorf("projects page does not show the plain variable's value: %s", body)
+	t.Run("nothing on it can be changed", func(t *testing.T) {
+		_, main, ok := strings.Cut(f.get(t, "/projects", owner).Body.String(), "<main>")
+		if !ok {
+			t.Fatal("the page has no main")
 		}
-		if strings.Contains(body, "hunter2") {
-			t.Errorf("projects page leaks a secret's real value: %s", body)
-		}
-		// model.Redacted is "<secret>"; html/template escapes it on the way
-		// out, so this is what the rendered page actually carries.
-		if !strings.Contains(body, "&lt;secret&gt;") {
-			t.Errorf("projects page does not show the redacted value: %s", body)
+		for _, control := range []string{"<form", "<button", "<input", "<select", "<textarea"} {
+			if strings.Contains(main, control) {
+				t.Errorf("the page has a %s>", control)
+			}
 		}
 	})
 
 	t.Run("a member of the other organization sees none of it", func(t *testing.T) {
-		f := newFixture(t)
-		project, _, app := f.seededProject(t)
-
-		otherViewer := f.newAccount(t, "outsider@example.com", false, map[string]model.Role{
+		outsider := f.newAccount(t, "outsider@example.com", false, map[string]model.Role{
 			f.otherOrgID: model.RoleViewer,
 		})
-		rec := f.get(t, "/projects", f.signIn(t, otherViewer))
+		rec := f.get(t, "/projects", f.signIn(t, outsider))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /projects = %d, want %d; body: %s", rec.Code, http.StatusOK, rec.Body)
 		}
-		body := rec.Body.String()
-		for _, mustNotHave := range []string{project.Name, app.Name} {
-			if strings.Contains(body, mustNotHave) {
-				t.Errorf("a member of another organization sees %q on /projects: %s", mustNotHave, body)
+		for _, mustNotHave := range []string{rows.One.ProjectName, rows.One.ApplicationName, rows.Two.ProjectName} {
+			if strings.Contains(rec.Body.String(), mustNotHave) {
+				t.Errorf("a member of another organization sees %q on /projects: %s", mustNotHave, rec.Body)
 			}
 		}
 	})
 }
 
-// TestHostPageApplications checks the table the host page grew: an
-// application running on the host, with its project's name alongside it.
+// TestHostPageApplications checks the host page's row of an application of a project: its project and its
+// environment stand beside it.
 func TestHostPageApplications(t *testing.T) {
 	f := newFixture(t)
-	project, env, app := f.seededProject(t)
+	rows := f.earlier(t)
 
 	rec := f.get(t, "/hosts/"+f.hostName, f.signIn(t, f.owner))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /hosts/%s = %d, want %d; body: %s", f.hostName, rec.Code, http.StatusOK, rec.Body)
 	}
-	body := rec.Body.String()
-	for _, want := range []string{app.Name, project.Name, env.Name} {
-		if !strings.Contains(body, want) {
-			t.Errorf("host page does not mention %q in its applications table: %s", want, body)
+	table := applicationsTable(t, rec.Body.String())
+	for _, p := range []struct{ name, project, kind string }{
+		{rows.One.ApplicationName, rows.One.ProjectName, "compose"},
+		{rows.Two.ApplicationName, rows.Two.ProjectName, "dockerfile"},
+	} {
+		want := "<td>" + p.name + "</td>\n<td>" + p.project + "</td>\n<td>production</td>\n<td>" + p.kind + "</td>"
+		if !strings.Contains(table, want) {
+			t.Errorf("the Applications table does not contain %s:\n%s", want, table)
 		}
 	}
 }

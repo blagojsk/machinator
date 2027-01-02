@@ -702,7 +702,7 @@ func TestIngestStoresContainerSamples(t *testing.T) {
 func TestIngestIgnoresAVerificationsScratchContainer(t *testing.T) {
 	f := newFixture(t)
 	host := f.online(t, "web-1")
-	scratch := model.VerifyContainer("0a1b2c3d")
+	scratch := "machinator-verify-0a1b2c3d"
 
 	running := report()
 	verifying := container(scratch, containerRunning)

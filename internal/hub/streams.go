@@ -13,9 +13,8 @@ import (
 )
 
 // A stream is one live channel from a host to whoever is watching it: a unit
-// or container log being followed, or a deploy's build log arriving as it is
-// written. It is the one streaming primitive in machinator, and both ends of
-// it are the same in either direction a host is reached.
+// or container log being followed. Both ends of it are the same in either
+// direction a host is reached.
 //
 // The host never opens a port. An agent posts the stream to the hub as one
 // chunked request that stays open for as long as the stream lasts; an SSH
@@ -35,10 +34,7 @@ import (
 var ErrStreamEnded = errors.New("the stream has ended")
 
 // streamEndedByWatchers is the reason a stream ends when the last watcher
-// lets go of it — the page closing, in every case that reaches a person. It is
-// a constant because a terminal reads it back: that ending is somebody
-// deliberately closing a session, and every other one is the host or the hub
-// ending it.
+// lets go of it — the page closing, in every case that reaches a person.
 const streamEndedByWatchers = "nobody is watching any more"
 
 // Stream lifetime, in one place.
@@ -51,10 +47,6 @@ const (
 	// A tail arrives a line at a time and a read returns whatever has
 	// landed, so this is a ceiling on one chunk and never a batch to fill.
 	streamReadSize = 8 << 10
-	// maxStreamBacklog bounds what a stream holds for its first watcher. It is
-	// a shell's opening prompt, not a log: anything past this is a session
-	// producing output nobody has come for, which the start grace ends anyway.
-	maxStreamBacklog = 8 << 10
 )
 
 // streamStartGrace is how long a stream waits for its first watcher. It
@@ -70,29 +62,6 @@ const (
 // nothing that is already running.
 var streamStartGrace = 30 * time.Second
 
-// streamOptions is what differs between the kinds of stream the hub opens.
-// The zero value is a tail's: it ends with its watchers, lasts no longer than
-// the hub's own configured maximum, and carries what the host wrote unchanged.
-type streamOptions struct {
-	// deploymentID is set only for a deploy's build log, which is what makes
-	// that stream outlive its watchers -- see liveStream.endsWithWatchers.
-	deploymentID string
-	// max overrides the hub's own configured maximum for this one stream; 0
-	// means use it. A terminal's stream sets it, because a session's length is
-	// the terminal's own limits to decide and not MACHINATOR_HUB_STREAM_MAX's.
-	max time.Duration
-	// terminal marks a terminal's stream, which differs from a log's in two
-	// ways. The escape sequences a pty writes are stripped on the way out,
-	// because the page showing them is a scrolling pane that cannot act on
-	// one. And whatever arrives before the first watcher is held rather than
-	// dropped: the shell prints its prompt within a moment of the command
-	// reaching the host, which is before the page that asked for it has
-	// finished opening the connection it watches on.
-	terminal bool
-	// scope is what reading the stream needs: "" for the organization, everyProject, or one project id.
-	scope string
-}
-
 // liveStream is one open stream. Everything about it lives in this process's
 // memory, exactly as the command broker does: a stream is only meaningful
 // while somebody is watching it, and that watcher does not survive a hub
@@ -101,41 +70,8 @@ type liveStream struct {
 	id     string
 	orgID  string
 	hostID string
-	// deploymentID is set when the stream carries a deploy's build log, and
-	// is what lets a deployment being read say where its log is arriving.
-	deploymentID string
 	// scope is the reach reading the stream needs, recorded where it was opened.
-	scope string
-	// max is how long this stream may last, and escapes is the filter its
-	// chunks pass through on the way out -- nil unless the stream is a
-	// terminal's. The filter carries state between chunks, because a chunk
-	// boundary lands in the middle of an escape sequence often enough to
-	// matter, and is only ever touched under streamMu.
-	max     time.Duration
-	escapes *escapeFilter
-	// holdEarly is whether what the host writes is still being kept for the
-	// first watcher rather than published, and backlog is what has been kept.
-	// Both are a terminal's; a log's chunk is published to whoever is there
-	// and dropped when nobody is.
-	holdEarly bool
-	backlog   []byte
-	// reason is what ended this stream, written before ended is closed so a
-	// terminal waiting on it can record the same thing in its own event
-	// rather than guess.
-	reason string
-	// personsOnly refuses a token this stream altogether -- a terminal's, for
-	// the reason the terminal itself refuses one: what somebody typed into a
-	// shell and what it printed back is not something a credential reads over
-	// their shoulder, and a watcher also keeps the session alive.
-	personsOnly bool
-	// endsWithWatchers separates a tail from a build log. A tail exists for
-	// whoever is reading it and costs a journalctl on the host, so it ends
-	// with the last watcher and never starts without one. A build log is
-	// being produced whether or not anybody is watching -- the deploy runs
-	// regardless -- so its stream stays open for the deploy's own length,
-	// and somebody opening the page halfway through still sees the rest.
-	endsWithWatchers bool
-
+	scope    string
 	watchers int
 	watched  bool // whether anyone has ever attached, which decides the start grace
 	ended    chan struct{}
@@ -187,30 +123,16 @@ func (w *StreamWatch) Close() {
 
 // newStream registers a stream for a host and starts the goroutine that
 // bounds how long it may last.
-func (s *Service) newStream(orgID, hostID string, opts streamOptions) string {
+func (s *Service) newStream(orgID, hostID, scope string) string {
 	st := &liveStream{
-		id:               commandID(),
-		orgID:            orgID,
-		hostID:           hostID,
-		deploymentID:     opts.deploymentID,
-		scope:            opts.scope,
-		max:              opts.max,
-		endsWithWatchers: opts.deploymentID == "",
-		ended:            make(chan struct{}),
-	}
-	if st.max <= 0 {
-		st.max = s.streamMax
-	}
-	if opts.terminal {
-		st.escapes = &escapeFilter{}
-		st.holdEarly = true
-		st.personsOnly = true
+		id:     commandID(),
+		orgID:  orgID,
+		hostID: hostID,
+		scope:  scope,
+		ended:  make(chan struct{}),
 	}
 	s.streamMu.Lock()
 	s.streams[st.id] = st
-	if st.deploymentID != "" {
-		s.deployStreams[st.deploymentID] = st.id
-	}
 	s.streamMu.Unlock()
 	go s.boundStream(st)
 	return st.id
@@ -219,19 +141,15 @@ func (s *Service) newStream(orgID, hostID string, opts streamOptions) string {
 // boundStream ends a stream that nobody ever came to watch, and one that has
 // run for as long as a stream is allowed to.
 func (s *Service) boundStream(st *liveStream) {
-	max := time.NewTimer(st.max)
+	max := time.NewTimer(s.streamMax)
 	defer max.Stop()
 
-	// Nil once it has fired, and nil from the start for a stream that does
-	// not end with its watchers: a select on a nil channel never proceeds,
-	// which is how the grace is checked at most once and the loop then waits
-	// only on the two ends that remain.
-	var graceC <-chan time.Time
-	if st.endsWithWatchers {
-		grace := time.NewTimer(s.streamGrace)
-		defer grace.Stop()
-		graceC = grace.C
-	}
+	// Nil once it has fired: a select on a nil channel never proceeds, which
+	// is how the grace is checked at most once and the loop then waits only on
+	// the two ends that remain.
+	grace := time.NewTimer(s.streamGrace)
+	defer grace.Stop()
+	graceC := grace.C
 	for {
 		select {
 		case <-st.ended:
@@ -279,27 +197,6 @@ func (s *Service) WriteStream(id string, data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	// A terminal's chunks are filtered here rather than by whatever is
-	// watching: every watcher would otherwise need the same state machine, and
-	// one of them is a page with no build step to put it in.
-	if st.escapes != nil {
-		data = st.escapes.filter(data)
-		if len(data) == 0 {
-			return nil
-		}
-	}
-	// Kept for the first watcher, in order, and never an error: the host is
-	// writing into a session somebody asked for a moment ago, and the prompt
-	// it prints is the one thing they are waiting to see.
-	if st.holdEarly {
-		if room := maxStreamBacklog - len(st.backlog); room > 0 {
-			if len(data) > room {
-				data = data[:room]
-			}
-			st.backlog = append(st.backlog, data...)
-		}
-		return nil
-	}
 	// Published under the same lock the registry is read through, so a chunk
 	// can never reach a watcher after the end frame it was racing. publish
 	// takes the subscriber broker's own lock and never this one, so the two
@@ -326,51 +223,29 @@ func (s *Service) endStreamLocked(id, reason string) {
 		return
 	}
 	delete(s.streams, id)
-	if st.deploymentID != "" {
-		delete(s.deployStreams, st.deploymentID)
-	}
-	st.reason = reason
-	close(st.ended)
+	// The reason first: a watcher that sees ended reads what is queued, and then goes.
 	s.publish(st.orgID, Update{Stream: &StreamChunk{ID: id, End: true, Reason: reason}})
+	close(st.ended)
 	s.log.Debug("hub: stream ended", "stream", id, "host", st.hostID, "reason", reason)
 }
 
 // WatchStream attaches to a live stream in the principal's own organization.
-// A stream in another organization, one that has ended, and a terminal's asked
-// for by a token are all [store.ErrNotFound]: a caller cannot learn from this
+// A stream in another organization, one that has ended and one the principal
+// does not reach are all [store.ErrNotFound]: a caller cannot learn from this
 // that it exists.
 func (s *Service) WatchStream(p model.Principal, id string) (*StreamWatch, error) {
 	s.streamMu.Lock()
 	st := s.streams[id]
-	if st == nil || st.orgID != p.OrgID || (st.personsOnly && p.User == nil) || !mayReadScope(p, st.scope, st.personsOnly) {
+	if st == nil || st.orgID != p.OrgID || !mayReadScope(p, st.scope) {
 		s.streamMu.Unlock()
 		return nil, fmt.Errorf("stream %q: %w", id, store.ErrNotFound)
 	}
 	st.watchers++
 	st.watched = true
 	ended := st.ended
-	// Read before subscribing and acted on after: while it is still true the
-	// host's writes are being kept rather than published, so nothing can reach
-	// this watcher ahead of what is already waiting for it.
-	holding := st.holdEarly
 	s.streamMu.Unlock()
 
 	updates, release := s.Subscribe(p.OrgID)
-	if holding {
-		s.streamMu.Lock()
-		// Still registered, or the stream ended while this watcher was
-		// attaching: publishing then would put a chunk after the end frame,
-		// which is the one ordering this file guarantees.
-		if s.streams[id] == st {
-			backlog := st.backlog
-			st.backlog = nil
-			st.holdEarly = false
-			if len(backlog) > 0 {
-				s.publish(st.orgID, Update{Stream: &StreamChunk{ID: id, Data: string(backlog)}})
-			}
-		}
-		s.streamMu.Unlock()
-	}
 	return &StreamWatch{svc: s, id: id, updates: updates, ended: ended, release: release}, nil
 }
 
@@ -384,7 +259,7 @@ func (s *Service) releaseStream(id string) {
 		return
 	}
 	st.watchers--
-	if st.watchers <= 0 && st.endsWithWatchers {
+	if st.watchers <= 0 {
 		s.endStreamLocked(id, streamEndedByWatchers)
 	}
 }
@@ -491,7 +366,7 @@ func (s *Service) tail(ctx context.Context, p model.Principal, host model.Host,
 	scope := ""
 	if kind == model.StreamContainerLogs {
 		var err error
-		if scope, err = s.containerReach(ctx, p, host, target, false); err != nil {
+		if scope, err = s.containerReach(ctx, p, host, target); err != nil {
 			return "", err
 		}
 	}
@@ -517,37 +392,9 @@ func (s *Service) tail(ctx context.Context, p model.Principal, host model.Host,
 	}
 	// The organization is the principal's, never the path's -- the host was
 	// resolved through the same principal, so the two agree by construction.
-	cmd.StreamID = s.newStream(p.OrgID, host.ID, streamOptions{scope: scope})
+	cmd.StreamID = s.newStream(p.OrgID, host.ID, scope)
 	if err := s.queueOnly(host.ID, cmd); err != nil {
 		return "", err
 	}
 	return cmd.StreamID, nil
-}
-
-// streamEnding is the channel that closes when the stream is over together
-// with a func that says why, or nil for a stream this hub does not hold. A
-// terminal waits on it: its stream is what the page watching it holds open, so
-// the stream ending is the session ending, and what ended the stream is what
-// the session's own event has to record.
-func (s *Service) streamEnding(id string) (<-chan struct{}, func() string) {
-	s.streamMu.Lock()
-	defer s.streamMu.Unlock()
-	st := s.streams[id]
-	if st == nil {
-		return nil, nil
-	}
-	return st.ended, func() string {
-		s.streamMu.Lock()
-		defer s.streamMu.Unlock()
-		return st.reason
-	}
-}
-
-// streamForDeployment is where a deployment's build log is arriving, or ""
-// when it is not arriving anywhere: the deploy has finished, or it is
-// running on a different hub process from this one.
-func (s *Service) streamForDeployment(deploymentID string) string {
-	s.streamMu.Lock()
-	defer s.streamMu.Unlock()
-	return s.deployStreams[deploymentID]
 }

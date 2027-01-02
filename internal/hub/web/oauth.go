@@ -87,7 +87,7 @@ func (s *server) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 	w.Header().Set("Cache-Control", "no-store")
 	s.render(w, "consent", consentPage{
-		page: s.newPage(r.Context(), "consent", viewer), Consent: consent, Fields: fields,
+		page: s.newPage("consent", viewer), Consent: consent, Fields: fields,
 		Heading:    consentHeading(values.Get("redirect_uri"), consent.Organization.Name),
 		ClientName: consent.Client.Name, Switch: len(consent.Memberships) > 1, Action: oauth.AuthorizePath,
 	})
@@ -163,7 +163,7 @@ func (s *server) handleTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, "tokens", tokensPage{page: s.newPage(r.Context(), "tokens", viewer), Tokens: tokens})
+	s.render(w, "tokens", tokensPage{page: s.newPage("tokens", viewer), Tokens: tokens})
 }
 
 // handleRevokeToken serves POST /settings/tokens/{id}/revoke.

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -13,7 +14,7 @@ func TestIncidentSummaryApplications(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	p := f.principal("claude")
-	app, host := f.healthApplication(t, "storefront")
+	app, host := f.healthApplication(t)
 	empty := f.addHost(t, "empty-1")
 	f.ingest(t, empty, report())
 
@@ -84,7 +85,7 @@ func TestIncidentSummaryApplications(t *testing.T) {
 // from the snapshot, and never asks the host for anything.
 func TestIncidentSummaryApplicationsWithoutPolling(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.OfflineAfter = time.Minute })
-	_, host := f.healthApplication(t, "storefront")
+	_, host := f.healthApplication(t)
 	f.ingest(t, host, report())
 	f.clock.advance(time.Hour)
 	f.checkOffline(context.Background())
@@ -114,26 +115,18 @@ func marshalKey(t *testing.T, v any, key string) string {
 	return string(m[key])
 }
 
-// healthApplication creates a project and an application on a new host that has reported, and returns both.
-func (f *fixture) healthApplication(t *testing.T, name string) (model.Application, model.Host) {
+// healthApplication is an application an earlier release deployed to a new host that has reported, and the host.
+func (f *fixture) healthApplication(t *testing.T) (model.Application, model.Host) {
 	t.Helper()
 	ctx := context.Background()
 	p := f.principal("claude")
 	host := f.addHost(t, "web-1")
 	f.ingest(t, host, report())
-	project, err := f.AddProject(ctx, p, "shop", "")
+	shop := f.earlier(t, host).One
+	storetest.Exec(t, f.st, `UPDATE applications SET hosts = '{}' WHERE project_id <> $1`, shop.Project)
+	app, err := f.ResolveApplication(ctx, p, shop.Environment, shop.Application)
 	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	env, err := f.ResolveEnvironment(ctx, p, project.ID, "production")
-	if err != nil {
-		t.Fatalf("ResolveEnvironment: %v", err)
-	}
-	app, err := f.AddApplication(ctx, p, model.Application{
-		ProjectID: project.ID, EnvironmentID: env.ID, Name: name, Kind: model.KindCompose, Hosts: []string{host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
+		t.Fatalf("ResolveApplication: %v", err)
 	}
 	f.events.take()
 	return app, host

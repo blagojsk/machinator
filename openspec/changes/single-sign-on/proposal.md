@@ -28,7 +28,7 @@ that change depends on nothing here.
 **Why it waits.** On the owner's answer to one question, and on nobody outside this repository. `two-factor` is
 built. The `organizations` spec already
 carries the password sign-in, the session cookie and the rate limit this extends, and the `architecture` and
-`variables` specs already carry the encryption a stored client secret needs. What is not settled is how a
+`security` specs already carry the encryption a stored client secret needs. What is not settled is how a
 single sign-on meets a hub that requires a second factor.
 
 ## What Changes
@@ -75,6 +75,6 @@ None.
 
 ## Impact
 
-Builds on `organizations`, and on the encryption of `architecture` and `variables`. Adds five columns to
+Builds on `organizations`, and on the encryption of `architecture` and `security`. Adds five columns to
 `organizations` and two to `sessions` in `store`; adds two sign-in routes and one settings page to the
 dashboard; adds the package `internal/oidc`.

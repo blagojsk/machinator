@@ -12,8 +12,8 @@ import (
 // Projects, environments, applications and tags. Every read takes a
 // [model.Principal] and reaches the store through the handle built from it,
 // exactly as the reads in reads.go do; every write records an action event
-// naming the principal, because creating or removing one of these changes
-// what the hub holds and who did it is the point of the event log.
+// naming the principal, because removing one of these changes what the hub
+// holds and who did it is the point of the event log.
 
 // ListProjects returns the organization's projects.
 func (s *Service) ListProjects(ctx context.Context, p model.Principal) ([]model.Project, error) {
@@ -48,33 +48,6 @@ func (s *Service) ResolveProject(ctx context.Context, p model.Principal, idOrNam
 		return model.Project{}, fmt.Errorf("project %q: %w", idOrName, err)
 	}
 	return project, nil
-}
-
-// AddProject creates a project, with the two environments every project
-// starts with, and records who created it.
-func (s *Service) AddProject(ctx context.Context, p model.Principal, name, description string) (model.Project, error) {
-	if err := requireOwnerOrAdmin(p); err != nil {
-		return model.Project{}, err
-	}
-	created, err := s.org(p).AddProject(ctx, name, description)
-	if err != nil {
-		return model.Project{}, err
-	}
-	s.action(ctx, p, created.Name, fmt.Sprintf("project %s added by %s", created.Name, p.Actor()))
-	return created, nil
-}
-
-// UpdateProject renames a project or changes its description.
-func (s *Service) UpdateProject(ctx context.Context, p model.Principal, id, name, description string) (model.Project, error) {
-	if err := mayOperate(p, id); err != nil {
-		return model.Project{}, err
-	}
-	updated, err := s.org(p).UpdateProject(ctx, id, name, description)
-	if err != nil {
-		return model.Project{}, err
-	}
-	s.action(ctx, p, updated.Name, fmt.Sprintf("project %s updated by %s", updated.Name, p.Actor()))
-	return updated, nil
 }
 
 // DeleteProject removes a project with everything under it, and the hub's rows alone: a container, a route or a DNS
@@ -133,32 +106,6 @@ func (s *Service) ResolveEnvironment(ctx context.Context, p model.Principal, pro
 	if err != nil {
 		return model.Environment{}, fmt.Errorf("environment %q: %w", idOrName, err)
 	}
-	return env, nil
-}
-
-// AddEnvironment adds an environment to a project and records who added it.
-func (s *Service) AddEnvironment(ctx context.Context, p model.Principal, projectID, name string) (model.Environment, error) {
-	if err := mayOperate(p, projectID); err != nil {
-		return model.Environment{}, err
-	}
-	env, err := s.org(p).AddEnvironment(ctx, projectID, name)
-	if err != nil {
-		return model.Environment{}, err
-	}
-	s.action(ctx, p, env.Name, fmt.Sprintf("environment %s added by %s", env.Name, p.Actor()))
-	return env, nil
-}
-
-// UpdateEnvironment renames an environment.
-func (s *Service) UpdateEnvironment(ctx context.Context, p model.Principal, id, name string) (model.Environment, error) {
-	if err := s.mayOperateEnvironment(ctx, p, id); err != nil {
-		return model.Environment{}, err
-	}
-	env, err := s.org(p).UpdateEnvironment(ctx, id, name)
-	if err != nil {
-		return model.Environment{}, err
-	}
-	s.action(ctx, p, env.Name, fmt.Sprintf("environment %s updated by %s", env.Name, p.Actor()))
 	return env, nil
 }
 
@@ -236,56 +183,6 @@ func (s *Service) ResolveApplication(ctx context.Context, p model.Principal, env
 	return s.withApplicationHealth(ctx, p, app, nil)
 }
 
-// Application returns one application by id, without the environment its
-// path would otherwise have to name. It is what a page or an endpoint
-// holding a deployment uses: the deployment names the application and
-// nothing above it, and an application another organization holds is not
-// found here exactly as it is not found anywhere else.
-func (s *Service) Application(ctx context.Context, p model.Principal, id string) (model.Application, error) {
-	app, err := s.org(p).ApplicationByID(ctx, id)
-	if err == nil {
-		err = reaches(p, app.ProjectID)
-	}
-	return s.withApplicationHealth(ctx, p, app, err)
-}
-
-// AddApplication creates an application in one environment. a.Hosts arrives
-// as whatever a caller typed -- ids or names -- and is resolved here, so what
-// the row holds is always ids and a host in another organization is a 404
-// rather than a stored string nothing points at.
-func (s *Service) AddApplication(ctx context.Context, p model.Principal, a model.Application) (model.Application, error) {
-	if err := s.mayOperateEnvironment(ctx, p, a.EnvironmentID); err != nil {
-		return model.Application{}, err
-	}
-	a, err := s.resolveApplicationFields(ctx, p, a)
-	if err != nil {
-		return model.Application{}, err
-	}
-	created, err := s.org(p).AddApplication(ctx, a)
-	if err != nil {
-		return model.Application{}, err
-	}
-	s.action(ctx, p, created.Name, fmt.Sprintf("application %s added by %s", created.Name, p.Actor()))
-	return s.withApplicationHealth(ctx, p, created, nil)
-}
-
-// UpdateApplication replaces an application's name, kind, source and hosts.
-func (s *Service) UpdateApplication(ctx context.Context, p model.Principal, a model.Application) (model.Application, error) {
-	if err := s.mayOperateApplication(ctx, p, a.ID); err != nil {
-		return model.Application{}, err
-	}
-	a, err := s.resolveApplicationFields(ctx, p, a)
-	if err != nil {
-		return model.Application{}, err
-	}
-	updated, err := s.org(p).UpdateApplication(ctx, a)
-	if err != nil {
-		return model.Application{}, err
-	}
-	s.action(ctx, p, updated.Name, fmt.Sprintf("application %s updated by %s", updated.Name, p.Actor()))
-	return s.withApplicationHealth(ctx, p, updated, nil)
-}
-
 // DeleteApplication removes an application, its tags and its variables. See DeleteProject for what stays.
 func (s *Service) DeleteApplication(ctx context.Context, p model.Principal, id string) error {
 	app, err := s.org(p).ApplicationByID(ctx, id)
@@ -300,123 +197,6 @@ func (s *Service) DeleteApplication(ctx context.Context, p model.Principal, id s
 	}
 	s.action(ctx, p, app.Name, fmt.Sprintf("application %s removed by %s", app.Name, p.Actor()))
 	return nil
-}
-
-// resolveApplicationFields turns everything a caller may have named rather
-// than identified into what the row holds, and refuses the paths a deploy
-// would refuse later. It runs on the way into both writes, so an application
-// created through the API and one created through MCP are checked the same.
-//
-// The git source, the registry and the build host are resolved here for the
-// same reason the hosts are: a name is what a person types, an id is what the
-// row means, and one in another organization must be a 404 rather than a
-// foreign key error or a string nothing points at.
-func (s *Service) resolveApplicationFields(ctx context.Context, p model.Principal, a model.Application) (model.Application, error) {
-	hosts, err := s.resolveHosts(ctx, p, a.Hosts)
-	if err != nil {
-		return model.Application{}, err
-	}
-	a.Hosts = hosts
-	if a.SourceID != "" {
-		src, err := s.ResolveGitSource(ctx, p, a.SourceID)
-		if err != nil {
-			return model.Application{}, err
-		}
-		a.SourceID = src.ID
-	}
-	if a.RegistryID != "" {
-		reg, err := s.ResolveRegistry(ctx, p, a.RegistryID)
-		if err != nil {
-			return model.Application{}, err
-		}
-		a.RegistryID = reg.ID
-	}
-	if a.BuildHostID != "" {
-		host, err := s.ResolveHost(ctx, p, a.BuildHostID)
-		if err != nil {
-			return model.Application{}, err
-		}
-		a.BuildHostID = host.ID
-	}
-	if err := checkBuildFields(a); err != nil {
-		return model.Application{}, err
-	}
-	if a.BaseDir != "" && !model.ValidRepositoryPath(a.BaseDir) {
-		return model.Application{}, model.Refused(
-			fmt.Errorf("base directory %q is not a path inside the repository", a.BaseDir))
-	}
-	paths := make([]string, 0, len(a.WatchPaths))
-	for _, watch := range a.WatchPaths {
-		if watch == "" {
-			continue
-		}
-		if !model.ValidRepositoryPath(watch) {
-			return model.Application{}, model.Refused(fmt.Errorf("watch path %q is not a path inside the repository", watch))
-		}
-		paths = append(paths, watch)
-	}
-	a.WatchPaths = paths
-	return a, nil
-}
-
-// checkBuildFields refuses the two arrangements a build could not come out
-// of, and the build paths a deploy would refuse later.
-//
-// A build host with no registry is the first: the image is built on one
-// machine and run on another, and a registry is the only way it travels --
-// refusing here is a sentence about the application, where letting it through
-// would be a deploy that built something with nowhere to put it.
-//
-// A build host that is also one of the application's own hosts is the second.
-// A deploy of a built application writes one row on the builder and one per
-// target host, and which row is which is decided by the host it names; one
-// host in both roles would be one row for two jobs.
-func checkBuildFields(a model.Application) error {
-	if a.BuildHostID != "" && a.RegistryID == "" {
-		return fmt.Errorf("%s builds on another host and has nowhere to push the image: %w",
-			a.Name, ErrBuildHostNeedsRegistry)
-	}
-	for _, host := range a.Hosts {
-		if host == a.BuildHostID {
-			return fmt.Errorf("%s builds on a host it also runs on: %w", a.Name, ErrBuildHostIsTarget)
-		}
-	}
-	source := model.DeploySourceOf(a.Source)
-	for _, path := range []struct{ what, value string }{
-		{"dockerfile", source.Dockerfile},
-		{"build context", source.Context},
-		{"build directory", source.BuildDir},
-	} {
-		if path.value != "" && !model.ValidRepositoryPath(path.value) {
-			return model.Refused(fmt.Errorf("%s %q is not a path inside the repository", path.what, path.value))
-		}
-	}
-	if source.Builder != "" && !model.ValidImageReference(source.Builder) {
-		return model.Refused(fmt.Errorf("builder %q is not an image reference", source.Builder))
-	}
-	return nil
-}
-
-// resolveHosts turns whatever a caller named -- ids, names, or a mixture --
-// into host ids, through the one resolver every path uses.
-func (s *Service) resolveHosts(ctx context.Context, p model.Principal, named []string) ([]string, error) {
-	ids := make([]string, 0, len(named))
-	seen := make(map[string]bool, len(named))
-	for _, name := range named {
-		if name == "" {
-			continue
-		}
-		host, err := s.ResolveHost(ctx, p, name)
-		if err != nil {
-			return nil, err
-		}
-		if seen[host.ID] {
-			continue
-		}
-		seen[host.ID] = true
-		ids = append(ids, host.ID)
-	}
-	return ids, nil
 }
 
 // Tags returns the organization's tags, narrowed by whatever the filter
@@ -526,7 +306,7 @@ func (s *Service) tagTarget(ctx context.Context, p model.Principal, kind model.T
 }
 
 // action records one write as an event that names its actor. Every write in
-// this file and in variables.go goes through it, which is what makes "who
+// this file goes through it, which is what makes "who
 // changed this?" one query rather than a habit each method has to keep.
 func (s *Service) action(ctx context.Context, p model.Principal, subject, message string) {
 	s.emit(ctx, p.OrgID, model.Event{
@@ -536,22 +316,4 @@ func (s *Service) action(ctx context.Context, p model.Principal, subject, messag
 		Severity: model.Info,
 		Actor:    p.Actor(),
 	})
-}
-
-// mayOperateEnvironment resolves an environment's project and asks mayOperate of it.
-func (s *Service) mayOperateEnvironment(ctx context.Context, p model.Principal, environmentID string) error {
-	project, err := s.projectOfEnvironment(ctx, p, environmentID)
-	if err != nil {
-		return err
-	}
-	return mayOperate(p, project)
-}
-
-// mayOperateApplication resolves an application's project and asks mayOperate of it.
-func (s *Service) mayOperateApplication(ctx context.Context, p model.Principal, applicationID string) error {
-	project, err := s.projectOfApplication(ctx, p, applicationID)
-	if err != nil {
-		return err
-	}
-	return mayOperate(p, project)
 }

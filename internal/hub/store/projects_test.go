@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
@@ -10,52 +11,26 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// TestProjectStartsWithTwoEnvironments is the promise AddProject makes: a
-// project never exists without production and staging.
-func TestProjectStartsWithTwoEnvironments(t *testing.T) {
+func TestProjectLookups(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	_, _, org := storetest.OrgFixture(t)
+	_, _, org, rows := earlierStore(t)
 
-	project, err := org.AddProject(ctx, "shop", "the storefront")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	envs, err := org.ListEnvironments(ctx, project.ID)
-	if err != nil {
-		t.Fatalf("ListEnvironments: %v", err)
-	}
-	got := make([]string, 0, len(envs))
-	for _, e := range envs {
-		got = append(got, e.Name)
-	}
-	// ListEnvironments sorts by name, so production comes before staging.
-	if len(got) != 2 || got[0] != "production" || got[1] != "staging" {
-		t.Errorf("environments = %v, want [production staging]", got)
-	}
-	if _, err := org.AddProject(ctx, "shop", ""); err == nil {
-		t.Error("a second project named shop was created")
-	}
-}
-
-func TestProjectLookupsAndUpdate(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	_, _, org := storetest.OrgFixture(t)
-	project, err := org.AddProject(ctx, "shop", "the storefront")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-
+	t.Run("list", func(t *testing.T) {
+		got, err := org.ListProjects(ctx)
+		if err != nil || len(got) != 2 || got[0].Name != "ledger" || got[1].Name != "shop" {
+			t.Fatalf("ListProjects = %+v, %v, want ledger and shop", got, err)
+		}
+	})
 	t.Run("by id", func(t *testing.T) {
-		got, err := org.ProjectByID(ctx, project.ID)
-		if err != nil || got.Name != "shop" {
+		got, err := org.ProjectByID(ctx, rows.One.Project)
+		if err != nil || got.Name != "shop" || got.Description != "deployed by an earlier release" {
 			t.Fatalf("ProjectByID = %+v, %v", got, err)
 		}
 	})
 	t.Run("by name", func(t *testing.T) {
 		got, err := org.ProjectByName(ctx, "shop")
-		if err != nil || got.ID != project.ID {
+		if err != nil || got.ID != rows.One.Project {
 			t.Fatalf("ProjectByName = %+v, %v", got, err)
 		}
 	})
@@ -64,13 +39,21 @@ func TestProjectLookupsAndUpdate(t *testing.T) {
 			t.Fatalf("ProjectByID(nope) = %v, want ErrNotFound", err)
 		}
 	})
-	t.Run("update", func(t *testing.T) {
-		updated, err := org.UpdateProject(ctx, project.ID, "store", "renamed")
+	t.Run("environments, sorted by name", func(t *testing.T) {
+		envs, err := org.ListEnvironments(ctx, rows.One.Project)
 		if err != nil {
-			t.Fatalf("UpdateProject: %v", err)
+			t.Fatalf("ListEnvironments: %v", err)
 		}
-		if updated.Name != "store" || updated.Description != "renamed" {
-			t.Errorf("UpdateProject = %+v", updated)
+		var got []string
+		for _, e := range envs {
+			got = append(got, e.Name)
+		}
+		if !slices.Equal(got, []string{"preview", "production", "staging"}) {
+			t.Errorf("environments = %v, want preview, production and staging", got)
+		}
+		env, err := org.EnvironmentByName(ctx, rows.One.Project, "production")
+		if err != nil || env.ID != rows.One.Environment {
+			t.Errorf("EnvironmentByName = %+v, %v", env, err)
 		}
 	})
 }
@@ -81,155 +64,88 @@ func TestProjectLookupsAndUpdate(t *testing.T) {
 func TestApplicationsAndHosts(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	_, _, org := storetest.OrgFixture(t)
-	web, _, err := org.AddHost(ctx, "web-1")
+	_, _, org, rows := earlierStore(t)
+	web, err := org.HostByName(ctx, "web-1")
 	if err != nil {
-		t.Fatalf("AddHost: %v", err)
+		t.Fatalf("HostByName: %v", err)
 	}
-	db, _, err := org.AddHost(ctx, "db-1")
+	relay, err := org.HostByName(ctx, "relay-1")
 	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-	project, prod := projectWithProduction(t, org, "shop")
-
-	app, err := org.AddApplication(ctx, model.Application{
-		ProjectID:     project.ID,
-		EnvironmentID: prod.ID,
-		Name:          "storefront",
-		Kind:          model.KindCompose,
-		Source:        model.SourceOf(model.KindCompose, "github.com/acme/shop"),
-		Hosts:         []string{web.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
+		t.Fatalf("HostByName: %v", err)
 	}
 
-	t.Run("source round trips", func(t *testing.T) {
-		got, err := org.ApplicationByID(ctx, app.ID)
+	t.Run("every column round trips", func(t *testing.T) {
+		got, err := org.ApplicationByID(ctx, rows.One.Application)
 		if err != nil {
 			t.Fatalf("ApplicationByID: %v", err)
 		}
-		if got.Source["ref"] != "github.com/acme/shop" || got.Source["kind"] != "compose" {
-			t.Errorf("source = %v", got.Source)
+		if got.ProjectID != rows.One.Project || got.EnvironmentID != rows.One.Environment ||
+			got.Name != "storefront" || got.Kind != "compose" || !slices.Equal(got.Hosts, []string{web.ID}) ||
+			got.SourceID != rows.GitSource || got.PreviewOf != "" || got.Source["ref"] != "main" ||
+			got.Source["url"] != "https://example.test/acme/shop.git" ||
+			got.Settings.Services["web"].Memory != 268435456 {
+			t.Errorf("application = %+v", got)
 		}
-	})
-
-	t.Run("on the host it names", func(t *testing.T) {
-		apps, err := org.ApplicationsOnHost(ctx, web.ID)
+		got, err = org.ApplicationByName(ctx, rows.Two.Environment, "api")
 		if err != nil {
-			t.Fatalf("ApplicationsOnHost: %v", err)
+			t.Fatalf("ApplicationByName: %v", err)
 		}
-		if len(apps) != 1 || apps[0].ID != app.ID {
-			t.Fatalf("applications on web-1 = %+v", apps)
-		}
-	})
-
-	t.Run("not on a host it does not", func(t *testing.T) {
-		apps, err := org.ApplicationsOnHost(ctx, db.ID)
-		if err != nil {
-			t.Fatalf("ApplicationsOnHost: %v", err)
-		}
-		if len(apps) != 0 {
-			t.Fatalf("applications on db-1 = %+v, want none", apps)
+		if got.ID != rows.Two.Application || got.BaseDir != "services/api" ||
+			!slices.Equal(got.WatchPaths, []string{"services/api"}) || got.RegistryID != rows.Registry ||
+			got.BuildHostID != relay.ID {
+			t.Errorf("application = %+v", got)
 		}
 	})
 
-	t.Run("update replaces hosts", func(t *testing.T) {
-		app.Hosts = []string{db.ID}
-		if _, err := org.UpdateApplication(ctx, app); err != nil {
-			t.Fatalf("UpdateApplication: %v", err)
-		}
-		onWeb, err := org.ApplicationsOnHost(ctx, web.ID)
-		if err != nil {
-			t.Fatalf("ApplicationsOnHost: %v", err)
-		}
-		if len(onWeb) != 0 {
-			t.Errorf("web-1 still runs %+v", onWeb)
+	t.Run("a preview names its base", func(t *testing.T) {
+		got, err := org.ApplicationByID(ctx, rows.Preview.Application)
+		if err != nil || got.PreviewOf != rows.One.Application {
+			t.Errorf("preview_of = %q, %v, want %q", got.PreviewOf, err, rows.One.Application)
 		}
 	})
 
-	t.Run("unknown kind is refused", func(t *testing.T) {
-		_, err := org.AddApplication(ctx, model.Application{
-			ProjectID: project.ID, EnvironmentID: prod.ID, Name: "other", Kind: "helm",
+	for _, tc := range []struct {
+		name, host string
+		want       []string
+	}{
+		{"on the host they name", web.ID, []string{rows.One.Application, rows.Two.Application}},
+		{"on another", relay.ID, []string{rows.Preview.Application, rows.RemovingPreview.Application}},
+		{"on none", "nope", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			apps, err := org.ApplicationsOnHost(ctx, tc.host)
+			if err != nil {
+				t.Fatalf("ApplicationsOnHost: %v", err)
+			}
+			if got := applicationIDs(apps); !slices.Equal(got, slices.Sorted(slices.Values(tc.want))) {
+				t.Errorf("applications = %v, want %v", got, tc.want)
+			}
 		})
-		if err == nil {
-			t.Fatal("an unknown kind was accepted")
-		}
-	})
+	}
 
-	t.Run("names are unique per environment", func(t *testing.T) {
-		staging, err := org.EnvironmentByName(ctx, project.ID, "staging")
-		if err != nil {
-			t.Fatalf("EnvironmentByName: %v", err)
-		}
-		// The same name in the other environment is fine; in the same one it
-		// is not.
-		if _, err := org.AddApplication(ctx, model.Application{
-			ProjectID: project.ID, EnvironmentID: staging.ID, Name: "storefront", Kind: model.KindImage,
-		}); err != nil {
-			t.Fatalf("AddApplication in staging: %v", err)
-		}
-		if _, err := org.AddApplication(ctx, model.Application{
-			ProjectID: project.ID, EnvironmentID: staging.ID, Name: "storefront", Kind: model.KindImage,
-		}); err == nil {
-			t.Error("a duplicate name in one environment was accepted")
+	t.Run("filtered by environment", func(t *testing.T) {
+		apps, err := org.ListApplications(ctx, store.ApplicationFilter{EnvironmentID: rows.One.Environment})
+		if err != nil || !slices.Equal(applicationIDs(apps), []string{rows.One.Application}) {
+			t.Errorf("ListApplications = %+v, %v, want the one in production", apps, err)
 		}
 	})
 }
 
-// TestDeleteProjectTakesEverythingWithIt is what the cascade and the two
-// explicit deletes beside it are for: nothing is left pointing at a project
-// that is gone.
-func TestDeleteProjectTakesEverythingWithIt(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	st, _, org := storetest.OrgFixture(t)
-	if err := st.UseSecretsKey(randomKey(t)); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
+// applicationIDs is the sorted ids of a listing.
+func applicationIDs(apps []model.Application) []string {
+	var ids []string
+	for _, a := range apps {
+		ids = append(ids, a.ID)
 	}
-	project, prod := projectWithProduction(t, org, "shop")
-	app, err := org.AddApplication(ctx, model.Application{
-		ProjectID: project.ID, EnvironmentID: prod.ID, Name: "storefront", Kind: model.KindCompose,
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-	if err := org.SetTag(ctx, model.TagApplication, app.ID, "payments"); err != nil {
-		t.Fatalf("SetTag: %v", err)
-	}
-	set(t, org, model.Variable{Scope: model.ApplicationScope, ScopeID: app.ID, Name: "URL", Value: "x"})
-
-	if err := org.DeleteProject(ctx, project.ID); err != nil {
-		t.Fatalf("DeleteProject: %v", err)
-	}
-	apps, err := org.ListApplications(ctx, store.ApplicationFilter{})
-	if err != nil {
-		t.Fatalf("ListApplications: %v", err)
-	}
-	if len(apps) != 0 {
-		t.Errorf("applications left behind: %+v", apps)
-	}
-	tags, err := org.Tags(ctx, store.TagFilter{})
-	if err != nil {
-		t.Fatalf("Tags: %v", err)
-	}
-	if len(tags) != 0 {
-		t.Errorf("tags left behind: %+v", tags)
-	}
-	vars, err := org.ListVariables(ctx, store.VariableFilter{})
-	if err != nil {
-		t.Fatalf("ListVariables: %v", err)
-	}
-	if len(vars) != 0 {
-		t.Errorf("variables left behind: %+v", vars)
-	}
+	slices.Sort(ids)
+	return ids
 }
 
 func TestTags(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	_, _, org := storetest.OrgFixture(t)
-	project, _ := projectWithProduction(t, org, "shop")
+	st, orgID, org := storetest.OrgFixture(t)
+	project := storetest.Project(t, st, orgID, "shop")
 	host, _, err := org.AddHost(ctx, "web-1")
 	if err != nil {
 		t.Fatalf("AddHost: %v", err)
@@ -290,31 +206,23 @@ func TestTags(t *testing.T) {
 func TestProjectsDoNotCrossOrganizations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	st, _, a := storetest.OrgFixture(t)
+	st, _, _, rows := earlierStore(t)
 	other, err := st.AddOrganization(ctx, "other")
 	if err != nil {
 		t.Fatalf("AddOrganization: %v", err)
 	}
 	b := st.Org(other.ID)
 
-	project, prod := projectWithProduction(t, a, "shop")
-	app, err := a.AddApplication(ctx, model.Application{
-		ProjectID: project.ID, EnvironmentID: prod.ID, Name: "storefront", Kind: model.KindCompose,
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-
 	tests := []struct {
 		name string
 		call func() error
 	}{
-		{"project by id", func() error { _, err := b.ProjectByID(ctx, project.ID); return err }},
+		{"project by id", func() error { _, err := b.ProjectByID(ctx, rows.One.Project); return err }},
 		{"project by name", func() error { _, err := b.ProjectByName(ctx, "shop"); return err }},
-		{"environment", func() error { _, err := b.EnvironmentByID(ctx, prod.ID); return err }},
-		{"application", func() error { _, err := b.ApplicationByID(ctx, app.ID); return err }},
-		{"delete project", func() error { return b.DeleteProject(ctx, project.ID) }},
-		{"delete application", func() error { return b.DeleteApplication(ctx, app.ID) }},
+		{"environment", func() error { _, err := b.EnvironmentByID(ctx, rows.One.Environment); return err }},
+		{"application", func() error { _, err := b.ApplicationByID(ctx, rows.One.Application); return err }},
+		{"delete project", func() error { return b.DeleteProject(ctx, rows.One.Project) }},
+		{"delete application", func() error { return b.DeleteApplication(ctx, rows.One.Application) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -337,24 +245,9 @@ func TestProjectsDoNotCrossOrganizations(t *testing.T) {
 	// The same name in another organization is not taken: that is what
 	// "unique per organization" means, and a hosted hub depends on it.
 	t.Run("the same name is free", func(t *testing.T) {
-		if _, err := b.AddProject(ctx, "shop", ""); err != nil {
-			t.Errorf("AddProject in the other organization: %v", err)
+		theirs := storetest.Project(t, st, other.ID, "shop")
+		if got, err := b.ProjectByName(ctx, "shop"); err != nil || got.ID != theirs.ID {
+			t.Errorf("ProjectByName in the other organization = %+v, %v, want its own", got, err)
 		}
 	})
-}
-
-// projectWithProduction creates a project and returns it with its production
-// environment, which is what most of these tests want next.
-func projectWithProduction(t *testing.T, org *store.OrgStore, name string) (model.Project, model.Environment) {
-	t.Helper()
-	ctx := context.Background()
-	project, err := org.AddProject(ctx, name, "")
-	if err != nil {
-		t.Fatalf("AddProject(%s): %v", name, err)
-	}
-	env, err := org.EnvironmentByName(ctx, project.ID, "production")
-	if err != nil {
-		t.Fatalf("EnvironmentByName(production): %v", err)
-	}
-	return project, env
 }

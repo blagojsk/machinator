@@ -80,14 +80,6 @@ type RequestBody struct {
 type Response struct {
 	Description string               `json:"description"`
 	Content     map[string]MediaType `json:"content,omitempty"`
-	Headers     map[string]Header    `json:"headers,omitempty"`
-}
-
-// Header describes one response header beyond Content-Type -- the release
-// download's own X-Machinator-Sha256 being the one case so far.
-type Header struct {
-	Description string  `json:"description"`
-	Schema      *Schema `json:"schema"`
 }
 
 // MediaType carries one content type's schema.
@@ -200,12 +192,6 @@ func operationFor(ep endpoint, schemas map[string]*Schema) *Operation {
 			ct = "text/plain"
 		}
 		resp.Content = map[string]MediaType{ct: {Schema: &Schema{Type: "string", Description: ep.ResponseText}}}
-	case ep.ResponseBinary:
-		ct := ep.ResponseContentType
-		if ct == "" {
-			ct = "application/octet-stream"
-		}
-		resp.Content = map[string]MediaType{ct: {Schema: &Schema{Type: "string", Format: "binary"}}}
 	case ep.Response != nil:
 		ct := ep.ResponseContentType
 		if ct == "" {
@@ -222,12 +208,6 @@ func operationFor(ep endpoint, schemas map[string]*Schema) *Operation {
 			}
 		}
 		resp.Content = content
-	}
-	if len(ep.ResponseHeaders) > 0 {
-		resp.Headers = make(map[string]Header, len(ep.ResponseHeaders))
-		for name, description := range ep.ResponseHeaders {
-			resp.Headers[name] = Header{Description: description, Schema: &Schema{Type: "string"}}
-		}
 	}
 	op.Responses[strconv.Itoa(status)] = resp
 	if ep.Door != doorNone {

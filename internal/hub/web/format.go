@@ -19,17 +19,7 @@ func formatFuncs() template.FuncMap {
 		"date":     func(t time.Time) string { return t.Format("2006-01-02 15:04") },
 		"deref":    func(n *int) int { return *n },
 		"utcDate":  func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
-		"orDash":   formatOrDash,
 	}
-}
-
-// formatOrDash is the em dash every table in the dashboard puts where a value
-// is not set, so a cell is never blank and never says "0" for "nothing".
-func formatOrDash(s string) string {
-	if s == "" {
-		return "—"
-	}
-	return s
 }
 
 // formatBytes renders a byte count the way an operator reads one: binary

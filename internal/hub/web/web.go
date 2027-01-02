@@ -64,11 +64,9 @@ type server struct {
 
 // New returns the dashboard handler. It parses the embedded templates — an
 // error here means a broken template, not a runtime condition — and
-// registers "/", "/hosts/{host}", the two tail pages, the two that open a
-// terminal, "/events", "/checks", "/status-pages", "/status-pages/{id}",
-// "/cloud", "/runbooks", "/runbooks/{id}/run", "/runbook-runs/{id}/approve",
-// "/runbook-runs/{id}/reject", "/admin", "/admin/stacks" and its two writes, "/settings/sessions",
-// "/settings/security" and its writes, the sign-in paths and the second step's, "/status/{slug}", "/ui/stream", the two "/ui/terminals/{id}/*" writes,
+// registers "/", "/hosts/{host}", the two tail pages, "/events", "/checks",
+// "/status-pages", "/status-pages/{id}", "/admin", "/settings/sessions",
+// "/settings/security" and its writes, the sign-in paths and the second step's, "/status/{slug}", "/ui/stream",
 // "/ui/..." and "/static/..." on its own mux; the caller mounts it at "/".
 //
 // trusted is the same trusted-proxies list the IP allowlist reads: sign-in
@@ -174,11 +172,6 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 	pages.HandleFunc("GET /hosts/{host}", s.handleHost)
 	pages.HandleFunc("GET /hosts/{host}/units/{unit}/tail", s.handleTailUnit)
 	pages.HandleFunc("GET /hosts/{host}/containers/{container}/tail", s.handleTailContainer)
-	pages.HandleFunc("POST /hosts/{host}/terminal", s.requireOperator(s.handleOpenHostTerminal))
-	pages.HandleFunc("POST /hosts/{host}/engines", s.requireOperator(s.handleSetEngine))
-	pages.HandleFunc("POST /hosts/{host}/engines/{engine}/remove", s.requireOperator(s.handleRemoveEngine))
-	pages.HandleFunc("POST /hosts/{host}/containers/{container}/terminal",
-		s.requireOperator(s.handleOpenContainerTerminal))
 	pages.HandleFunc("GET /events", s.handleEvents)
 	pages.HandleFunc("GET /alerts", s.handleAlerts)
 	pages.HandleFunc("POST /alerts/{id}/close", s.requireOperator(s.handleCloseAlert))
@@ -188,31 +181,7 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 	pages.HandleFunc("GET /status-pages/{id}", s.handleStatusPageEditor)
 	pages.HandleFunc("POST /status-pages/{id}", s.requireOperator(s.handleUpdateStatusPage))
 	pages.HandleFunc("POST /status-pages/{id}/delete", s.requireOperator(s.handleDeleteStatusPageForm))
-	pages.HandleFunc("GET /cloud", s.handleCloud)
-	pages.HandleFunc("POST /cloud", s.requireOperator(s.handleCreateCloudServer))
-	pages.HandleFunc("POST /cloud/{id}/delete", s.requireOperator(s.handleDeleteCloudServer))
-	pages.HandleFunc("POST /cloud/{id}/reboot", s.requireOperator(s.handleRebootCloudServer))
-	pages.HandleFunc("GET /runbooks", s.handleRunbooks)
-	pages.HandleFunc("POST /runbooks/{id}/run", s.requireOperator(s.handleRunRunbook))
-	pages.HandleFunc("POST /runbook-runs/{id}/approve", s.requireOperator(s.handleApproveRun))
-	pages.HandleFunc("POST /runbook-runs/{id}/reject", s.requireOperator(s.handleRejectRun))
-	pages.HandleFunc("GET /deployments/{id}", s.handleDeployment)
-	pages.HandleFunc("POST /applications/{id}/deploy", s.requireOperator(s.handleDeployApplication))
-	pages.HandleFunc("POST /applications/{id}/rollback", s.requireOperator(s.handleRollbackApplication))
-	pages.HandleFunc("POST /applications/{id}/domains", s.requireOperator(s.handleSetDomain))
-	pages.HandleFunc("POST /applications/{id}/domains/{domain}/delete", s.requireOperator(s.handleRemoveDomain))
-	pages.HandleFunc("POST /databases/{id}/backup", s.requireOperator(s.handleBackupDatabase))
-	pages.HandleFunc("POST /backups/{id}/verify", s.requireOperator(s.handleVerifyBackup))
-	pages.HandleFunc("POST /backups/{id}/restore", s.requireOperator(s.handleRestoreBackup))
-	pages.HandleFunc("POST /applications/{id}/previews", s.handleCreatePreview)
-	pages.HandleFunc("POST /applications/{id}/previews/settings", s.handlePreviewSettings)
-	pages.HandleFunc("POST /previews/{id}/remove", s.handleRemovePreview)
-	pages.HandleFunc("POST /applications/{id}/settings", s.requireOperator(s.handleApplicationSettings))
-	pages.HandleFunc("POST /applications/{id}/tasks/{task}/run", s.requireOperator(s.handleRunApplicationTask))
 	pages.HandleFunc("GET /admin", s.handleAdmin)
-	pages.HandleFunc("GET /admin/stacks", s.handleStacks)
-	pages.HandleFunc("POST /admin/stacks/databases/{id}/reapply", s.handleReapplyDatabase)
-	pages.HandleFunc("POST /admin/stacks/tunnels/{host}/reapply", s.handleReapplyTunnel)
 	pages.HandleFunc("GET /settings/members", s.requireManager(s.handleMembers))
 	pages.HandleFunc("POST /settings/members/{user}/projects", s.requireManager(s.handleGrant))
 	pages.HandleFunc("POST /settings/members/{user}/projects/{project}/revoke", s.requireManager(s.handleRevoke))
@@ -234,10 +203,7 @@ func newServer(svc *hub.Service, version string, logger *slog.Logger,
 		pages.HandleFunc("POST /settings/tokens/{id}/revoke", s.handleRevokeToken)
 	}
 	pages.HandleFunc("GET /ui/hosts/{host}/metrics.json", s.handleMetricsJSON)
-	pages.HandleFunc("GET /ui/hosts/{host}/engines/{engine}/metrics.json", s.handleEngineMetricsJSON)
 	pages.HandleFunc("GET /ui/stream", s.handleStream)
-	pages.HandleFunc("POST /ui/terminals/{id}/input", s.requireOperator(s.handleTerminalInput))
-	pages.HandleFunc("POST /ui/terminals/{id}/close", s.requireOperator(s.handleCloseTerminal))
 	if svc.Hosted() {
 		pages.HandleFunc("GET /settings/billing", s.handleBilling)
 		pages.HandleFunc("POST /settings/billing/checkout", s.handleCheckout)

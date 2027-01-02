@@ -112,7 +112,7 @@ security SHALL name it. What a client may reach is decided entirely by the token
 
 `GET /oauth/authorize` SHALL require the dashboard's own session cookie and SHALL send an unsigned-in visitor
 to `/login` and back, because consenting is a person's act and nothing else may perform it — the same rule
-that keeps a runbook approval out of the tool catalogue.
+that keeps an invitation out of the tool catalogue.
 
 It SHALL take `client_id`, `redirect_uri`, `response_type=code`, `code_challenge`, `code_challenge_method=S256`,
 `state`, `scope` and `resource`, and SHALL refuse the request before showing anything when `client_id` is
@@ -211,13 +211,12 @@ A member SHALL hold at most one live grant per client in one organization: conse
 earlier row in the transaction that writes the new one, which is also what keeps the name unique among live
 tokens.
 
-A grant SHALL never reach more than the member who gave it. Each time it authenticates, the hub SHALL read
-that member's role and, below `admin`, their project grants — see the `project-access` spec — and the token
-SHALL reach those projects alone and SHALL carry `act` only while the member's role is `operator` or above.
-Nothing is rewritten on the row: a member who gains or loses a grant changes what their tokens reach at the
-next request. A grant given by a member below `admin` SHALL therefore be refused managing project access,
-creating a project and writing an organization-scope variable, whatever scopes it carries, under the
-`project-access` spec's rule for a principal that does not reach every project.
+A grant SHALL never reach more than the member who gave it. Each time it authenticates, the hub SHALL read that
+member's role and, below `admin`, their project grants — see the `project-access` spec — and the token SHALL reach
+those projects alone and SHALL carry `act` only while the member's role is `operator` or above. Nothing is
+rewritten on the row: a member who gains or loses a grant changes what their tokens reach at the next request. A
+grant given by a member below `admin` SHALL therefore be refused managing project access, whatever scopes it
+carries, under the `project-access` spec's rule for a principal that does not reach every project.
 
 A member who has been deactivated SHALL hold no grant that works: their access secret SHALL NOT authenticate,
 and the code exchange and the refresh SHALL be refused as `invalid_grant`.
@@ -248,7 +247,7 @@ which of the checks failed.
 
 #### Scenario: A grant cannot widen the reach of the member who gave it
 - **WHEN** a member holding `operator` with a grant on one project consents to `read act`, and the client
-  calls `grant_project_access` for that member on another project, or `create_project`
+  calls `grant_project_access` for that member on another project
 - **THEN** the hub answers 403 and writes nothing
 
 #### Scenario: A replaced refresh token revokes the grant

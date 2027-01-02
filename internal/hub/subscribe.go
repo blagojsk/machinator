@@ -15,57 +15,12 @@ const subscriberBuffer = 64
 
 // Update is what a subscriber to [Service.Subscribe] receives: an event
 // straight from the sink [Service.Emit] writes through, a sample notice for
-// a report [Service.Ingest] just accepted, one chunk of a live stream, or a
-// work notice. Exactly one field is set.
+// a report [Service.Ingest] just accepted, or one chunk of a live stream.
+// Exactly one field is set.
 type Update struct {
 	Event  *model.Event
 	Sample *SampleNotice
 	Stream *StreamChunk
-	Work   *WorkNotice
-}
-
-// The kinds of queued work a [WorkNotice] can name.
-const (
-	WorkDeployment  = "deployment"
-	WorkBackup      = "backup"
-	WorkRestore     = "restore"
-	WorkDatabase    = "database"
-	WorkCloudServer = "cloud_server"
-	WorkRunbookRun  = "runbook_run"
-)
-
-// The states of a [WorkNotice] that are not a row's own status word: the one
-// a runbook run reports each time it records a step.
-const (
-	WorkStepSucceeded = "step_succeeded"
-	WorkStepFailed    = "step_failed"
-)
-
-// WorkNotice says that a queued piece of work changed state and nothing
-// else: which kind of row, its id, its new state in the words the row uses,
-// and whether that state is terminal. It is not an event, is never stored,
-// and exists so a caller waiting on the work does not have to poll.
-type WorkNotice struct {
-	Kind  string
-	ID    string
-	State string
-	Done  bool
-	// Accepted is the acceptance time of the restore a WorkRestore notice ends: the since its caller was given by
-	// RestoreBackup. A backup is restored again and again under one id, so this is what says whose end a notice
-	// is. It is zero for every other kind.
-	Accepted time.Time
-}
-
-// publishRestoreEnd tells orgID's subscribers how the restore of backup id, accepted at accepted, ended.
-func (s *Service) publishRestoreEnd(orgID, id, outcome string, accepted time.Time) {
-	s.publish(orgID, Update{Work: &WorkNotice{
-		Kind: WorkRestore, ID: id, State: outcome, Done: true, Accepted: accepted,
-	}})
-}
-
-// publishWork tells orgID's subscribers that a row changed state.
-func (s *Service) publishWork(orgID, kind, id, state string, done bool) {
-	s.publish(orgID, Update{Work: &WorkNotice{Kind: kind, ID: id, State: state, Done: done}})
 }
 
 // SampleNotice says a report was accepted for a host, without repeating

@@ -54,8 +54,7 @@ const DownloadTimeout = 10 * time.Minute
 const userAgent = "machinator-hub/release"
 
 // ErrNotFound is returned when a tag, an asset on it, or a checksums entry
-// for it does not exist. hub.Service maps it to hub.ErrReleaseNotFound,
-// which the API answers with 404.
+// for it does not exist.
 var ErrNotFound = errors.New("release: not found")
 
 // ErrTooSlow is returned when a release's assets did not arrive within DownloadTimeout.
@@ -173,12 +172,6 @@ func (s *Source) cachedVersions() ([]string, bool) {
 		return nil, false
 	}
 	return s.versions, true
-}
-
-// AgentBinary is Binary for the agent, whose install target is always
-// Linux: install.sh refuses any other OS before it ever reaches the hub.
-func (s *Source) AgentBinary(ctx context.Context, version, arch string) ([]byte, string, error) {
-	return s.Binary(ctx, version, "linux", arch)
 }
 
 // Binary returns one release's binary for osName and arch, and its own

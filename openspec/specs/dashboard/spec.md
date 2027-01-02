@@ -2,9 +2,8 @@
 
 ## Purpose
 
-A server-rendered dashboard, signed in behind a session, is where a person reads the fleet, and, on a growing
-surface of pages, does the writes an AI operator either cannot do at all (approving a runbook run, opening a
-terminal) or that the API and MCP already do (deploys, domains, databases).
+A server-rendered dashboard, signed in behind a session, is where a person reads the fleet, and where they change what
+the hub itself keeps: status pages, members and their access, tokens, billing, and the closing of an alert.
 
 ## Requirements
 
@@ -57,35 +56,26 @@ streams SHALL be open per signed-in user at once; a sixth answers 429.
 ### Requirement: The fleet overview page shows every host with its application count
 
 The fleet overview (`/`) SHALL list every host as a row carrying the number of applications its host page lists: the
-ones machinator deployed there that the viewer reaches, and the discovered ones. The number SHALL be read for every
-host in a constant number of statements.
+ones an earlier release deployed there that the viewer reaches, and the discovered ones. The number SHALL be read for
+every host in a constant number of statements.
 
 #### Scenario: A host with discovered applications
 - **WHEN** the fleet overview renders a host that has discovered applications
-- **THEN** its row counts them, together with the applications machinator deployed there
+- **THEN** its row counts them, together with the applications an earlier release deployed there
 
 ### Requirement: The host page shows one host's metrics, units, containers, mounts and network posture
 
 One host (`/hosts/{host}`) SHALL show CPU, memory and disk charts over the last hour or day — re-fetched on
 the stream's own sample notice for that host, not on a timer — plus its units, its raw containers, each with
 its latest CPU, memory, restart count and health (empty where not known, `none` shown as `none`), and mounts,
-the latter badged when at the disk threshold, its top processes and listening ports from the last report, its
-cleanup schedules, its proxy — whether the hub drives one there, the address it gives a certificate authority,
-and the routes it is serving — see the proxy spec — its wildcard domain — see the wildcard-domains spec — its
-tunnel, when it has no public address of its own: whether one is attached, what it is reached through (the
-Cloudflare credential, or the relay host and the socket its forward lands on) and the names it carries,
-read-only, since attaching one is `mach host tunnel attach`, the API and MCP — see the tunnels spec — and one
-table of the applications that run on it: the ones machinator deployed, with the project each belongs to and,
-for the ones with an instant address on this host, a link to it, and the discovered ones — see the
-discovered-applications spec — with how each was found and the containers or the unit it runs as, a unit
-linked to its log.
+the latter badged when at the disk threshold, its top processes and listening ports from the last report, and one
+table of the applications that run on it: the ones an earlier release deployed, with the project each belongs to, and
+the discovered ones — see the discovered-applications spec — with how each was found and the containers or the unit
+it runs as, a unit linked to its log.
 
-The page SHALL also show the host's compose stacks, with their state and `health`, above its raw containers, with
-no verb — see the `compose-stacks` spec; a `health` beside each application and discovered application, and in the
-projects page beside each application's name — see the `application-health` spec; and an Engines section listing the
-host's engine targets with a chart of each series, a `present` false stretch drawn as a labelled gap, and, for an
-owner, admin or operator, a form to set a target and a button to remove one, the URL field a password input never
-filled from a stored value, which a viewer sees neither of — see the `engine-metrics` spec.
+The page SHALL also show the host's compose stacks, with their owner, state and `health`, above its raw containers, with
+no verb — see the `compose-stacks` spec; and a `health` beside each application and discovered application, and in the
+projects page beside each application's name — see the `application-health` spec.
 
 #### Scenario: The host's charts refresh on its own sample notice
 - **WHEN** the stream carries a sample notice for the host the page shows
@@ -94,59 +84,6 @@ filled from a stored value, which a viewer sees neither of — see the `engine-m
 #### Scenario: A mount at the disk threshold
 - **WHEN** a mount on the host has crossed the disk threshold
 - **THEN** it is badged on the host page
-
-### Requirement: The projects page lists every project's environments, applications, domains and databases
-
-The projects page (`/projects`) SHALL show every project, its environments, the applications in them with their
-hosts, tags and variables, every secret reading `<secret>`, each application's git source, base directory and watch
-paths where it has them, and its last few deployments with a Deploy and a Roll back button for owner, admin and
-operator, its domains with a form to add one and a button to remove one behind the same role, and each
-environment's managed databases with the last backup and whether it has been verified, with Back up, Verify and
-Restore buttons behind the same gate and no button that destroys a database, followed by the organization's git
-sources read-only with the public key each
-one's repository has to hold.
-
-Under an application that has previews, has them on, or that the viewer may configure, it SHALL show the previews
-(status, address as a link once there is one, last error and, behind the operator gate, a Remove button on an active
-one), a form that creates one from a pull request number or from a branch and a label while previews are on, and, for
-an owner or an admin, the settings form. Their routes are `POST /applications/{id}/previews`,
-`POST /applications/{id}/previews/settings` and `POST /previews/{id}/remove`; each answers by the `Service` call the API
-makes and writes the same `action` events, `preview settings of <base> changed by <actor>`, `preview <name> of <base>
-created for pull request #<number> by <actor>` (or `for branch <ref>`) and `preview <name> of <base> removal requested
-by <actor>`; a refusal the `preview-deployments` spec words is shown as that sentence.
-
-#### Scenario: An owner, admin or operator sees deploy controls
-- **WHEN** an owner, admin or operator views the projects page
-- **THEN** each application's last few deployments show a Deploy and a Roll back button
-
-### Requirement: The projects page reads its lists in bulk, never one query per application
-
-The projects page SHALL read every application's newest five deployments in one query — ranked per application, so
-an application deploying all afternoon cannot crowd a quiet one off the page — and SHALL read every domain, every
-database, every recent backup and the organization's tasks in one more query each, grouping all of it in Go like
-every other list on it, never a call per application.
-
-#### Scenario: One application deploys all afternoon
-- **WHEN** one application on the projects page has deployed repeatedly all afternoon
-- **THEN** its deployments are still ranked to five per application, so a quiet application's deployments are not
-  crowded off the page
-
-### Requirement: Git sources are a read-only listing, not a form
-
-Git sources on the projects page SHALL be a listing, not a form, for the same reason channels are not: creating one
-generates or takes a private key, which `mach source add` and the API do, and no page needs to be the third way.
-
-#### Scenario: Adding a git source
-- **WHEN** an operator wants to add a git source
-- **THEN** they use `mach source add` or the API, since the projects page offers no form for it
-
-### Requirement: The deployment page shows one deployment's image set and build log
-
-One deployment (`/deployments/{id}`) SHALL show its image set and its whole build log.
-
-#### Scenario: Viewing a deployment
-- **WHEN** a deployment page renders
-- **THEN** it shows the deployment's image set and its whole build log
 
 ### Requirement: The event log and checks pages are read-only listings
 
@@ -165,22 +102,6 @@ MCP's, as with channels.
 - **WHEN** the checks page renders
 - **THEN** it lists every threshold alert rule with no edit control
 
-### Requirement: The status pages, cloud and runbooks pages are cross-referenced capabilities
-
-The dashboard SHALL serve the status pages (`/status-pages`) and each one's editor (`/status-pages/{id}`) — see the
-status-pages spec — the cloud page (`/cloud`) with a provision form that carries a placement select (a project, or a
-project and an environment), a `Project` column, and a Reboot button beside Delete on a running server
-(`POST /cloud/{id}/reboot`, behind `requireOperator`), credentials shown by name and provider only — see the
-cloud-provisioning spec — and the runbooks page (`/runbooks`)
-with every plan and its steps, the runs waiting for a person — read on their own rather than filtered out of the
-history, so one nobody has decided is never pushed off the end of it — and the recent runs with each step's own
-output, all visible to anyone signed in, with the Run, Approve and Reject buttons behind `requireOperator` like
-every other write — see the ai-operations spec.
-
-#### Scenario: A run waiting for a person is not filtered out of the history
-- **WHEN** a runbook run is waiting for a decision
-- **THEN** the runbooks page shows it among the recent runs rather than filtering it out
-
 ### Requirement: Account and platform pages exist alongside the tenant pages
 
 `/settings/sessions` SHALL show the signed-in user's own sessions — see the organizations spec.
@@ -189,9 +110,7 @@ member's — see the organizations spec. `/settings/members` SHALL serve an owne
 grants and invitations there, and `/invite/{token}` SHALL serve a person an invitation was sent to, outside the
 session — see the `organizations` and `project-access` specs. `/settings/tokens` SHALL list the organization's API
 tokens and the OAuth grants among them, and `/oauth/authorize` SHALL serve the consent page of a client asking for
-access, behind the session — see the `mcp-oauth` spec. `/admin/stacks` SHALL serve the platform operator alone, and
-list the managed Redis databases and Cloudflare tunnels still started with a secret on their command line, each with
-one action that re-applies it — see the `secrets-off-argv` spec. `/admin` SHALL serve the platform operator. In the
+access, behind the session — see the `mcp-oauth` spec. `/admin` SHALL serve the platform operator. In the
 hosted mode only,
 `/signup` and `/settings/billing` SHALL also serve — see the hosted-mode spec. The nav SHALL link to
 `/settings/security` beside `/settings/sessions`.
@@ -224,10 +143,8 @@ SHALL answer 401 rather than redirecting, since a script fetches it.
 ### Requirement: The dashboard's tenant writes arrived in a fixed order and every other page is read-only
 
 The status pages editor is the dashboard's first write on tenant data beyond `/settings/sessions`'s one write on the
-visitor's own; the deploy and database buttons are the second, the domain form is the third, the settings form and the
-task's Run button are the fourth, the cloud page is the fifth, the billing page is the sixth, the runbooks page is the
-seventh, the terminal is the eighth — see the web-terminal spec — the members page is the ninth, revoking a token on
-`/settings/tokens` is the tenth, and closing an alert on `/alerts` is the eleventh. `/settings/security` writes no
+visitor's own; the billing page is the second, the members page is the third, revoking a token on `/settings/tokens` is
+the fourth, and closing an alert on `/alerts` is the fifth. `/settings/security` writes no
 tenant data: like `/settings/sessions`, its writes are on a person's own sign-in, and its one write on another person,
 the owner's reset of a member's second factor, is on a row above tenancy and is recorded as an `action` event in the
 owner's organization — see the organizations spec. Every other page SHALL be read-only, which is exactly why channels
@@ -297,44 +214,6 @@ SHALL see no button for a gated write, and a viewer posting anyway SHALL get the
 - **WHEN** a viewer posts to an endpoint gated by `requireOperator`
 - **THEN** the dashboard answers its plain 403
 
-### Requirement: Runbook approval, a terminal and a second-factor reset have no equivalent anywhere else
-
-Four writes SHALL have no equivalent over the API or MCP, because `Service` itself refuses a token all of them.
-Approving a runbook run is one: this page and `mach runbook approve` SHALL be its only doors — and the nav SHALL
-carry a badge with how many runs are waiting, since a plan nobody looks at is a plan that never runs — see the
-ai-operations spec. Opening a terminal is the second, and it SHALL have no second door at all — see the
-web-terminal spec. Resetting a member's second factor is the third: `/settings/security` and
-`machinator user reset-two-factor` SHALL be its only doors — see the organizations spec. Creating an invitation
-is the fourth: `/settings/members` and `machinator user invite` SHALL be its only doors, since an invitation makes
-a person a member and a member may do all three of the others — see the organizations spec.
-
-#### Scenario: The nav shows how many runs are waiting
-- **WHEN** one or more runbook runs are `pending_approval`
-- **THEN** the nav carries a badge with how many are waiting
-
-#### Scenario: A token cannot reset a second factor
-- **WHEN** a token principal, whatever its scopes, asks `Service` to reset a member's second factor
-- **THEN** `Service` refuses
-
-### Requirement: The settings form's health-check field is the one place the dashboard takes a command
-
-The settings form's health-check field SHALL be the one place the dashboard takes a command, and it SHALL be split
-into an argv on arrival and never re-joined; `extra` SHALL NOT be on the form at all, so a page that cannot show it
-cannot erase it either.
-
-#### Scenario: Submitting the health-check field
-- **WHEN** the settings form's health-check field is submitted
-- **THEN** it is split into an argv on arrival rather than stored and re-joined as a string
-
-### Requirement: Running a task redirects to the event log
-
-Running a task SHALL redirect to the event log rather than back to the page, because that is where the run's own
-output landed.
-
-#### Scenario: Running a task from the dashboard
-- **WHEN** an operator runs a task from the dashboard
-- **THEN** they are redirected to the event log, where the run's own output landed
-
 ### Requirement: A tail is a page
 
 Every unit, and every container on a host page that its viewer may read the logs of, SHALL carry a Tail link to
@@ -342,9 +221,7 @@ Every unit, and every container on a host page that its viewer may read the logs
 container twin), which starts the follow and renders a scrolling `<pre>` fed by `/ui/stream`'s `event: stream`
 frames for that stream: a search box narrows what is already on screen without touching the host, `?match=`
 narrows it on the host before it is sent, and Stop lets go of the connection, which ends the stream when nobody
-else is watching. A deployment page SHALL do the same with its build log while the deploy is running, which only a
-viewer who
-reaches the deployment's project may open.
+else is watching.
 
 #### Scenario: Stopping a tail
 - **WHEN** an operator clicks Stop on a tail page
@@ -424,9 +301,8 @@ answered `Cache-Control: no-cache`. A template naming a file the binary does not
 - **THEN** it is served with `Cache-Control: no-cache`
 
 ### Requirement: A form shows a refusal and never the cause of a failure
-The cloud provision form and the status page forms SHALL redraw with the text of a refusal, answering 400, or 502 for
-a provider outage, as the `api` spec defines them. Any other failure SHALL answer 500 `internal error` and MUST be
-logged with its cause.
+The status page forms SHALL redraw with the text of a refusal, answering 400, as the `api` spec defines it. Any other
+failure SHALL answer 500 `internal error` and MUST be logged with its cause.
 
 #### Scenario: A refused submission
 - **WHEN** a status page is saved without a title
@@ -456,3 +332,43 @@ the page with the refusal's own text and 409, and an alert of another organizati
 #### Scenario: A viewer reads the page
 - **WHEN** a member holding `viewer` opens `/alerts`
 - **THEN** the alerts are listed with no Close button, and a close posted anyway is refused with 403
+
+### Requirement: The projects page lists every project's environments and applications
+
+The projects page (`/projects`) SHALL show every project the viewer reaches with its description, its environments, and
+the applications in them with their kind, `health` and hosts, and the tags of each. It SHALL be read-only: a project,
+an environment or an application is removed with the CLI, the API or MCP, and none can be added or changed.
+
+#### Scenario: An owner reads the projects page
+- **WHEN** an owner views the projects page of a hub an earlier release deployed with
+- **THEN** it lists the projects, their environments and their applications, and carries no form and no button
+
+### Requirement: The projects page lists in bulk, never one query per application
+
+The projects page SHALL read its projects, environments, applications, hosts and tags in one list each, grouping all of
+it in Go like every other list, never a call per application.
+
+#### Scenario: An organization with many applications
+- **WHEN** the projects page renders for an organization with many applications
+- **THEN** it asks `Service` for each of the five lists once
+
+### Requirement: The status pages have a list and an editor
+
+The dashboard SHALL serve the status pages (`/status-pages`) and each one's editor (`/status-pages/{id}`) — see the
+status-pages spec.
+
+#### Scenario: A page that went is asked for
+- **WHEN** a signed-in owner requests `/status-pages` and then `/runbooks`
+- **THEN** the first lists the status pages and the second answers 404
+
+### Requirement: An invitation and a second-factor reset have no equivalent anywhere else
+
+Two writes SHALL have no equivalent over the API or MCP, because `Service` itself refuses a token both of them.
+Resetting a member's second factor is one: `/settings/security` and `machinator user reset-two-factor` SHALL be its only
+doors. Creating an invitation is the other: `/settings/members` and `machinator user invite` SHALL be its only doors,
+since an invitation makes a person a member, and an owner may reset a second factor — see the organizations spec for
+both.
+
+#### Scenario: A token cannot reset a second factor
+- **WHEN** a token principal, whatever its scopes, asks `Service` to reset a member's second factor
+- **THEN** `Service` refuses

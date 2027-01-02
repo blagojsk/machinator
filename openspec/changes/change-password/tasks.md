@@ -29,7 +29,7 @@ Rules the build must keep (CLAUDE.md, and for this change):
 - [x] 0.1 The owner answers the six decisions of `proposal.md`. Verified by the owner's answer recorded under Status
       with words and date, and, where an answer differs from the recommendation, by the design, the deltas
       and these tasks being revised before section 1 starts. On a no to decision 2: section 4, task 2.4 and
-      `specs/cli/spec.md` are dropped, and `reset-password` is taken out of the `dashboard` delta (the fifth
+      `specs/cli/spec.md` are dropped, and `reset-password` is taken out of the `dashboard` delta (the third
       write), the `mcp` delta, the `organizations` delta (the pending sign-in) and `design.md`.
       Done 2026-12-15: the owner answered all of them at once, "Approve all", recorded under Status.
 - [ ] 0.2 Batch 4 is in the tree the line branches from, and `internal/hub/twofactor.go`,
@@ -122,9 +122,8 @@ Rules the build must keep (CLAUDE.md, and for this change):
 ## 5. Guards
 
 - [ ] 5.1 `internal/hub/mcp/parity_test.go`: a test that fails if any tool name or any route pattern of
-      `internal/hub/api/table.go` contains `password` (none does today; a database's or a registry's password
-      is an input key, which the test does not read). Verified by the test passing, and failing once by hand
-      with a dummy `change_password` tool. Checked on master and on `origin/batch/platform` at planning. The
+      `internal/hub/api/table.go` contains `password` (none does today). Verified by the test passing, and failing once
+      by hand with a dummy `change_password` tool. Checked on master and on `origin/batch/platform` at planning. The
       tool count is unchanged everywhere it is asserted.
 
 ## 6. Record
@@ -161,17 +160,15 @@ Rules the build must keep (CLAUDE.md, and for this change):
 - [ ] 8.1 `openspec archive change-password`, in the commit that ships it; the merged `organizations`,
       `dashboard`, `mcp` and `cli` specs are read once and a MODIFIED block that lost detail is fixed by hand.
 - [ ] 8.2 Hand edits the deltas do not carry, because their requirements are long and other lines add to them:
-      `openspec/specs/product/spec.md`, the list of deliberate exceptions gains "a person's password";
       `openspec/specs/dashboard/spec.md`, "Account and platform pages exist alongside the tenant pages" says
       `/settings/security` shows the person's own password form and second factor. Verified by
       `openspec validate --all --strict --no-interactive`.
 
-- [ ] 8.3 Whichever of this change and `dashboard-redesign` archives second restates "Runbook
-      approval, a terminal and a second-factor reset have no equivalent anywhere else" as six writes, the
-      fifth a password and the sixth adding a host, carrying the scenarios "A token has no way to change a
+- [ ] 8.3 Whichever of this change and `dashboard-redesign` archives second restates "An
+      invitation and a second-factor reset have no equivalent anywhere else" as four writes, the
+      third a password and the fourth adding a host, carrying the scenarios "A token has no way to change a
       password" and "A token cannot register an agent host by name". Verified by
-      reading the merged requirement and by `openspec validate --all --strict --no-interactive`. The product-spec
-      line for a host is `dashboard-redesign`'s own (its 12.2), the one for a password is 8.2.
+      reading the merged requirement and by `openspec validate --all --strict --no-interactive`.
 
 ## 9. Ritual
 

@@ -229,8 +229,7 @@ func (p *Poller) waitCommands(ctx context.Context, host model.Host, out chan<- m
 	}
 }
 
-// execute drains commands one at a time, in the order they arrive, so two
-// restarts of the same unit never run concurrently on the same host.
+// execute drains commands one at a time, in the order they arrive.
 //
 // There is no dedupe window here as there is in the agent: both paths a
 // command reaches this channel by drain the same in-memory queue, and a
@@ -252,10 +251,10 @@ func (p *Poller) execute(ctx context.Context, host model.Host, collectors agent.
 		case cmd := <-in:
 			// A tail runs for as long as somebody watches it, and this loop
 			// is the whole of this host's ordering: holding it for that
-			// would stop every restart on the host until the last browser
-			// tab closed. A stream changes nothing there, so it runs beside
-			// the queue rather than in it, exactly as an agent runs one --
-			// and still delivers exactly one result when it ends.
+			// would keep every other command waiting until the last browser
+			// tab closed. So it runs beside the queue rather than in it,
+			// exactly as an agent runs one -- and still delivers exactly one
+			// result when it ends.
 			if cmd.Kind.Streams() {
 				p.startStream(ctx, host, collectors, cmd, &streaming, slots)
 				continue
@@ -289,10 +288,7 @@ func (p *Poller) startStream(ctx context.Context, host model.Host, collectors ag
 // exactly one, a failure included, so there is one place that posts it
 // whether the command ran in the queue or beside it.
 func (p *Poller) run(ctx context.Context, host model.Host, collectors agent.Collectors, cmd model.Command) {
-	// nil: SSH mode carries no self-updater, the same as a real agent built
-	// with no executable path to swap -- there is no process on the other
-	// end of this connection to replace.
-	result := agent.Execute(ctx, collectors, cmd, nil)
+	result := agent.Execute(ctx, collectors, cmd)
 	if err := p.fleet.CompleteCommand(ctx, host.ID, result); err != nil {
 		p.log.Warn("sshmode: deliver result failed",
 			"host", host.Name, "command", cmd.ID, "error", err)

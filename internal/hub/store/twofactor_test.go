@@ -539,7 +539,7 @@ func newRotationFixture(t *testing.T) rotationFixture {
 		if err != nil {
 			t.Fatalf("AddOrganization: %v", err)
 		}
-		set(t, f.st.Org(org.ID), model.Variable{Scope: model.OrganizationScope, Name: "V", Value: name})
+		setVariable(t, f.st, org.ID, "V", name)
 		r.orgs = append(r.orgs, org.ID)
 	}
 	for i, u := range r.users {

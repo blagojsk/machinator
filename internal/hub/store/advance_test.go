@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -30,8 +32,11 @@ const (
 func newWrappedHub(t *testing.T) *wrappedHub {
 	t.Helper()
 	ctx := context.Background()
-	w := &wrappedHub{env: rawKey(t), file: rawKey(t)}
-	w.sealedHub = seedSealedHub(t, encode(w.env))
+	env, err := base64.StdEncoding.DecodeString(storetest.EarlierSecretsKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &wrappedHub{sealedHub: seedSealedHub(t), env: env, file: rawKey(t)}
 	start := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	w.clock = &start
 	direct := openWithKey(t, w.dsn, encode(w.env))
@@ -91,12 +96,13 @@ func (w *wrappedHub) dataKey(t *testing.T, generation int) []byte {
 	return key
 }
 
-// readsUnder runs every organization column's reader against a direct store holding only key.
+// readsUnder opens every organization column with a direct store holding only key, and is the error of each.
 func (w *wrappedHub) readsUnder(t *testing.T, key []byte) map[string]error {
 	t.Helper()
+	_, failed := w.opened(t, openWithKey(t, w.dsn, encode(key)))
 	out := map[string]error{}
-	for _, r := range w.sealedReads(t, openWithKey(t, w.dsn, encode(key))) {
-		out[r.column] = r.read(context.Background())
+	for table := range w.held {
+		out[table] = failed[table]
 	}
 	return out
 }
@@ -203,14 +209,14 @@ func TestAdvanceRotationResumes(t *testing.T) {
 	tests := []struct {
 		name  string
 		build func(t *testing.T, w *wrappedHub)
-		// moved is the number of variable rows the finishing call re-encrypts for the one organization.
-		wantMoved, wantSkipped int
+		// moved is whether the finishing call re-encrypts the organization's variables, or finds them done.
+		moved bool
 	}{
 		{"after the key is made, before any row", func(t *testing.T, w *wrappedHub) {
 			if err := w.st.StartRotationOnly(ctx, store.StartedBySchedule); err != nil {
 				t.Fatal(err)
 			}
-		}, 1, 0},
+		}, true},
 		{"after every row, before resealed_at", func(t *testing.T, w *wrappedHub) {
 			if _, err := w.st.AdvanceRotation(ctx, store.StartedBySchedule, (&events{}).record); err != nil {
 				t.Fatal(err)
@@ -219,7 +225,7 @@ func TestAdvanceRotationResumes(t *testing.T) {
 				WHERE purpose = 'data' AND state = 'active'`); err != nil {
 				t.Fatal(err)
 			}
-		}, 0, 1},
+		}, false},
 		{"inside one table, a row that cannot be opened", func(t *testing.T, w *wrappedHub) {
 			if err := w.st.StartRotationOnly(ctx, store.StartedBySchedule); err != nil {
 				t.Fatal(err)
@@ -235,26 +241,19 @@ func TestAdvanceRotationResumes(t *testing.T) {
 			if !strings.Contains(text, "applications in organization "+w.orgID) {
 				t.Errorf("last_error = %q, want the table and the organization", text)
 			}
-			if _, err := w.st.Org(w.orgID).HookSecret(ctx, w.appNone); !errors.Is(err, store.ErrNotFound) {
-				t.Errorf("reading beside the corrupt row: %v", err)
-			}
 			if err := w.st.Exec(ctx, `UPDATE applications SET hook_secret = NULL WHERE id = $1`, w.appHook); err != nil {
 				t.Fatal(err)
 			}
-		}, 0, 1},
+		}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := newWrappedHub(t)
 			tt.build(t, w)
 			other := w.another(t)
-			for _, r := range w.sealedReads(t, other) {
-				if r.column == "applications" {
-					continue
-				}
-				if err := r.read(ctx); err != nil {
-					t.Errorf("%s unreadable at the stop: %v", r.column, err)
-				}
+			_, failed := w.opened(t, other)
+			for table, err := range failed {
+				t.Errorf("%s unreadable at the stop: %v", table, err)
 			}
 			ev := &events{}
 			adv, err := w.st.AdvanceRotation(ctx, "", ev.record)
@@ -262,9 +261,13 @@ func TestAdvanceRotationResumes(t *testing.T) {
 				t.Fatalf("the finishing call: %v", err)
 			}
 			c := ownCount(t, adv.Pass, w.orgID)
-			if c.Variables != tt.wantMoved || c.SkippedVariables != tt.wantSkipped {
+			moved, skipped := 0, w.held["variables"]
+			if tt.moved {
+				moved, skipped = skipped, moved
+			}
+			if c.Variables != moved || c.SkippedVariables != skipped {
 				t.Errorf("variables re-encrypted %d skipped %d, want %d and %d", c.Variables, c.SkippedVariables,
-					tt.wantMoved, tt.wantSkipped)
+					moved, skipped)
 			}
 			if !adv.Passed || !adv.Recorded {
 				t.Errorf("advance = %+v, want it passed and recorded", adv)
@@ -289,30 +292,19 @@ func TestAdvanceRotationKeepsAValueWrittenMeanwhile(t *testing.T) {
 		}
 		runner.OnRotationRead(nil)
 		fresh := w.another(t)
-		set(t, fresh.Org(w.orgID), model.Variable{Scope: model.OrganizationScope, Name: "NEW", Value: "new"})
-		set(t, stale.Org(w.orgID), model.Variable{Scope: model.OrganizationScope, Name: "STALE", Value: "stale"})
+		setVariable(t, fresh, w.orgID, "NEW", "new")
+		setVariable(t, stale, w.orgID, "STALE", "stale")
 	})
 	adv, err := runner.AdvanceRotation(ctx, store.StartedByCLI, (&events{}).record)
 	if err != nil {
 		t.Fatalf("AdvanceRotation: %v", err)
 	}
-	if c := ownCount(t, adv.Pass, w.orgID); c.Variables != 1 || c.SkippedVariables != 0 {
-		t.Errorf("the pass moved %d variables and skipped %d, want the one it read and none", c.Variables,
-			c.SkippedVariables)
+	if c := ownCount(t, adv.Pass, w.orgID); c.Variables != w.held["variables"] || c.SkippedVariables != 0 {
+		t.Errorf("the pass moved %d variables and skipped %d, want the %d it read and none", c.Variables,
+			c.SkippedVariables, w.held["variables"])
 	}
-	names := func(st *store.Store) map[string]string {
-		vars, err := st.Org(w.orgID).ListVariables(ctx, store.VariableFilter{})
-		if err != nil {
-			t.Fatalf("ListVariables: %v", err)
-		}
-		out := map[string]string{}
-		for _, v := range vars {
-			out[v.Name] = v.Value
-		}
-		return out
-	}
-	if got := names(w.another(t)); got["NEW"] != "new" || got["STALE"] != "stale" {
-		t.Errorf("variables after the pass = %v, want both kept", got)
+	if got, err := variables(w.another(t), w.orgID); err != nil || got["NEW"] != "new" || got["STALE"] != "stale" {
+		t.Errorf("variables after the pass = %v, %v, want both kept", got, err)
 	}
 
 	*w.clock = w.clock.Add(25 * time.Hour)
@@ -346,7 +338,7 @@ func TestAdvanceRotationRetiresAfterADrainAndACleanSweep(t *testing.T) {
 		t.Fatalf("at 23 hours: %+v, %v, %s", adv, err, live())
 	}
 
-	set(t, stale.Org(w.orgID), model.Variable{Scope: model.OrganizationScope, Name: "LATE", Value: "late"})
+	setVariable(t, stale, w.orgID, "LATE", "late")
 	*w.clock = w.clock.Add(time.Hour)
 	adv, err := w.st.AdvanceRotation(ctx, "", nil)
 	if err != nil || adv.Retired || ownCount(t, adv.Pass, w.orgID).Variables != 1 {

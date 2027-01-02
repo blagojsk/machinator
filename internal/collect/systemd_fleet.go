@@ -43,9 +43,6 @@ type SystemdOptions struct {
 	Now func() time.Time
 	// Logger receives the warning for a failed timer lookup; nil discards it.
 	Logger *slog.Logger
-	// CgroupPath is the file naming the unit this process runs in, /proc/self/cgroup; Stop and Disable refuse that
-	// unit. Empty means no check, which is what SSH mode wants: its collectors act on another machine.
-	CgroupPath string
 }
 
 // NewSystemdWith returns a Systemd that runs systemctl and journalctl through r, shaped by o.

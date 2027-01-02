@@ -15,13 +15,7 @@
 <div><dt>Reboot</dt><dd>{{if .RebootRequiredSince}}<span class="badge warn">required</span> since {{utcDate .RebootRequiredSince}}{{if .RebootPackages}} for {{range $i, $p := .RebootPackages}}{{if $i}}, {{end}}{{$p}}{{end}}{{end}}{{else}}not required{{end}}</dd></div>
 {{end}}
 <div><dt>Last seen</dt><dd>{{relTime .Host.LastSeen}}</dd></div>
-<div><dt>Wildcard domain</dt><dd>{{if .Host.WildcardDomain}}{{.Host.WildcardDomain}}{{else}}-{{end}}</dd></div>
 </dl>
-{{if .HostShell}}
-<form class="host-terminal" method="post" action="/hosts/{{.HostParam}}/terminal">
-<button type="submit">Terminal</button>
-</form>
-{{end}}
 </header>
 
 <section class="charts">
@@ -40,7 +34,7 @@
 <div id="live" hx-get="/hosts/{{.HostParam}}" hx-trigger="machinator:update from:body" hx-select="#live" hx-swap="outerHTML">
 <h2>Applications</h2>
 <table>
-<thead><tr><th>Name</th><th>Project</th><th>Environment</th><th>Kind</th><th>State</th><th>Health</th><th>Address</th><th>Runs as</th></tr></thead>
+<thead><tr><th>Name</th><th>Project</th><th>Environment</th><th>Kind</th><th>State</th><th>Health</th><th>Runs as</th></tr></thead>
 <tbody>
 {{range .Applications}}
 <tr>
@@ -50,50 +44,19 @@
 <td>{{if .Found}}{{.Found}}{{else}}{{.Kind}}{{end}}</td>
 <td>{{if .Unit}}{{.Unit.ActiveState}}/{{.Unit.SubState}}{{else if .State}}<span class="badge {{if eq .State "running"}}ok{{else if eq .State "partial"}}warn{{else}}muted{{end}}">{{.State}}</span>{{else}}-{{end}}</td>
 <td><span class="badge health-{{.Health}}">{{.Health}}</span></td>
-<td>{{if .InstantAddress}}<a href="{{.InstantAddress}}" target="_blank" rel="noopener">{{.InstantAddress}}</a>{{else}}-{{end}}</td>
 <td>{{if .Unit}}<a href="/hosts/{{$.HostParam}}/units/{{.Unit.Name}}/tail">{{.Unit.Name}}</a>{{else}}{{range $i, $c := .Containers}}{{if $i}}, {{end}}{{$c.Name}}{{else}}-{{end}}{{end}}</td>
 </tr>
 {{else}}
-<tr><td colspan="8" class="empty">no applications: none you can see is deployed here, and none was found in a container's labels or among the hub's --app-units</td></tr>
+<tr><td colspan="7" class="empty">no applications you can see: none was found in a container's labels or among the hub's --app-units</td></tr>
 {{end}}
 </tbody>
 </table>
-
-<h2>Proxy</h2>
-<dl class="host-info">
-<div><dt>Enabled</dt><dd><span class="badge {{if .Proxy.Enabled}}ok{{else}}muted{{end}}">{{if .Proxy.Enabled}}yes{{else}}no{{end}}</span></dd></div>
-<div><dt>ACME email</dt><dd>{{if .Proxy.Email}}{{.Proxy.Email}}{{else}}-{{end}}</dd></div>
-</dl>
-<table>
-<thead><tr><th>Domain</th><th>Target</th><th>Served</th></tr></thead>
-<tbody>
-{{range .Proxy.Routes}}
-<tr>
-<td>{{.Domain}}</td>
-<td>{{.Target}}</td>
-<td><span class="badge {{if eq .Scheme "https"}}ok{{else}}muted{{end}}">{{.Scheme}}</span></td>
-</tr>
-{{else}}
-<tr><td colspan="3" class="empty">no routes configured</td></tr>
-{{end}}
-</tbody>
-</table>
-
-<h2>Tunnel</h2>
-<dl class="host-info">
-<div><dt>Attached</dt><dd><span class="badge {{if .Tunnel.Attached}}ok{{else}}muted{{end}}">{{if .Tunnel.Attached}}yes{{else}}no{{end}}</span></dd></div>
-{{if .Tunnel.Attached}}
-<div><dt>Reached by</dt><dd>{{.Tunnel.Reached}}</dd></div>
-<div><dt>Serving</dt><dd>{{if .Tunnel.Hostnames}}{{.Tunnel.Hostnames}}{{else}}-{{end}}</dd></div>
-{{end}}
-</dl>
 
 <h2>Units</h2>
 <table>
 <thead><tr><th>Name</th><th>State</th><th>Description</th><th>Logs</th></tr></thead>
 <tbody>
 {{$host := .HostParam}}
-{{$operate := .CanOperate}}
 {{range .Units}}
 <tr>
 <td>{{.Name}}</td>
@@ -108,7 +71,6 @@
 </table>
 
 <h2>Stacks</h2>
-{{if .Cleanup}}<p class="hint">{{len .Cleanup}} cleanup schedule{{if ne (len .Cleanup) 1}}s{{end}} on this host ({{range $i, $c := .Cleanup}}{{if $i}}; {{end}}{{$c.Kinds}}{{end}}): a prune of containers removes a stopped stack's containers. See <a href="#cleanup-schedules">Cleanup schedules</a>.</p>{{end}}
 <table>
 <thead><tr><th>Project</th><th>Owner</th><th>State</th><th>Health</th><th>Services</th></tr></thead>
 <tbody>
@@ -128,7 +90,7 @@
 
 <h2>Containers</h2>
 <table>
-<thead><tr><th>Name</th><th>Image</th><th>State</th><th>Health</th><th>Status</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Logs</th>{{if .CanOperate}}<th>Shell</th>{{end}}</tr></thead>
+<thead><tr><th>Name</th><th>Image</th><th>State</th><th>Health</th><th>Status</th><th>CPU</th><th>Memory</th><th>Restarts</th><th>Logs</th></tr></thead>
 <tbody>
 {{range .Containers}}
 <tr>
@@ -140,14 +102,10 @@
 <td>{{if .Latest}}{{percent .Latest.CPUPercent}}{{else}}—{{end}}</td>
 <td>{{if .Latest}}{{bytes .Latest.MemUsed}} / {{bytes .Latest.MemLimit}}{{else}}—{{end}}</td>
 <td>{{if .Latest}}{{.Latest.Restarts}}{{else}}—{{end}}</td>
-{{$access := index $.Access .Name}}
-<td>{{if $access.Read}}<a href="/hosts/{{$host}}/containers/{{.Name}}/tail">Tail</a>{{end}}</td>
-{{if $operate}}
-<td>{{if $access.Shell}}<form method="post" action="/hosts/{{$host}}/containers/{{.Name}}/terminal"><button type="submit">Terminal</button></form>{{end}}</td>
-{{end}}
+<td>{{if index $.Access .Name}}<a href="/hosts/{{$host}}/containers/{{.Name}}/tail">Tail</a>{{end}}</td>
 </tr>
 {{else}}
-<tr><td colspan="10" class="empty">no containers reported</td></tr>
+<tr><td colspan="9" class="empty">no containers reported</td></tr>
 {{end}}
 </tbody>
 </table>
@@ -206,55 +164,7 @@
 {{end}}
 </tbody>
 </table>
-
-<h2 id="cleanup-schedules">Cleanup schedules</h2>
-<table>
-<thead><tr><th>Kinds</th><th>Every</th><th>When disk over</th><th>Enabled</th><th>Last run</th></tr></thead>
-<tbody>
-{{range .Cleanup}}
-<tr>
-<td>{{.Kinds}}</td>
-<td>{{.Every}}</td>
-<td>{{if .WhenDiskOver}}{{.WhenDiskOver}}{{else}}—{{end}}</td>
-<td><span class="badge {{if .Enabled}}ok{{else}}muted{{end}}">{{if .Enabled}}yes{{else}}no{{end}}</span></td>
-<td>{{relTime .LastRun}}</td>
-</tr>
-{{else}}
-<tr><td colspan="5" class="empty">no cleanup schedules</td></tr>
-{{end}}
-</tbody>
-</table>
 </div>
-
-<section id="engines">
-<h2>Engines</h2>
-<p class="hint">Engines are no longer sampled: machinator only monitors, and sends an agent no engine to read. What was sampled before stays until it is pruned.</p>
-{{$host := .HostParam}}
-{{$operate := .CanOperate}}
-{{range $i, $e := .Engines}}
-<div class="chart-card engine-card" data-engine="{{$e.Name}}">
-<h3>{{$e.Name}} <span class="badge muted">{{$e.Kind}}</span>{{if $e.Latest}} <span class="badge {{if $e.Answering}}ok{{else}}warn{{end}}">{{if $e.Answering}}answering{{else}}not answering{{end}}</span>{{end}}{{if $e.Managed}} <span class="badge muted">managed database</span>{{end}}</h3>
-<p class="hint">{{if $e.Summary}}{{$e.Summary}}{{else if $e.Latest}}no answer at the last reading{{else}}no sample yet{{end}}</p>
-<div id="engine-chart-{{$i}}" class="chart engine-chart" data-engine="{{$e.Name}}"></div>
-<p class="hint engine-gap" hidden></p>
-{{if $operate}}
-<form method="post" action="/hosts/{{$host}}/engines/{{$e.Name}}/remove"><button type="submit">Remove</button></form>
-{{end}}
-</div>
-{{else}}
-<p class="empty">no engine targets</p>
-{{end}}
-{{if .CanOperate}}
-<form class="engine-form" method="post" action="/hosts/{{.HostParam}}/engines">
-<label>Kind <select name="kind"><option value="postgresql">postgresql</option><option value="nginx">nginx</option></select></label>
-<label>Name <input name="name" required></label>
-<label>Managed database <input name="database" placeholder="id or name, postgresql only"></label>
-<label>URL <input name="url" type="password" autocomplete="off" placeholder="postgres://user:password@host/db, or the nginx stub_status URL"></label>
-<button type="submit">Set engine</button>
-</form>
-<p class="hint">A PostgreSQL URL needs only the pg_monitor role and is never shown again. An nginx target with no URL probes http://127.0.0.1/nginx_status.</p>
-{{end}}
-</section>
 
 <script src="{{static "uPlot.iife.min.js"}}"></script>
 <script>
@@ -293,47 +203,6 @@
       });
   }
 
-  // One chart per engine target. A point where the engine did not answer is a gap in the line, and the line under
-  // the chart says how many there were, so a stretch of silence is not mistaken for a stretch of zeros.
-  var engineColours = ["#2563eb", "#16a34a", "#b45309", "#7c3aed"];
-  var engineCharts = [];
-  document.querySelectorAll(".engine-chart").forEach(function (el) {
-    engineCharts.push({ el: el, plot: null, labels: "", name: el.getAttribute("data-engine") });
-  });
-
-  // The legend names each line by the field the server sent, so a chart is built when its data first arrives and
-  // again if the lines change.
-  function engineData(c, d) {
-    var labels = d.series.map(function (s) { return s.label; });
-    if (!c.plot || c.labels !== labels.join("|")) {
-      if (c.plot) { c.plot.destroy(); }
-      var series = [{}];
-      labels.forEach(function (label, i) {
-        series.push({ label: label, stroke: engineColours[i % engineColours.length], width: 2, spanGaps: false });
-      });
-      c.plot = new uPlot({ width: c.el.clientWidth || 600, height: 160, series: series },
-        [d.t].concat(d.series.map(function () { return []; })), c.el);
-      c.labels = labels.join("|");
-    }
-    c.plot.setData([d.t].concat(d.series.map(function (s) { return s.values; })));
-  }
-
-  function loadEngines(range) {
-    var step = ranges[range] || 60;
-    engineCharts.forEach(function (c) {
-      fetch("/ui/hosts/" + encodeURIComponent(hostName) + "/engines/" + encodeURIComponent(c.name) +
-            "/metrics.json?since=" + range + "&step=" + step)
-        .then(function (r) { return r.json(); })
-        .then(function (d) {
-          engineData(c, d);
-          var absent = d.present.filter(function (p) { return !p; }).length;
-          var note = c.el.parentNode.querySelector(".engine-gap");
-          note.hidden = absent === 0;
-          note.textContent = absent === 0 ? "" : "not answering for " + absent + " of " + d.present.length + " points";
-        });
-    });
-  }
-
   var buttons = document.querySelectorAll(".range-btn");
   var current = "1h";
   buttons.forEach(function (btn) {
@@ -342,12 +211,10 @@
       btn.classList.add("active");
       current = btn.getAttribute("data-range");
       load(current);
-      loadEngines(current);
     });
   });
 
   load(current);
-  loadEngines(current);
 
   // Replaces the old fixed interval: a sample notice for this host is what
   // means there is new data to fetch, and machinator:update already arrives
@@ -361,7 +228,6 @@
     if (now - lastSampleLoad < 2000) return;
     lastSampleLoad = now;
     load(current);
-    loadEngines(current);
   });
 })();
 </script>

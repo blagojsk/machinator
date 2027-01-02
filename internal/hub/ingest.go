@@ -2,13 +2,12 @@ package hub
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -96,15 +95,6 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 	if err := org.AddContainerSamples(ctx, host.ID, r.ContainerSamples); err != nil {
 		return nil, err
 	}
-	if len(r.Engines) > 0 {
-		dropped, err := org.AddEngineSamples(ctx, host.ID, stampEngineSamples(r.Engines, now))
-		if err != nil {
-			return nil, err
-		}
-		if dropped > 0 {
-			s.log.Debug("hub: engine samples dropped", "host", host.Name, "dropped", dropped)
-		}
-	}
 	// Processes is an inventory, not a state machine: it is replaced like
 	// every other snapshot, but nothing here diffs it, because there is no
 	// "process failed" event to raise.
@@ -120,20 +110,7 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 	return s.drain(host.ID), nil
 }
 
-// stampEngineSamples gives a sample the agent left without a time the hub's own, on a copy, so a report is not
-// changed under whoever holds it.
-func stampEngineSamples(samples []model.EngineSample, now time.Time) []model.EngineSample {
-	out := make([]model.EngineSample, len(samples))
-	for i, sample := range samples {
-		if sample.At.IsZero() {
-			sample.At = now
-		}
-		out[i] = sample
-	}
-	return out
-}
-
-// diffAgentVersion reports a self_update that took: a previously reported
+// diffAgentVersion reports an agent that was updated: a previously reported
 // version that differs from this report's is exactly what a rename over the
 // running binary followed by a restart looks like from here. Either side
 // being empty is not a change worth an event -- a host reporting for the
@@ -143,8 +120,7 @@ func stampEngineSamples(samples []model.EngineSample, now time.Time) []model.Eng
 // An SSH host's AgentVersion is the hub's own version, stamped there because
 // the hub is what collected the report, not an agent. A change there is the
 // hub being upgraded, which every SSH host would otherwise report on the
-// same reload and each turn into a false "agent updated" -- self_update
-// does not exist on this path for diffAgentVersion to be confirming.
+// same reload and each turn into a false "agent updated".
 func (s *Service) diffAgentVersion(ctx context.Context, host model.Host, was, is string, now time.Time) {
 	if was == "" || is == "" || was == is || host.Mode == model.ModeSSH {
 		return
@@ -348,7 +324,7 @@ func (s *Service) diffContainers(ctx context.Context, host model.Host, r model.R
 				// only the event is withheld.
 				continue
 			}
-			if err := s.emitGoneUnlessRemoved(ctx, host, old, now); err != nil {
+			if err := s.emitGone(ctx, host, old, now); err != nil {
 				return err
 			}
 			continue
@@ -403,15 +379,8 @@ func oneOff(c model.Container) bool {
 	return c.State == containerRunning && c.RestartPolicy == string(model.RestartNo)
 }
 
-// emitGoneUnlessRemoved raises container_exited for a running container that left the report, unless it was removed
-// on purpose, and container_removed for a one-off. The question and the write are one step under removalEndMu for a
-// database's container.
-func (s *Service) emitGoneUnlessRemoved(ctx context.Context, host model.Host, old model.Container, now time.Time) error {
-	release := s.removalGuard(old)
-	defer release()
-	if s.removedOnPurpose(ctx, host, old) {
-		return nil
-	}
+// emitGone raises container_exited for a running container that left the report, and container_removed for a one-off.
+func (s *Service) emitGone(ctx context.Context, host model.Host, old model.Container, now time.Time) error {
 	if oneOff(old) {
 		s.emit(ctx, host.OrgID, model.Event{
 			At:       now,
@@ -434,76 +403,12 @@ func (s *Service) emitGoneUnlessRemoved(ctx context.Context, host model.Host, ol
 	return nil
 }
 
-// goneWithoutLoss reports whether containers is not empty and none of them is missed: each was a one-off, had
-// finished, or was removed on purpose. The question is asked afresh for each: an answer given for container_exited
-// earlier in the report is not reused.
-func (s *Service) goneWithoutLoss(ctx context.Context, host model.Host, containers []model.Container) bool {
-	if len(containers) == 0 {
-		return false
-	}
-	for _, c := range containers {
-		if oneOff(c) || c.Finished() {
-			continue
-		}
-		if !s.removedOnPurpose(ctx, host, c) {
-			return false
-		}
-	}
-	return true
-}
-
-// removalGuard takes removalEndMu when any of containers is a managed database's or belongs to a compose project
-// that ends in an id, which a preview's does, and returns what releases it. It reads no store: the label alone
-// decides. A report that names no such container never waits on it.
-func (s *Service) removalGuard(containers ...model.Container) func() {
-	for _, c := range containers {
-		_, database := model.DatabaseIDFromContainer(c.Name)
-		_, project := composeProjectTrailingID(c.Labels[composeProjectLabel])
-		if database || project {
-			if s.beforeRemovalEnd != nil {
-				s.beforeRemovalEnd("ingest")
-			}
-			s.removalEndMu.Lock()
-			return s.removalEndMu.Unlock
-		}
-	}
-	return func() {}
-}
-
-// removedOnPurpose reports whether a container that was running in the previous report and is absent from this one
-// went because somebody asked for it: any of the rules below says yes, and a yes means no event is written. The
-// container is the previous snapshot's record, its name and its labels, so a rule may match on either.
-func (s *Service) removedOnPurpose(ctx context.Context, host model.Host, container model.Container) bool {
-	rules := append([]removalRule{s.databaseRemoved, s.previewRemoved}, s.removalRules...)
-	for _, rule := range rules {
-		if rule(ctx, host, container) {
-			return true
-		}
-	}
-	return false
-}
-
-// removalRule answers whether one container that left a report was removed on purpose.
-type removalRule func(ctx context.Context, host model.Host, container model.Container) bool
-
-// databaseRemoved is the rule for a managed database's container: it is named machinator-db-<id>, the organization
-// holds no database of that id, and the hub finished destroying that database on this host within the window. A row
-// gone any other way leaves the container's going to alert. It reads the store only for a name of that shape.
-func (s *Service) databaseRemoved(ctx context.Context, host model.Host, container model.Container) bool {
-	id, ok := model.DatabaseIDFromContainer(container.Name)
-	if !ok {
-		return false
-	}
-	_, err := s.st.Org(host.OrgID).DatabaseByID(ctx, id)
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, store.ErrNotFound):
-		return s.removedWithinWindow(finishedKey{kind: finishedDatabase, org: host.OrgID, host: host.ID, subject: id})
-	default:
-		s.log.Error("hub: ingest: database record", "database", id, "error", err)
-		return false
-	}
+// goneWithoutLoss reports whether containers is not empty and none of them is missed: each was a one-off or had
+// finished.
+func goneWithoutLoss(containers []model.Container) bool {
+	return len(containers) > 0 && !slices.ContainsFunc(containers, func(c model.Container) bool {
+		return !oneOff(c) && !c.Finished()
+	})
 }
 
 // carryHealth returns the reported containers with their health normalised, on a copy, with the last known health and
@@ -655,11 +560,9 @@ func (s *Service) diffStacks(ctx context.Context, host model.Host, previous, con
 			continue
 		}
 		if old.State == model.StackRunning {
-			release := s.removalGuard(old.Containers...)
-			if !s.goneWithoutLoss(ctx, host, old.Containers) {
+			if !goneWithoutLoss(old.Containers) {
 				event(model.EventStackDegraded, old.Project, fmt.Sprintf("stack %s is gone", old.Project), model.Warning)
 			}
-			release()
 			continue
 		}
 		event(model.EventStackRecovered, old.Project, fmt.Sprintf("stack %s was removed", old.Project), model.Info)

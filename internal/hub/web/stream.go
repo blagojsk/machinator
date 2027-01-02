@@ -180,7 +180,7 @@ func (s *server) subscribeStream(w http.ResponseWriter, r *http.Request, viewer 
 // streamID is the stream this connection asked for, and a chunk of any other
 // is dropped here rather than left for the page to ignore. The feed is the
 // whole organization's, so without this every signed-in member with a tab
-// open would be sent every byte of somebody else's terminal — which the page
+// open would be sent every line of somebody else's tail — which the page
 // would not show and the browser would still have received.
 func writeUpdate(w io.Writer, streamID string, u hub.Update) bool {
 	switch {

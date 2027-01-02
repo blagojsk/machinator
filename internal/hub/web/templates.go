@@ -21,7 +21,7 @@ var staticFiles embed.FS
 // costs nothing to parse, and the routes are what the switch decides.
 var pageNames = []string{
 	"fleet", "projects", "host", "events", "checks", "statuspages", "statuspage-editor",
-	"cloud", "deployment", "admin", "stacks", "login", "sessions", "statuspage", "runbooks", "alerts", "tail", "terminal",
+	"admin", "login", "sessions", "statuspage", "alerts", "tail",
 	"signup", "billing", "message", "twofactor", "enrol", "security", "invite", "members", "consent", "tokens",
 }
 

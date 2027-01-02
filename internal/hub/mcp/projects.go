@@ -103,172 +103,6 @@ func (t *toolset) listApplications(ctx context.Context, _ *mcp.CallToolRequest, 
 	return nil, apps, nil
 }
 
-// createProjectIn is create_project's argument.
-type createProjectIn struct {
-	Name        string `json:"name" jsonschema:"the project's name, unique inside the organization"`
-	Description string `json:"description,omitempty" jsonschema:"what the project is, for whoever reads the list next"`
-}
-
-const descCreateProject = "Create a project, with the production and staging environments every project starts " +
-	"with. Requires the act scope and records an action event naming the caller."
-
-// createProject checks the act scope and creates a project.
-func (t *toolset) createProject(ctx context.Context, _ *mcp.CallToolRequest, in createProjectIn) (*mcp.CallToolResult, model.Project, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Project{}, err
-	}
-	project, err := t.svc.AddProject(ctx, t.caller(ctx), in.Name, in.Description)
-	if err != nil {
-		return nil, model.Project{}, t.toolErr(err, fmt.Sprintf("project %q", in.Name))
-	}
-	return nil, project, nil
-}
-
-// applicationFields is everything an application is made of beyond where it
-// lives, shared by create_application and update_application so that the two
-// cannot drift.
-type applicationFields struct {
-	Name       string   `json:"name" jsonschema:"the application's name, unique inside the environment"`
-	Kind       string   `json:"kind" jsonschema:"compose, image, static, dockerfile or buildpack"`
-	SourceRef  string   `json:"source_ref,omitempty" jsonschema:"what the kind points at: a repository URL, an image reference, or a path"`
-	SourceURL  string   `json:"source_url,omitempty" jsonschema:"the git repository a compose, dockerfile, static or buildpack application is deployed from; deploy_application needs it"`
-	SourcePath string   `json:"source_path,omitempty" jsonschema:"the compose file inside that repository; default compose.yml"`
-	Hosts      []string `json:"hosts,omitempty" jsonschema:"the hosts it runs on, by id or by the name each was added with"`
-	SourceID   string   `json:"source_id,omitempty" jsonschema:"the git source the repository is cloned with, by id or name; list_git_sources shows them"`
-	BaseDir    string   `json:"base_dir,omitempty" jsonschema:"the directory inside the repository this application lives in; the compose path is relative to it"`
-	WatchPaths []string `json:"watch_paths,omitempty" jsonschema:"the repository paths a push has to touch for a webhook to deploy this application"`
-	Dockerfile string   `json:"dockerfile,omitempty" jsonschema:"a dockerfile application's Dockerfile, relative to the base directory; default Dockerfile"`
-	Context    string   `json:"context,omitempty" jsonschema:"the build context, relative to the base directory; default the base directory"`
-	BuildDir   string   `json:"build_dir,omitempty" jsonschema:"a static application's directory to serve, relative to the base directory"`
-	Builder    string   `json:"builder,omitempty" jsonschema:"a buildpack application's builder image; default paketobuildpacks/builder-jammy-base"`
-	Registry   string   `json:"registry,omitempty" jsonschema:"the registry its images are reached with, by id or name; list_registries shows them"`
-	BuildHost  string   `json:"build_host,omitempty" jsonschema:"a dedicated host to build on instead of the hosts that run it; needs a registry to push through"`
-}
-
-// applyTo sets onto app everything the fields describe and leaves where the
-// application lives, and its id, as they were.
-func (f applicationFields) applyTo(app model.Application) model.Application {
-	kind := model.ApplicationKind(f.Kind)
-	source := model.SourceOf(kind, f.SourceRef)
-	if f.SourceURL != "" {
-		source["url"] = f.SourceURL
-	}
-	if f.SourcePath != "" {
-		source["path"] = f.SourcePath
-	}
-	for key, value := range map[string]string{
-		"dockerfile": f.Dockerfile,
-		"context":    f.Context,
-		"build_dir":  f.BuildDir,
-		"builder":    f.Builder,
-	} {
-		if value != "" {
-			source[key] = value
-		}
-	}
-	app.Name = f.Name
-	app.Kind = kind
-	app.Source = source
-	app.Hosts = f.Hosts
-	app.SourceID = f.SourceID
-	app.BaseDir = f.BaseDir
-	app.WatchPaths = f.WatchPaths
-	app.RegistryID = f.Registry
-	app.BuildHostID = f.BuildHost
-	return app
-}
-
-// createApplicationIn is create_application's argument.
-type createApplicationIn struct {
-	Project     string `json:"project" jsonschema:"the project, by id or name"`
-	Environment string `json:"environment" jsonschema:"the environment inside that project, by id or name"`
-	applicationFields
-}
-
-const descCreateApplication = "Create an application in one environment, on the hosts it runs on. Requires the " +
-	"act scope and records an action event naming the caller. Nothing is deployed by this: it registers what the " +
-	"application is and where it belongs."
-
-// createApplication checks the act scope, resolves the project and
-// environment, and creates the application.
-func (t *toolset) createApplication(ctx context.Context, _ *mcp.CallToolRequest, in createApplicationIn) (*mcp.CallToolResult, model.Application, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Application{}, err
-	}
-	project, err := t.svc.ResolveProject(ctx, t.caller(ctx), in.Project)
-	if err != nil {
-		return nil, model.Application{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
-	}
-	env, err := t.svc.ResolveEnvironment(ctx, t.caller(ctx), project.ID, in.Environment)
-	if err != nil {
-		return nil, model.Application{}, t.toolErr(err, fmt.Sprintf("environment %q", in.Environment))
-	}
-	app, err := t.svc.AddApplication(ctx, t.caller(ctx),
-		in.applyTo(model.Application{ProjectID: project.ID, EnvironmentID: env.ID}))
-	if err != nil {
-		return nil, model.Application{}, t.toolErr(err, fmt.Sprintf("application %q", in.Name))
-	}
-	return nil, app, nil
-}
-
-// listVariablesIn is list_variables' argument.
-type listVariablesIn struct {
-	Scope string `json:"scope,omitempty" jsonschema:"limit to one scope: organization, project, environment or application"`
-	ID    string `json:"id,omitempty" jsonschema:"the project, environment or application the scope names; omit for the organization scope"`
-}
-
-const descListVariables = "List the organization's environment variables, optionally at one scope. A secret's " +
-	"value is never returned -- it reads as <secret> -- so use this to see which names are set and where, not to " +
-	"read a value back."
-
-// listVariables returns the organization's variables, secrets redacted by
-// the store itself. The resolution a deploy injects is resolved_variables,
-// which is act and redacts what it answers.
-func (t *toolset) listVariables(ctx context.Context, _ *mcp.CallToolRequest, in listVariablesIn) (*mcp.CallToolResult, []model.Variable, error) {
-	scope := model.VariableScope(in.Scope)
-	if in.Scope != "" && !scope.Valid() {
-		return nil, nil, fmt.Errorf("%q is not a scope: use organization, project, environment or application", in.Scope)
-	}
-	vars, err := t.svc.Variables(ctx, t.caller(ctx), store.VariableFilter{Scope: scope, ScopeID: in.ID})
-	if err != nil {
-		return nil, nil, t.toolErr(err, "variables")
-	}
-	return nil, vars, nil
-}
-
-// setVariableIn is set_variable's argument.
-type setVariableIn struct {
-	Scope     string `json:"scope" jsonschema:"organization, project, environment or application"`
-	ID        string `json:"id,omitempty" jsonschema:"the project, environment or application the scope names; omit for the organization scope"`
-	Name      string `json:"name" jsonschema:"the variable's name, as an environment variable spells one"`
-	Value     string `json:"value" jsonschema:"the value; encrypted at rest whether or not secret is set"`
-	Secret    bool   `json:"secret,omitempty" jsonschema:"true if the value must never be shown again"`
-	BuildTime bool   `json:"build_time,omitempty" jsonschema:"true if it is needed while building and not only while running"`
-}
-
-const descSetVariable = "Set an environment variable at one scope, replacing whatever that scope held under the " +
-	"name. Requires the act scope and records an action event naming the caller but never the value. Marking it " +
-	"secret means no tool, endpoint or page will ever show the value again."
-
-// setVariable checks the act scope and writes one variable.
-func (t *toolset) setVariable(ctx context.Context, _ *mcp.CallToolRequest, in setVariableIn) (*mcp.CallToolResult, model.Variable, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Variable{}, err
-	}
-	stored, err := t.svc.SetVariable(ctx, t.caller(ctx), model.Variable{
-		Scope:     model.VariableScope(in.Scope),
-		ScopeID:   in.ID,
-		Name:      in.Name,
-		Value:     in.Value,
-		Secret:    in.Secret,
-		BuildTime: in.BuildTime,
-	})
-	if err != nil {
-		return nil, model.Variable{}, t.toolErr(err, fmt.Sprintf("variable %q", in.Name))
-	}
-	return nil, stored, nil
-}
-
 // orEmpty is what keeps a tool's structured result from carrying null where
 // it promised a list -- the same promise the API keeps with writeList.
 func orEmpty[T any](list []T) []T {
@@ -276,6 +110,33 @@ func orEmpty[T any](list []T) []T {
 		return []T{}
 	}
 	return list
+}
+
+// applicationIn is the three names every application tool takes: an
+// application is unique inside its environment, and an environment inside
+// its project.
+type applicationIn struct {
+	Project     string `json:"project" jsonschema:"the project, by id or name"`
+	Environment string `json:"environment" jsonschema:"the environment inside that project, by id or name"`
+	Application string `json:"application" jsonschema:"the application, by id or name"`
+}
+
+// resolveApplication turns the three names every application tool takes into
+// the application, through exactly the resolvers the API's own path does.
+func (t *toolset) resolveApplication(ctx context.Context, in applicationIn) (model.Application, error) {
+	project, err := t.svc.ResolveProject(ctx, t.caller(ctx), in.Project)
+	if err != nil {
+		return model.Application{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
+	}
+	env, err := t.svc.ResolveEnvironment(ctx, t.caller(ctx), project.ID, in.Environment)
+	if err != nil {
+		return model.Application{}, t.toolErr(err, fmt.Sprintf("environment %q", in.Environment))
+	}
+	app, err := t.svc.ResolveApplication(ctx, t.caller(ctx), env.ID, in.Application)
+	if err != nil {
+		return model.Application{}, t.toolErr(err, fmt.Sprintf("application %q", in.Application))
+	}
+	return app, nil
 }
 
 // projectIn names one project.
@@ -316,33 +177,7 @@ func (t *toolset) getProject(ctx context.Context, _ *mcp.CallToolRequest, in pro
 	return nil, project, nil
 }
 
-// updateProjectIn is update_project's argument.
-type updateProjectIn struct {
-	Project     string `json:"project" jsonschema:"the project to change, by id or name"`
-	Name        string `json:"name" jsonschema:"the project's name from now on, unique inside the organization"`
-	Description string `json:"description,omitempty" jsonschema:"what the project is; omitted, it is cleared"`
-}
-
-const descUpdateProject = "Rename a project and replace its description. Requires the act scope and records an " +
-	"action event naming the caller."
-
-// updateProject checks the act scope and rewrites one project.
-func (t *toolset) updateProject(ctx context.Context, _ *mcp.CallToolRequest, in updateProjectIn) (*mcp.CallToolResult, model.Project, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Project{}, err
-	}
-	project, err := t.svc.ResolveProject(ctx, t.caller(ctx), in.Project)
-	if err != nil {
-		return nil, model.Project{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
-	}
-	updated, err := t.svc.UpdateProject(ctx, t.caller(ctx), project.ID, in.Name, in.Description)
-	if err != nil {
-		return nil, model.Project{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
-	}
-	return nil, updated, nil
-}
-
-const descDeleteProject = "Delete a project together with its environments, applications, tags and variables. " +
+const descDeleteProject = "Delete a project together with its environments, applications and tags. " +
 	"Requires the act scope and records an action event naming the caller. The hub's records go; what runs on " +
 	"hosts is not touched."
 
@@ -387,56 +222,6 @@ func (t *toolset) getEnvironment(ctx context.Context, _ *mcp.CallToolRequest, in
 	return nil, env, nil
 }
 
-// createEnvironmentIn is create_environment's argument.
-type createEnvironmentIn struct {
-	Project string `json:"project" jsonschema:"the project, by id or name"`
-	Name    string `json:"name" jsonschema:"the environment's name, unique inside the project"`
-}
-
-const descCreateEnvironment = "Add an environment to a project. Requires the act scope and records an action " +
-	"event naming the caller."
-
-// createEnvironment checks the act scope and adds one environment.
-func (t *toolset) createEnvironment(ctx context.Context, _ *mcp.CallToolRequest, in createEnvironmentIn) (*mcp.CallToolResult, model.Environment, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Environment{}, err
-	}
-	project, err := t.svc.ResolveProject(ctx, t.caller(ctx), in.Project)
-	if err != nil {
-		return nil, model.Environment{}, t.toolErr(err, fmt.Sprintf("project %q", in.Project))
-	}
-	env, err := t.svc.AddEnvironment(ctx, t.caller(ctx), project.ID, in.Name)
-	if err != nil {
-		return nil, model.Environment{}, t.toolErr(err, fmt.Sprintf("environment %q", in.Name))
-	}
-	return nil, env, nil
-}
-
-// updateEnvironmentIn is update_environment's argument.
-type updateEnvironmentIn struct {
-	environmentIn
-	Name string `json:"name" jsonschema:"the environment's name from now on, unique inside the project"`
-}
-
-const descUpdateEnvironment = "Rename an environment. Requires the act scope and records an action event naming " +
-	"the caller."
-
-// updateEnvironment checks the act scope and renames one environment.
-func (t *toolset) updateEnvironment(ctx context.Context, _ *mcp.CallToolRequest, in updateEnvironmentIn) (*mcp.CallToolResult, model.Environment, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Environment{}, err
-	}
-	env, err := t.resolveEnvironment(ctx, in.environmentIn)
-	if err != nil {
-		return nil, model.Environment{}, err
-	}
-	updated, err := t.svc.UpdateEnvironment(ctx, t.caller(ctx), env.ID, in.Name)
-	if err != nil {
-		return nil, model.Environment{}, t.toolErr(err, fmt.Sprintf("environment %q", in.Environment))
-	}
-	return nil, updated, nil
-}
-
 const descDeleteEnvironment = "Delete an environment with the applications in it. Requires the act scope and " +
 	"records an action event naming the caller. The hub's records go; what runs on hosts is not touched."
 
@@ -466,33 +251,6 @@ func (t *toolset) getApplication(ctx context.Context, _ *mcp.CallToolRequest, in
 	return nil, app, nil
 }
 
-// updateApplicationIn is update_application's argument: which application, and
-// then create_application's own fields.
-type updateApplicationIn struct {
-	applicationIn
-	applicationFields
-}
-
-const descUpdateApplication = "Replace an application whole with the fields given, which are create_application's " +
-	"own: what is not given is cleared, so read the application with get_application first. Requires the act " +
-	"scope and records an action event naming the caller. Nothing is deployed by this."
-
-// updateApplication checks the act scope and rewrites one application.
-func (t *toolset) updateApplication(ctx context.Context, _ *mcp.CallToolRequest, in updateApplicationIn) (*mcp.CallToolResult, model.Application, error) {
-	if err := t.requireAct(ctx); err != nil {
-		return nil, model.Application{}, err
-	}
-	app, err := t.resolveApplication(ctx, in.applicationIn)
-	if err != nil {
-		return nil, model.Application{}, err
-	}
-	updated, err := t.svc.UpdateApplication(ctx, t.caller(ctx), in.applyTo(app))
-	if err != nil {
-		return nil, model.Application{}, t.toolErr(err, fmt.Sprintf("application %q", in.Application))
-	}
-	return nil, updated, nil
-}
-
 const descDeleteApplication = "Delete an application's record. Requires the act scope and records an action " +
 	"event naming the caller. The hub forgets it; what runs on its hosts is not touched."
 
@@ -507,6 +265,81 @@ func (t *toolset) deleteApplication(ctx context.Context, _ *mcp.CallToolRequest,
 	}
 	if err := t.svc.DeleteApplication(ctx, t.caller(ctx), app.ID); err != nil {
 		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("application %q", in.Application))
+	}
+	return nil, struct{}{}, nil
+}
+
+// listTagsIn is list_tags' argument: every field narrows the list.
+type listTagsIn struct {
+	Tag    string `json:"tag,omitempty" jsonschema:"only this tag"`
+	Kind   string `json:"kind,omitempty" jsonschema:"only tags on this kind: project, environment, application or host"`
+	Target string `json:"target,omitempty" jsonschema:"only tags on this target, by the id its own list returns"`
+}
+
+const descListTags = "List tags: the cross-cutting labels on projects, environments, applications and hosts, " +
+	"optionally narrowed to one tag, one kind or one target."
+
+// listTags returns the tags matching whatever was named.
+func (t *toolset) listTags(ctx context.Context, _ *mcp.CallToolRequest, in listTagsIn) (*mcp.CallToolResult, []model.Tag, error) {
+	tags, err := t.svc.Tags(ctx, t.caller(ctx), store.TagFilter{
+		Kind: model.TagKind(in.Kind), TargetID: in.Target, Tag: in.Tag,
+	})
+	if err != nil {
+		return nil, nil, t.toolErr(err, "tags")
+	}
+	return nil, orEmpty(tags), nil
+}
+
+// tagIn is the argument of set_tag and remove_tag: which thing, and which tag.
+type tagIn struct {
+	Kind string `json:"kind" jsonschema:"what the tag is on: project, environment, application or host"`
+	ID   string `json:"id" jsonschema:"the thing's id; a host may be given by name"`
+	Tag  string `json:"tag" jsonschema:"the tag"`
+}
+
+// tagKind reports the tag kind in names, or the refusal the route gives for
+// one that is not.
+func tagKind(kind string) (model.TagKind, error) {
+	k := model.TagKind(kind)
+	if !k.Valid() {
+		return "", fmt.Errorf("kind: use project, environment, application or host")
+	}
+	return k, nil
+}
+
+const descSetTag = "Put a tag on a project, environment, application or host. Requires the act scope and " +
+	"records an action event naming the caller. Setting a tag already there answers the same and changes " +
+	"nothing."
+
+// setTag checks the act scope and attaches one tag.
+func (t *toolset) setTag(ctx context.Context, _ *mcp.CallToolRequest, in tagIn) (*mcp.CallToolResult, struct{}, error) {
+	if err := t.requireAct(ctx); err != nil {
+		return nil, struct{}{}, err
+	}
+	kind, err := tagKind(in.Kind)
+	if err != nil {
+		return nil, struct{}{}, err
+	}
+	if err := t.svc.SetTag(ctx, t.caller(ctx), kind, in.ID, in.Tag); err != nil {
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("%s %q", in.Kind, in.ID))
+	}
+	return nil, struct{}{}, nil
+}
+
+const descRemoveTag = "Take a tag off a project, environment, application or host. Requires the act scope and " +
+	"records an action event naming the caller. A tag that is not there is not found."
+
+// removeTag checks the act scope and detaches one tag.
+func (t *toolset) removeTag(ctx context.Context, _ *mcp.CallToolRequest, in tagIn) (*mcp.CallToolResult, struct{}, error) {
+	if err := t.requireAct(ctx); err != nil {
+		return nil, struct{}{}, err
+	}
+	kind, err := tagKind(in.Kind)
+	if err != nil {
+		return nil, struct{}{}, err
+	}
+	if err := t.svc.UnsetTag(ctx, t.caller(ctx), kind, in.ID, in.Tag); err != nil {
+		return nil, struct{}{}, t.toolErr(err, fmt.Sprintf("tag %q on %s %q", in.Tag, in.Kind, in.ID))
 	}
 	return nil, struct{}{}, nil
 }

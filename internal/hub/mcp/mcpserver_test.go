@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -278,61 +277,6 @@ func contentText(t *testing.T, res *mcp.CallToolResult) string {
 		t.Fatalf("content[0] is %T, not *mcp.TextContent", res.Content[0])
 	}
 	return tc.Text
-}
-
-func TestListTools(t *testing.T) {
-	f := newFixture(t)
-	f.seed(t)
-	server := mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil)
-	cs := connect(t, server)
-
-	res, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	var got []string
-	for _, tool := range res.Tools {
-		got = append(got, tool.Name)
-	}
-	sort.Strings(got)
-
-	want := []string{
-		"add_snooze", "anomalies", "attach_tunnel", "backup_database", "check_results", "close_alert",
-		"cloud_credential_options",
-		"container_logs", "container_metrics", "create_alert_rule", "create_application", "create_channel",
-		"create_check", "create_cleanup_schedule", "create_cloud_credential", "create_database",
-		"create_environment", "create_git_source", "create_project", "create_registry", "create_route",
-		"create_runbook", "create_status_page", "create_storage_target", "create_tunnel_credential",
-		"delete_alert_rule", "delete_application", "delete_backup_schedule", "delete_channel", "delete_check",
-		"delete_cleanup_schedule", "delete_cloud_credential", "delete_database", "delete_environment",
-		"delete_git_source", "delete_project", "delete_registry", "delete_route", "delete_runbook",
-		"delete_server", "delete_status_page", "delete_storage_target", "delete_tunnel_credential",
-		"delete_variable", "deploy_application", "destroy_database", "detach_tunnel", "disable_unit", "enable_proxy",
-		"enable_unit",
-		"engine_metrics", "export_events", "fleet_overview", "get_alert_rule", "get_application", "get_application_settings",
-		"get_backup_schedule", "get_cloud_server", "get_database", "get_deployment", "get_environment",
-		"get_git_source", "get_host", "get_metrics", "get_organization", "get_project", "get_proxy", "get_runbook",
-		"get_runbook_run", "get_stack", "grant_project_access", "import_variables", "incident_summary", "list_alert_rules", "list_alerts",
-		"list_application_tasks",
-		"list_applications", "list_backups", "list_channels", "list_checks", "list_cleanup",
-		"list_cloud_credentials", "list_cloud_servers", "list_containers", "list_databases", "list_deployments",
-		"list_discovered_applications", "list_domains", "list_engines", "list_environments", "list_events", "list_git_sources",
-		"list_hosts", "list_listeners", "list_processes", "list_project_members", "list_projects", "list_registries", "list_releases",
-		"list_routes", "list_runbook_runs", "list_runbooks", "list_snoozes", "list_stacks", "list_status_pages",
-		"list_storage_targets", "list_tags", "list_tunnels", "list_units", "list_variables", "mount_metrics",
-		"mount_usage", "provision_server", "reboot_server", "remove_domain", "remove_engine", "remove_snooze", "remove_tag", "resolved_variables",
-		"restart_container", "restart_stack", "restart_unit", "restore_backup", "revoke_project_access", "rollback_application", "run_application_task",
-		"run_cleanup", "set_application_settings", "set_backup_schedule", "set_domain", "set_engine", "set_tag", "set_variable",
-		"start_container", "start_runbook", "start_stack", "start_unit", "status", "stop_container", "stop_stack",
-		"stop_unit", "test_channel",
-		"unit_logs", "update_agent", "update_application", "update_environment", "update_project",
-		"update_runbook", "update_status_page", "verify_backup",
-		"create_preview", "get_preview_settings", "list_previews", "remove_preview", "set_preview_settings",
-	}
-	sort.Strings(want)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("tools = %v, want %v", got, want)
-	}
 }
 
 // TestReadTools drives every read-only tool through a real client and asserts
@@ -659,12 +603,16 @@ func TestReadTools(t *testing.T) {
 	}
 }
 
-// TestToolErrors covers the two failures every host- or name-scoped tool can
-// hit before it ever reaches the broker: a name model.ValidName refuses, and
-// a host or check that does not resolve.
+// TestToolErrors covers the failures every host- or name-scoped tool can hit:
+// a name model.ValidName refuses, a host or check that does not resolve, and a
+// host that does not answer.
 func TestToolErrors(t *testing.T) {
-	f := newFixture(t)
+	f := newFixture(t, func(c *hub.Config) { c.LogsTimeout = 50 * time.Millisecond })
 	host := f.seed(t)
+	silent := f.onlineHost(t, "silent-1")
+	if err := f.org.SetHostOnline(context.Background(), silent.ID, false); err != nil {
+		t.Fatalf("SetHostOnline: %v", err)
+	}
 	server := mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil)
 	cs := connect(t, server)
 
@@ -685,6 +633,18 @@ func TestToolErrors(t *testing.T) {
 			tool:     "unit_logs",
 			args:     map[string]any{"host": host.Name, "unit": "nginx.service", "since": "not a time"},
 			wantText: "invalid since",
+		},
+		{
+			name:     "unit_logs of a host that does not answer",
+			tool:     "unit_logs",
+			args:     map[string]any{"host": host.Name, "unit": "nginx.service"},
+			wantText: "timed out waiting for the host",
+		},
+		{
+			name:     "unit_logs of a host that is not reporting",
+			tool:     "unit_logs",
+			args:     map[string]any{"host": silent.Name, "unit": "nginx.service"},
+			wantText: "host unreachable: not reporting",
 		},
 		{
 			name:     "get_host unknown",
@@ -743,21 +703,10 @@ func TestToolsRespectOrgBoundary(t *testing.T) {
 		{"list_listeners", "list_listeners", map[string]any{"host": otherHost.Name}},
 		{"list_units", "list_units", map[string]any{"host": otherHost.Name}},
 		{"unit_logs", "unit_logs", map[string]any{"host": otherHost.Name, "unit": "nginx.service"}},
-		{"restart_unit", "restart_unit", map[string]any{"host": otherHost.Name, "unit": "nginx.service"}},
-		{"update_agent", "update_agent", map[string]any{"host": otherHost.Name, "version": "v0.3.1"}},
 		{"list_containers", "list_containers", map[string]any{"host": otherHost.Name}},
 		{"container_metrics", "container_metrics", map[string]any{"host": otherHost.Name, "container": "app"}},
 		{"container_logs", "container_logs", map[string]any{"host": otherHost.Name, "container": "app"}},
-		{"restart_container", "restart_container", map[string]any{"host": otherHost.Name, "container": "app"}},
-		{"start_unit", "start_unit", map[string]any{"host": otherHost.Name, "unit": "nginx.service"}},
-		{"stop_unit", "stop_unit", map[string]any{"host": otherHost.Name, "unit": "nginx.service"}},
-		{"enable_unit", "enable_unit", map[string]any{"host": otherHost.Name, "unit": "nginx.service"}},
-		{"disable_unit", "disable_unit", map[string]any{"host": otherHost.Name, "unit": "nginx.service"}},
-		{"start_container", "start_container", map[string]any{"host": otherHost.Name, "container": "app"}},
-		{"stop_container", "stop_container", map[string]any{"host": otherHost.Name, "container": "app"}},
 		{"list_events", "list_events", map[string]any{"host": otherHost.Name}},
-		{"list_cleanup", "list_cleanup", map[string]any{"host": otherHost.Name}},
-		{"run_cleanup", "run_cleanup", map[string]any{"host": otherHost.Name, "kinds": []string{"images"}}},
 		{"check_results", "check_results", map[string]any{"check": strconv.FormatInt(otherCheck.ID, 10)}},
 		{"incident_summary by host", "incident_summary", map[string]any{"host": otherHost.Name}},
 		{"incident_summary by check", "incident_summary", map[string]any{"check": strconv.FormatInt(otherCheck.ID, 10)}},
@@ -823,35 +772,6 @@ func TestLogsForwardSinceAndMatch(t *testing.T) {
 			}
 			if seen.Kind != tt.kind || seen.Lines != 10 || seen.Since != "30m" || seen.Match != "error" {
 				t.Errorf("%s: command = %+v, want kind=%s lines=10 since=30m match=error", tt.tool, seen, tt.kind)
-			}
-		})
-	}
-}
-
-// TestLifecycleToolDescriptions pins what an AI operator reads before choosing between stop and disable.
-func TestLifecycleToolDescriptions(t *testing.T) {
-	f := newFixture(t)
-	f.seed(t)
-	cs := connect(t, mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil))
-	res, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	descriptions := map[string]string{}
-	for _, tool := range res.Tools {
-		descriptions[tool.Name] = tool.Description
-	}
-	tests := []struct{ tool, want string }{
-		{"stop_unit", "comes back at the next boot"},
-		{"stop_unit", "disable_unit"},
-		{"disable_unit", "keeps running"},
-		{"disable_unit", "stop_unit"},
-		{"enable_unit", "does not start the unit now"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.tool+" says "+tt.want, func(t *testing.T) {
-			if !strings.Contains(descriptions[tt.tool], tt.want) {
-				t.Errorf("description of %s = %q, want it to say %q", tt.tool, descriptions[tt.tool], tt.want)
 			}
 		})
 	}
@@ -944,6 +864,13 @@ func TestCreateAndDeleteAlertRule(t *testing.T) {
 		t.Fatalf("created = %+v, want a rule named high-cpu on %q", created, host.ID)
 	}
 
+	res = callTool(t, actorSession, "create_alert_rule", map[string]any{
+		"name": "bad", "metric": "not-a-metric", "op": "gt", "threshold": 1, "severity": "warning",
+	})
+	if text := contentText(t, res); !res.IsError || !strings.Contains(text, `unknown metric "not-a-metric"`) {
+		t.Errorf("create_alert_rule with a metric that is none: IsError = %v, content = %q", res.IsError, text)
+	}
+
 	list := callTool(t, readerSession, "list_alert_rules", nil)
 	var rules []model.AlertRule
 	decode(t, list, &rules)
@@ -976,57 +903,52 @@ func TestCreateAndDeleteAlertRule(t *testing.T) {
 	}
 }
 
-// TestListCleanup checks that list_cleanup returns a host's own schedule.
-func TestListCleanup(t *testing.T) {
+// TestGetAlertRuleTool checks that get_alert_rule answers what its route
+// answers and finds no rule of another organization.
+func TestGetAlertRuleTool(t *testing.T) {
 	f := newFixture(t)
-	host := f.seed(t)
-	created, err := f.org.AddCleanupSchedule(context.Background(),
-		model.CleanupSchedule{HostID: host.ID, Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 24, Enabled: true})
+	rule := model.AlertRule{Name: "cpu", Metric: "cpu_percent", Op: "gt", Threshold: 90,
+		Severity: model.Warning, Enabled: true}
+	mine, err := f.svc.CreateAlertRule(context.Background(), f.principal("actor", model.ScopeAct), rule, "")
 	if err != nil {
-		t.Fatalf("AddCleanupSchedule: %v", err)
+		t.Fatalf("CreateAlertRule: %v", err)
 	}
-
-	server := mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil)
-	cs := connect(t, server)
-	res := callTool(t, cs, "list_cleanup", map[string]any{"host": host.Name})
-	if res.IsError {
-		t.Fatalf("IsError, content = %v", res.Content)
+	theirs, err := f.svc.CreateAlertRule(context.Background(), f.otherOrgPrincipal(t), rule, "")
+	if err != nil {
+		t.Fatalf("CreateAlertRule (other org): %v", err)
 	}
-	var got []model.CleanupSchedule
-	decode(t, res, &got)
-	if len(got) != 1 || got[0].ID != created.ID {
-		t.Errorf("list_cleanup = %+v, want just %+v", got, created)
-	}
+	f.runToolCases(t, f.actorServer(t), "actor", []toolCase{
+		{
+			name: "get_alert_rule", tool: "get_alert_rule", args: map[string]any{"id": mine.ID},
+			check: func(t *testing.T, res *mcp.CallToolResult) { f.sameAsRoute(t, res, "/api/alert-rules/"+mine.ID) },
+		},
+		{
+			name: "get_alert_rule of another organization's rule", tool: "get_alert_rule",
+			args: map[string]any{"id": theirs.ID}, wantErr: "not found: alert rule",
+		},
+	})
 }
 
-// TestCreateAlertRuleEngineMetrics checks create_alert_rule takes an engine metric and refuses a cumulative counter
-// with the sentence that says why.
-func TestCreateAlertRuleEngineMetrics(t *testing.T) {
+// TestAStoredEngineRuleIsListedAndRemoved checks that a rule on an engine
+// metric, which an earlier release stored, can still be read and removed.
+func TestAStoredEngineRuleIsListedAndRemoved(t *testing.T) {
 	f := newFixture(t)
-	session := connect(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
-	tests := []struct {
-		metric string
-		want   string // "" when the rule is created
-	}{
-		{"postgresql.connections_used_percent", ""},
-		{"nginx.waiting", ""},
-		{"nginx.requests", "a counter only rises"},
-		{"postgresql.xact_commit", "a counter only rises"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.metric, func(t *testing.T) {
-			res := callTool(t, session, "create_alert_rule", map[string]any{
-				"name": "r-" + tt.metric, "metric": tt.metric, "op": "gt", "threshold": 1, "severity": "warning",
-			})
-			if tt.want == "" {
-				if res.IsError {
-					t.Fatalf("IsError, content = %v", res.Content)
+	rule := f.earlier(t, f.seed(t)).EngineRule
+	f.runToolCases(t, f.actorServer(t), "actor", []toolCase{
+		{
+			name: "list_alert_rules", tool: "list_alert_rules",
+			check: func(t *testing.T, res *mcp.CallToolResult) {
+				var got []model.AlertRule
+				decode(t, res, &got)
+				if len(got) != 1 || got[0].ID != rule || got[0].Metric != "postgresql.connections_used_percent" {
+					t.Errorf("list_alert_rules = %+v, want the stored rule", got)
 				}
-				return
-			}
-			if !res.IsError || !strings.Contains(contentText(t, res), tt.want) {
-				t.Errorf("IsError = %v, content = %q, want an error saying %q", res.IsError, contentText(t, res), tt.want)
-			}
-		})
-	}
+			},
+		},
+		{
+			name: "get_alert_rule", tool: "get_alert_rule", args: map[string]any{"id": rule},
+			check: func(t *testing.T, res *mcp.CallToolResult) { f.sameAsRoute(t, res, "/api/alert-rules/"+rule) },
+		},
+		{name: "delete_alert_rule", tool: "delete_alert_rule", args: map[string]any{"id": rule}, events: 1},
+	})
 }

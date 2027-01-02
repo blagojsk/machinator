@@ -13,7 +13,7 @@ import (
 func TestProjectMembersRoutes(t *testing.T) {
 	h := newTestHub(t)
 	ctx := context.Background()
-	project, _, _ := h.createApp(t, "shop", []string{h.host.ID})
+	project := h.earlier(t).One.Project
 	user, _, err := h.st.CreateUser(ctx, store.NewUser{Email: "pat@example.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -47,8 +47,8 @@ func TestProjectMembersRoutes(t *testing.T) {
 		{"owner as a role is 400", "POST", "/api/projects/shop/members", h.actToken,
 			map[string]string{"user": user.ID, "role": "owner"}, 400, ""},
 		{"a read-only token is refused", "POST", "/api/projects/nope/members", h.readToken, grant, 403, "act scope"},
-		{"a restricted token is refused with its sentence", "POST", "/api/projects/nope/members", restricted(project.ID), grant, 403,
-			"forbidden: token is restricted to a project"},
+		{"a restricted token is refused with its sentence", "POST", "/api/projects/nope/members", restricted(project),
+			grant, 403, "forbidden: token is restricted to a project"},
 		{"a user of another organization is 404", "POST", "/api/projects/shop/members", h.actToken,
 			map[string]string{"user": "stranger@example.test", "role": "viewer"}, 404, ""},
 		{"a project of another organization is 404", "DELETE", "/api/projects/" + h.bOrgID + "/members/pat@example.test", h.actToken, nil, 404, ""},

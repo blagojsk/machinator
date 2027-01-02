@@ -15,9 +15,8 @@ compiled and exercised on the Linux runner against `testdata/` fixtures, because
 
 What that leaves unverified SHALL be stated rather than implied. Until somebody runs the agent on a Mac,
 nothing confirms that `top`, `vm_stat`, `sysctl`, `df`, `mount`, `netstat -ib`, `sw_vers`, `ps`, `lsof` and
-`launchctl` emit on that machine's macOS version the output the fixtures were transcribed from; that
-`launchctl kickstart -k` restarts a job and reports what the fixtures assume; that a `log show` predicate
-returns a job's lines; that the LaunchDaemon starts, keeps alive and survives a self-update; and that a Docker
+`launchctl` emit on that machine's macOS version the output the fixtures were transcribed from; that a `log show`
+predicate returns a job's lines; that the LaunchDaemon starts and keeps alive; and that a Docker
 socket under a user's home is reachable at all by the daemon's user. The fixtures in `internal/collect/
 testdata` SHALL name the macOS version they were taken from, so a later mismatch is a version difference
 somebody can see rather than a mystery.

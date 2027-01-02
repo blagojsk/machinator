@@ -348,11 +348,10 @@ func (s *Service) ruleCause(ctx context.Context, org *store.OrgStore, host model
 	if rule == nil || !rule.Enabled || (rule.HostID != "" && rule.HostID != host.ID) {
 		return nil
 	}
-	value, _, ok, err := s.ruleValue(ctx, org, *rule, host)
-	if err != nil {
-		return err
+	if host.Latest == nil {
+		return nil
 	}
-	if ok && compareThreshold(rule.Op, value, rule.Threshold) {
+	if value, ok := metricFromSample(*host.Latest, rule.Metric); ok && compareThreshold(rule.Op, value, rule.Threshold) {
 		return stands("%s on %s is %.2f, %s %.2f", rule.Metric, host.Name, value, opWord(rule.Op), rule.Threshold)
 	}
 	return nil

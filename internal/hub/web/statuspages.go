@@ -39,7 +39,7 @@ func (s *server) handleStatusPagesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "statuspages", statusPagesListPage{
-		page:    s.newPage(ctx, "status-pages", viewer),
+		page:    s.newPage("status-pages", viewer),
 		CanEdit: canOperate(viewer.Role),
 		Pages:   pages,
 	})
@@ -74,7 +74,7 @@ func (s *server) handleCreateStatusPage(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		s.renderStatus(w, http.StatusBadRequest, "statuspages", statusPagesListPage{
-			page:        s.newPage(ctx, "status-pages", viewer),
+			page:        s.newPage("status-pages", viewer),
 			CanEdit:     true,
 			Pages:       pages,
 			Slug:        req.Slug,
@@ -229,7 +229,7 @@ func (s *server) renderStatusPageEditor(
 	}
 	selected, addable := splitChecks(checkModels(all), checkIDs)
 	s.renderStatus(w, status, "statuspage-editor", statusPageEditorPage{
-		page:        s.newPage(r.Context(), "status-pages", viewer),
+		page:        s.newPage("status-pages", viewer),
 		CanEdit:     canOperate(viewer.Role),
 		ID:          id,
 		Slug:        slug,

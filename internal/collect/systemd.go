@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -33,22 +32,9 @@ type StreamRunner interface {
 	Stream(ctx context.Context, w io.Writer, name string, args ...string) error
 }
 
-// InteractiveRunner runs a program with its input read from in and its
-// combined output copied into out as it arrives, returning when the program
-// exits or ctx is done. It is Runner's conversational half, kept apart for
-// the same reason StreamRunner is: only the terminal needs it, and a Runner
-// that cannot hold both ends open still serves every other collector.
-type InteractiveRunner interface {
-	Interactive(ctx context.Context, env []string, in io.Reader, out io.Writer, name string, args ...string) error
-}
-
 // ErrNoStreaming is what a tail answers when the Runner underneath it cannot
 // follow a program's output.
 var ErrNoStreaming = errors.New("collect: this runner cannot follow a program's output")
-
-// ErrNoTerminal is what a terminal answers when the Runner underneath it
-// cannot hold a program's input and output open at once.
-var ErrNoTerminal = errors.New("collect: this runner cannot open an interactive program")
 
 // execWaitDelay bounds what happens after the context that killed a followed
 // program is done: a child that inherited the output pipe and outlived its
@@ -59,28 +45,15 @@ const execWaitDelay = 5 * time.Second
 type ExecRunner struct{}
 
 // Run executes name with args and returns its combined stdout and stderr.
-func (e ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return e.RunEnv(ctx, nil, name, args...)
-}
-
-// RunEnv executes name with args, this process's own environment and env on
-// top of it, and returns its combined stdout and stderr. It is what
-// internal/deploy reaches git through: an ssh key is named to git in
-// GIT_SSH_COMMAND, which is a variable in the child's environment and never a
-// string a shell parses.
-func (ExecRunner) RunEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
-	return cmd.CombinedOutput()
+func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
 }
 
 // RunStream executes name with args, reading standard input from in and
 // writing standard output to out -- either may be nil, which discards it --
 // and returns what the program wrote to standard error.
 //
-// It is what internal/backup needs and Run cannot give it: a dump is
+// It is what internal/hubbackup needs and Run cannot give it: a dump is
 // gigabytes on standard output that has to be streamed rather than held in
 // memory, and combining the two streams would splice a warning into the
 // middle of it. One os/exec implementation still serves both seams, which is
@@ -95,27 +68,6 @@ func (ExecRunner) RunStream(ctx context.Context, in io.Reader, out io.Writer, na
 	return stderr.Bytes(), err
 }
 
-// RunClean executes name with args and exactly env as its environment, none of this process's own, and returns its
-// combined stdout and stderr. internal/deploy reaches `docker build` through it.
-func (ExecRunner) RunClean(ctx context.Context, env []string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = append([]string{}, env...)
-	return cmd.CombinedOutput()
-}
-
-// RunStdin is RunEnv with stdin written to the child's standard input. It is
-// what internal/deploy reaches `docker login --password-stdin` through: a
-// registry password on stdin is read by the process it is meant for, where an
-// argument would sit in /proc for every process on the host to read.
-func (ExecRunner) RunStdin(ctx context.Context, env []string, stdin string, name string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
-	cmd.Stdin = strings.NewReader(stdin)
-	return cmd.CombinedOutput()
-}
-
 // Stream executes name with args and copies its combined output into w until
 // the program exits or ctx is done. Cancelling ctx is the ordinary way a
 // follow ends: `journalctl -f` never exits on its own.
@@ -126,27 +78,6 @@ func (ExecRunner) Stream(ctx context.Context, w io.Writer, name string, args ...
 	// two writers into one destination.
 	cmd.Stdout = w
 	cmd.Stderr = w
-	cmd.WaitDelay = execWaitDelay
-	return cmd.Run()
-}
-
-// Interactive executes name with args, this process's own environment and env
-// on top of it, its standard input read from in and its combined output
-// copied into out, until the program exits or ctx is done. It is what a
-// terminal's shell runs through.
-//
-// WaitDelay is what makes it return at all: in is a network stream that never
-// reaches EOF on its own, and os/exec's Wait would otherwise block on the
-// goroutine copying it long after the shell had gone.
-func (ExecRunner) Interactive(ctx context.Context, env []string, in io.Reader, out io.Writer,
-	name string, args ...string) error {
-	cmd := exec.CommandContext(ctx, name, args...)
-	if len(env) > 0 {
-		cmd.Env = append(os.Environ(), env...)
-	}
-	cmd.Stdin = in
-	cmd.Stdout = out
-	cmd.Stderr = out
 	cmd.WaitDelay = execWaitDelay
 	return cmd.Run()
 }
@@ -238,84 +169,6 @@ func (s *Systemd) Units(ctx context.Context) ([]model.Unit, error) {
 		})
 	}
 	return append(units, timerRows...), nil
-}
-
-// ErrOwnUnit is what Stop and Disable answer for the unit the agent runs in: either would end the agent before it
-// answered.
-var ErrOwnUnit = errors.New("refused: the agent's own unit")
-
-const (
-	verbRestart = "restart"
-	verbStart   = "start"
-	verbStop    = "stop"
-	verbEnable  = "enable"
-	verbDisable = "disable"
-)
-
-// Restart runs `systemctl restart <unit>`; output is the combined output,
-// whether or not the restart succeeded.
-func (s *Systemd) Restart(ctx context.Context, unit string) (output string, err error) {
-	return s.verb(ctx, verbRestart, unit)
-}
-
-// Start runs `systemctl start <unit>`, with Restart's output rules.
-func (s *Systemd) Start(ctx context.Context, unit string) (output string, err error) {
-	return s.verb(ctx, verbStart, unit)
-}
-
-// Stop runs `systemctl stop <unit>`, with Restart's output rules. It does not disable the unit, and it refuses the
-// unit the agent runs in with ErrOwnUnit.
-func (s *Systemd) Stop(ctx context.Context, unit string) (output string, err error) {
-	return s.verb(ctx, verbStop, unit)
-}
-
-// Enable runs `systemctl enable <unit>`, with Restart's output rules. It does not start the unit now.
-func (s *Systemd) Enable(ctx context.Context, unit string) (output string, err error) {
-	return s.verb(ctx, verbEnable, unit)
-}
-
-// Disable runs `systemctl disable <unit>`, with Restart's output rules. It does not stop a running unit, and it
-// refuses the unit the agent runs in with ErrOwnUnit.
-func (s *Systemd) Disable(ctx context.Context, unit string) (output string, err error) {
-	return s.verb(ctx, verbDisable, unit)
-}
-
-func (s *Systemd) verb(ctx context.Context, verb, unit string) (string, error) {
-	if !model.ValidName(unit) {
-		return "", fmt.Errorf("%s %q: %w", verb, unit, model.ErrInvalidName)
-	}
-	if (verb == verbStop || verb == verbDisable) && s.isOwnUnit(unit) {
-		return "", ErrOwnUnit
-	}
-	out, err := s.run.Run(ctx, "systemctl", verb, unit)
-	if err != nil {
-		return string(out), fmt.Errorf("%s %s: %w", verb, unit, err)
-	}
-	return string(out), nil
-}
-
-// isOwnUnit reports whether unit is the one the cgroup file at opts.CgroupPath says this process runs in, with or
-// without its .service suffix. An empty path, an unreadable file or a cgroup that names no service means no.
-func (s *Systemd) isOwnUnit(unit string) bool {
-	if s.opts.CgroupPath == "" {
-		return false
-	}
-	data, err := os.ReadFile(s.opts.CgroupPath)
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		cg, ok := strings.CutPrefix(line, "0::")
-		if !ok {
-			continue
-		}
-		for _, part := range strings.Split(cg, "/") {
-			if name, ok := strings.CutSuffix(part, ".service"); ok && name != "" {
-				return name == strings.TrimSuffix(unit, ".service")
-			}
-		}
-	}
-	return false
 }
 
 // Logs runs `journalctl -u <unit> [--since <value>] -n <lines> --no-pager

@@ -93,10 +93,6 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
 	return json.NewDecoder(r.Body).Decode(v)
 }
 
-// decodeAct reads the body of an act. One that does not decode is not judged: Service refuses every act, after it has
-// checked who is asking.
-func decodeAct(w http.ResponseWriter, r *http.Request, v any) { _ = decodeJSON(w, r, v) }
-
 // writeServiceError maps an error from Service to the status the api spec
 // assigns it. The switch is errors.Is throughout, per the sentinels Service
 // documents — never a string compared against err.Error().
@@ -105,7 +101,7 @@ func (a *api) writeServiceError(w http.ResponseWriter, err error) {
 }
 
 // writeRequestError is writeServiceError for the handlers whose request can be
-// refused: a blank name, a scope that names nothing, an application kind that
+// refused: a blank name, a severity that names nothing, a channel kind that
 // does not exist. A refusal is answered 400 with its own text; an error that is
 // neither a refusal nor a mapped sentinel is a logged 500, as everywhere.
 func (a *api) writeRequestError(w http.ResponseWriter, err error) {
@@ -127,27 +123,11 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		writeError(w, http.StatusPaymentRequired, "subscription lapsed")
 	case errors.Is(err, hub.ErrUnauthorized):
 		writeError(w, http.StatusUnauthorized, "unauthorized")
-	case errors.Is(err, hub.ErrTerminalAttached):
-		// Somebody is already reading this terminal's input. An agent opens
-		// one request per session, so a second is a duplicate to drop rather
-		// than a failure to retry.
-		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, hub.ErrRestoreInFlight), errors.Is(err, hub.ErrDatabaseRemoving),
-		errors.Is(err, hub.ErrDatabaseCreating), errors.Is(err, hub.ErrStackReapplying):
-		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, hub.ErrTerminalUnavailable):
-		// The same answer a restart gets when the host cannot carry it: the
-		// request is fine and the host is not the kind that has a terminal.
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, hub.ErrApprovalIsAPersons), errors.Is(err, hub.ErrApprovalNeedsOperator),
-		errors.Is(err, hub.ErrTerminalIsAPersons), errors.Is(err, hub.ErrTerminalNeedsOperator),
-		errors.Is(err, hub.ErrTokenRestricted), errors.Is(err, hub.ErrNeedsEveryProject),
+	case errors.Is(err, hub.ErrTokenRestricted), errors.Is(err, hub.ErrNeedsEveryProject),
 		errors.Is(err, hub.ErrNeedsContainerProject):
 		// The one refusal whose reason is the whole point of it: a caller
 		// told only "forbidden" would look for a scope that does not exist,
 		// so this answers with the sentence Service wrote.
-		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, hub.ErrMonitorOnly):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, hub.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden")
@@ -155,20 +135,13 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.Is(err, model.ErrInvalidName):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, model.ErrInvalidVersion):
-		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, hub.ErrInvalidSince):
 		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, hub.ErrEnvironmentNeedsProject):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, hub.ErrServerNotRunning), hub.IsAlertRefusal(err):
+	case hub.IsAlertRefusal(err):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, hub.ErrWebhookRefused):
 		writeError(w, http.StatusBadRequest, "webhook refused")
-	case errors.Is(err, hub.ErrReleaseNotFound):
-		writeError(w, http.StatusNotFound, "not found")
-	case errors.Is(err, hub.ErrReleasesUnavailable), errors.Is(err, hub.ErrReleaseDownloading),
-		errors.Is(err, hub.ErrReleaseTooSlow):
+	case errors.Is(err, hub.ErrReleasesUnavailable):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, hub.ErrIncidentSubjectRequired):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -178,46 +151,7 @@ func (a *api) writeMappedError(w http.ResponseWriter, err error, request bool) {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, hub.ErrCommandTimeout):
 		writeError(w, http.StatusGatewayTimeout, err.Error())
-	case errors.Is(err, store.ErrNoSecretsKey):
-		// The two key failures are the deployment's mistake and not the
-		// caller's, on either kind of request: a 400 saying the request was fine
-		// is no use to whoever sent it.
-		a.log.Error("api: no secrets key configured", "error", err)
-		writeError(w, http.StatusInternalServerError, "no secrets key configured")
-	case errors.Is(err, store.ErrDecrypt):
-		a.log.Error("api: could not decrypt a stored value", "error", err)
-		writeError(w, http.StatusInternalServerError, "could not decrypt a stored value")
-	case errors.Is(err, hub.ErrInvalidEnv):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case hub.IsProviderOutage(err):
-		// A provider's own 429 or 5xx is not the caller's mistake -- unlike
-		// the 4xx a bad region or size id gets, which is a refusal below --
-		// so it is answered as an upstream failure a caller may retry, never
-		// as the 400 that would tell them their request was wrong when the
-		// provider is what struggled.
-		writeError(w, http.StatusBadGateway, err.Error())
-	case errors.Is(err, store.ErrRunbookInFlight):
-		// The plan is real and frozen while a run of it is outstanding:
-		// decide the run and it is editable again, which is the caller's to
-		// do rather than the hub's.
-		writeError(w, http.StatusBadRequest, err.Error())
-	case hub.IsPreviewConflict(err):
-		writeError(w, http.StatusConflict, err.Error())
-	case hub.IsPreviewInvalid(err):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, hub.ErrPreviewDeploy):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, hub.ErrNoHosts), errors.Is(err, hub.ErrNothingToRollBackTo):
-		// The request named a real application; what it asked of it cannot
-		// be done yet, which is the caller's to fix and not the hub's.
-		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, hub.ErrNoOnlineHost):
-		// The same answer a restart gets when the host it names is silent:
-		// nothing is wrong with the request, and there is nowhere to run it.
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-	case errors.Is(err, model.ErrInvalidSettings), errors.Is(err, model.ErrInvalidTask),
-		errors.Is(err, model.ErrInvalidRunbook), errors.Is(err, model.ErrInvalidSnooze),
-		errors.Is(err, model.ErrInvalidEngine):
+	case errors.Is(err, model.ErrInvalidSnooze):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case request && hub.IsRefusal(err):
 		writeError(w, http.StatusBadRequest, err.Error())

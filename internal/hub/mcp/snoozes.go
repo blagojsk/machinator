@@ -44,7 +44,7 @@ type addSnoozeIn struct {
 const descAddSnooze = "Hold notifications for the organization, one host or one subject until a time. Requires " +
 	"the act scope and records an action event naming the caller. Events are still recorded and alerts still open " +
 	"and resolve: only the notification is held, and an alert still open when the snooze ends notifies then. " +
-	"Never holds runbook_pending or subscription_lapsed, which wait on a person."
+	"Never holds subscription_lapsed, which waits on a person."
 
 // addSnooze checks the act scope and stores the snooze.
 func (t *toolset) addSnooze(ctx context.Context, _ *mcp.CallToolRequest, in addSnoozeIn) (*mcp.CallToolResult, model.Snooze, error) {

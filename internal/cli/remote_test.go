@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -42,25 +42,14 @@ type remoteTestHub struct {
 	actToken   string
 }
 
-// newRemoteTestHub builds a store on a fresh database, a secrets key (a
-// deploy resolves variables even when none are set), a host, a read token
+// newRemoteTestHub builds a store on a fresh database, a host, a read token
 // and a read+act token, and serves api.New over httptest.
 func newRemoteTestHub(t *testing.T) *remoteTestHub {
 	t.Helper()
 	st, _, org := storetest.OrgFixture(t)
 
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatalf("read random bytes: %v", err)
-	}
-	if err := st.UseSecretsKey(base64.StdEncoding.EncodeToString(key)); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
-	}
-
 	svc := hub.New(st, hub.Config{
-		CommandTimeout: 300 * time.Millisecond,
-		LogsTimeout:    300 * time.Millisecond,
-		DeployTimeout:  2 * time.Second,
+		LogsTimeout: 300 * time.Millisecond,
 	}, nil)
 
 	ctx := context.Background()
@@ -172,64 +161,37 @@ func TestRemoteLogsPicksContainerByDefault(t *testing.T) {
 	}
 }
 
-// TestRemoteLogsUnitFlag checks that --unit forces a target with no systemd
-// suffix to be read as a unit rather than a container.
-func TestRemoteLogsUnitFlag(t *testing.T) {
-	h := newRemoteTestHub(t)
-	reportOnline(t, h.server.URL, h.hostSecret)
+// TestRemoteLogsReadsAUnit checks that a target with a systemd suffix is read as a unit, and that --unit does the
+// same for one without.
+func TestRemoteLogsReadsAUnit(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"by its suffix", []string{"app.service"}, "app.service"},
+		{"by --unit", []string{"app", "--unit"}, "app"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRemoteTestHub(t)
+			reportOnline(t, h.server.URL, h.hostSecret)
 
-	seen := answerOneCommand(t, h.server.URL, h.hostSecret, model.CommandResult{OK: true, Output: "unit log lines"})
-	code, stdout, stderr := runCLI(t, "remote", "logs", "web-1", "app", "--unit",
-		"--hub", h.server.URL, "--token", h.readToken)
-	if code != exitOK {
-		t.Fatalf("remote logs --unit: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "unit log lines") {
-		t.Errorf("remote logs --unit printed:\n%s", stdout)
-	}
-	cmd := <-seen
-	if cmd.Kind != model.UnitLogs || cmd.Target != "app" {
-		t.Errorf("the agent was handed %+v, want a unit_logs of app", cmd)
-	}
-}
-
-// TestRemoteDeployments sets up a project, environment and
-// application directly on the store -- the CLI's own management commands
-// would work here too, but the store is already in hand -- and drives the
-// deploy and its history entirely over --hub and --token, the way an
-// operator without a database connection would.
-func TestRemoteDeployments(t *testing.T) {
-	h := newRemoteTestHub(t)
-	ctx := context.Background()
-
-	project, err := h.org.AddProject(ctx, "acme", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	envs, err := h.org.ListEnvironments(ctx, project.ID)
-	if err != nil || len(envs) == 0 {
-		t.Fatalf("ListEnvironments: %v, %+v", err, envs)
-	}
-	app, err := h.org.AddApplication(ctx, model.Application{
-		ProjectID: project.ID, EnvironmentID: envs[0].ID, Name: "web",
-		Kind: model.KindCompose, Source: model.SourceOf(model.KindCompose, "main"),
-		Hosts: []string{h.host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-
-	if _, err := h.org.AddDeployments(ctx,
-		model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "operator"}, app.Hosts); err != nil {
-		t.Fatalf("AddDeployments: %v", err)
-	}
-	code, stdout, stderr := runCLI(t, "remote", "deployments", app.Name,
-		"--project", project.Name, "--env", envs[0].Name, "--hub", h.server.URL, "--token", h.readToken)
-	if code != exitOK {
-		t.Fatalf("remote deployments: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "web-1") {
-		t.Errorf("remote deployments printed:\n%s", stdout)
+			seen := answerOneCommand(t, h.server.URL, h.hostSecret,
+				model.CommandResult{OK: true, Output: "unit log lines"})
+			args := append([]string{"remote", "logs", "web-1"}, tt.args...)
+			code, stdout, stderr := runCLI(t, append(args, "--hub", h.server.URL, "--token", h.readToken)...)
+			if code != exitOK {
+				t.Fatalf("remote logs: exit %d, stderr: %s", code, stderr)
+			}
+			if !strings.Contains(stdout, "unit log lines") {
+				t.Errorf("remote logs printed:\n%s", stdout)
+			}
+			cmd := <-seen
+			if cmd.Kind != model.UnitLogs || cmd.Target != tt.want {
+				t.Errorf("the agent was handed %+v, want a unit_logs of %s", cmd, tt.want)
+			}
+		})
 	}
 }
 
@@ -252,20 +214,9 @@ func TestRemoteOpenAPI(t *testing.T) {
 	}
 }
 
-// TestRemoteRestartJSONFailsOnFailedCommand checks that --json still fails
-// the process when the hub answers 200 with a CommandResult whose OK is
-// false: the JSON is printed either way, but a caller scripting on the exit
-// code must see the same failure the table output already reports.
-func TestRemoteRestartPrintsTheRefusal(t *testing.T) {
-	h := newRemoteTestHub(t)
-	code, _, stderr := runCLI(t, "remote", "restart", "web-1", "nginx.service", "--hub", h.server.URL, "--token", h.actToken)
-	if code != exitError || !strings.Contains(stderr, "refused: machinator only monitors") {
-		t.Errorf("remote restart: exit %d, stderr %q, want %d and the hub's refusal", code, stderr, exitError)
-	}
-}
-
-// TestRemoteLogsJSONFailsOnFailedCommand is
-// TestRemoteRestartJSONFailsOnFailedCommand for logs.
+// TestRemoteLogsJSONFailsOnFailedCommand checks that --json still fails the process when the hub answers 200 with a
+// CommandResult whose OK is false: the JSON is printed either way, but a caller scripting on the exit code must see
+// the same failure the table output already reports.
 func TestRemoteLogsJSONFailsOnFailedCommand(t *testing.T) {
 	h := newRemoteTestHub(t)
 	reportOnline(t, h.server.URL, h.hostSecret)
@@ -318,8 +269,7 @@ func TestRemoteUsageErrors(t *testing.T) {
 	}{
 		{"hosts with no hub", []string{"remote", "hosts", "--token", "t"}},
 		{"hosts with no token", []string{"remote", "hosts", "--hub", "http://x"}},
-		{"restart with no target", []string{"remote", "restart", "web-1", "--hub", "http://x", "--token", "t"}},
-		{"deploy with no project", []string{"remote", "deploy", "app", "--env", "e", "--hub", "http://x", "--token", "t"}},
+		{"logs with no target", []string{"remote", "logs", "web-1", "--hub", "http://x", "--token", "t"}},
 		{"openapi with no hub", []string{"remote", "openapi"}},
 		{"openapi with no token", []string{"remote", "openapi", "--hub", "http://x"}},
 		{"unknown subcommand", []string{"remote", "frobnicate"}},
@@ -336,8 +286,8 @@ func TestRemoteUsageErrors(t *testing.T) {
 	}
 }
 
-// stacksStub is a hub that answers the stacks and cleanup routes with canned bodies, records the paths and the
-// bearer of every request, and answers 404 for a host named "missing".
+// stacksStub is a hub that answers the stacks route with a canned body, records the paths and the bearer of every
+// request, and answers 404 for anything else, a host named "missing" included.
 type stacksStub struct {
 	url    string
 	mu     sync.Mutex
@@ -345,7 +295,7 @@ type stacksStub struct {
 	bearer []string
 }
 
-func newStacksStub(t *testing.T, stacksBody, cleanupBody string) *stacksStub {
+func newStacksStub(t *testing.T, stacksBody string) *stacksStub {
 	t.Helper()
 	s := &stacksStub{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -354,15 +304,12 @@ func newStacksStub(t *testing.T, stacksBody, cleanupBody string) *stacksStub {
 		s.bearer = append(s.bearer, r.Header.Get("Authorization"))
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/api/hosts/web-1/stacks":
-			fmt.Fprint(w, stacksBody)
-		case "/api/hosts/web-1/cleanup":
-			fmt.Fprint(w, cleanupBody)
-		default:
+		if r.URL.Path != "/api/hosts/web-1/stacks" {
 			w.WriteHeader(http.StatusNotFound)
 			fmt.Fprint(w, `{"error":"not found"}`)
+			return
 		}
+		fmt.Fprint(w, stacksBody)
 	}))
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
@@ -376,49 +323,40 @@ func TestRemoteStacks(t *testing.T) {
   {"host_id": "h1", "project": "blog", "environment": "", "owner": "application", "state": "running",
    "services": [], "containers": []}
 ]`
-	const cleanup = `[{"id": 1, "host_id": "h1", "kinds": ["images", "containers"], "every_hours": 24,
-  "when_disk_over": 85, "enabled": true}]`
 	tests := []struct {
-		name          string
-		stacks, prune string
-		args          []string
-		wantCode      int
-		want          []string
-		wantPaths     []string
-		wantStdout    string // exact, when set
-		wantStderr    string
+		name       string
+		stacks     string
+		args       []string
+		wantCode   int
+		wantPaths  []string
+		wantStdout string
+		wantStderr string
 	}{
-		{name: "the stacks and then the schedules", stacks: stacks, prune: cleanup, args: []string{"web-1"},
-			want: []string{"PROJECT", "shop     discovered   partial  db,web", "blog     application  running  -",
-				"images,containers every 24h or when the disk is over 85%"},
-			wantPaths: []string{"/api/hosts/web-1/stacks", "/api/hosts/web-1/cleanup"}},
-		{name: "an empty host", stacks: `[]`, prune: `[]`, args: []string{"web-1"},
-			want:      []string{"no stacks", "no cleanup schedules"},
-			wantPaths: []string{"/api/hosts/web-1/stacks", "/api/hosts/web-1/cleanup"}},
-		{name: "json is the stacks body alone", stacks: "[\n  {\n    \"project\": \"shop\"\n  }\n]", prune: cleanup,
+		{name: "the stacks", stacks: stacks, args: []string{"web-1"},
+			wantStdout: "PROJECT  OWNER        STATE    SERVICES\n" +
+				"shop     discovered   partial  db,web\n" +
+				"blog     application  running  -\n",
+			wantPaths: []string{"/api/hosts/web-1/stacks"}},
+		{name: "an empty host", stacks: `[]`, args: []string{"web-1"}, wantStdout: "no stacks\n",
+			wantPaths: []string{"/api/hosts/web-1/stacks"}},
+		{name: "json is the stacks body", stacks: "[\n  {\n    \"project\": \"shop\"\n  }\n]",
 			args: []string{"web-1", "--json"}, wantStdout: "[\n  {\n    \"project\": \"shop\"\n  }\n]\n",
 			wantPaths: []string{"/api/hosts/web-1/stacks"}},
-		{name: "a host that is not there", stacks: stacks, prune: cleanup, args: []string{"missing"},
+		{name: "a host that is not there", stacks: stacks, args: []string{"missing"},
 			wantCode: exitError, wantStderr: "not found", wantPaths: []string{"/api/hosts/missing/stacks"}},
-		{name: "no host", stacks: stacks, prune: cleanup, args: nil, wantCode: exitUsage,
-			wantStderr: "exactly one host", wantPaths: nil},
+		{name: "no host", stacks: stacks, wantCode: exitUsage, wantStderr: "exactly one host"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			hub := newStacksStub(t, tt.stacks, tt.prune)
+			hub := newStacksStub(t, tt.stacks)
 			args := append([]string{"remote", "stacks"}, tt.args...)
 			args = append(args, "--hub", hub.url, "--token", "tok")
 			code, stdout, stderr := runCLI(t, args...)
 			if code != tt.wantCode {
 				t.Fatalf("exit %d, want %d, stderr: %s", code, tt.wantCode, stderr)
 			}
-			if tt.wantStdout != "" && stdout != tt.wantStdout {
+			if stdout != tt.wantStdout {
 				t.Errorf("stdout = %q, want %q", stdout, tt.wantStdout)
-			}
-			for _, want := range tt.want {
-				if !strings.Contains(stdout, want) {
-					t.Errorf("stdout does not contain %q:\n%s", want, stdout)
-				}
 			}
 			if !strings.Contains(stderr, tt.wantStderr) {
 				t.Errorf("stderr = %q, want it to contain %q", stderr, tt.wantStderr)
@@ -433,4 +371,76 @@ func TestRemoteStacks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// reportOnline posts one minimal report with hostSecret, which is what
+// brings a host online: a log read needs the host polling, and the store's
+// SetHostOnline is not reachable from the CLI's own side of the wire.
+func reportOnline(t *testing.T, base, hostSecret string) {
+	t.Helper()
+	body, err := json.Marshal(model.Report{
+		Host:   model.HostInfo{Hostname: "web-1.example.com"},
+		Sample: model.Sample{CPUPercent: 1, MemTotal: 100, DiskTotal: 100},
+	})
+	if err != nil {
+		t.Fatalf("marshal report: %v", err)
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/api/agent/report", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+hostSecret)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("POST /api/agent/report: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("POST /api/agent/report: status %d, body %s", resp.StatusCode, b)
+	}
+}
+
+// answerOneCommand polls the host's long-poll once, in the background, and
+// answers whatever it is handed with result -- the same shape a real agent
+// running docker_prune would post back.
+func answerOneCommand(t *testing.T, base, hostSecret string, result model.CommandResult) <-chan model.Command {
+	t.Helper()
+	seen := make(chan model.Command, 1)
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, base+"/api/agent/commands?wait=5", nil)
+		req.Header.Set("Authorization", "Bearer "+hostSecret)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Errorf("GET /api/agent/commands: %v", err)
+			return
+		}
+		defer resp.Body.Close()
+		var out struct {
+			Commands []model.Command `json:"commands"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Errorf("decode commands: %v", err)
+			return
+		}
+		if len(out.Commands) != 1 {
+			t.Errorf("polled %d commands, want 1", len(out.Commands))
+			return
+		}
+		cmd := out.Commands[0]
+		result.ID = cmd.ID
+		resultBody, _ := json.Marshal(result)
+		resultReq, _ := http.NewRequest(http.MethodPost, base+"/api/agent/results", bytes.NewReader(resultBody))
+		resultReq.Header.Set("Authorization", "Bearer "+hostSecret)
+		resultReq.Header.Set("Content-Type", "application/json")
+		resultResp, err := http.DefaultClient.Do(resultReq)
+		if err != nil {
+			t.Errorf("POST /api/agent/results: %v", err)
+			return
+		}
+		resultResp.Body.Close()
+		seen <- cmd
+	}()
+	return seen
 }

@@ -227,29 +227,26 @@ func TestAlertRulesCrossOrganizationIsNotFound(t *testing.T) {
 	resp.Body.Close()
 }
 
-// TestAlertRuleEngineMetrics checks POST /api/alert-rules takes an engine metric and refuses a cumulative counter
-// with the sentence that says why.
-func TestAlertRuleEngineMetrics(t *testing.T) {
+// TestAStoredEngineRuleIsListedAndRemoved checks that a rule on an engine metric, which an earlier release stored,
+// can still be read and removed.
+func TestAStoredEngineRuleIsListedAndRemoved(t *testing.T) {
 	h := newTestHub(t)
-	tests := []struct {
-		metric string
-		status int
-		want   string
-	}{
-		{"postgresql.connections_used_percent", http.StatusCreated, ""},
-		{"nginx.waiting", http.StatusCreated, ""},
-		{"nginx.requests", http.StatusBadRequest, "a counter only rises"},
-		{"postgresql.xact_commit", http.StatusBadRequest, "a counter only rises"},
+	rule := h.earlier(t).EngineRule
+	stored := func(r model.AlertRule) bool {
+		return r.ID == rule && r.Metric == "postgresql.connections_used_percent"
 	}
-	for _, tt := range tests {
-		t.Run(tt.metric, func(t *testing.T) {
-			resp := h.do("POST", "/api/alert-rules", h.actToken, map[string]any{
-				"name": "r-" + tt.metric, "metric": tt.metric, "op": "gt", "threshold": 1, "severity": "warning",
-			})
-			text := body(t, resp)
-			if resp.StatusCode != tt.status || !strings.Contains(text, tt.want) {
-				t.Errorf("status = %d, body = %s; want %d containing %q", resp.StatusCode, text, tt.status, tt.want)
-			}
-		})
+	list := decode[[]model.AlertRule](t, h.do("GET", "/api/alert-rules", h.readToken, nil))
+	if len(list) != 1 || !stored(list[0]) {
+		t.Errorf("alert rules = %+v, want the stored rule", list)
+	}
+	if got := decode[model.AlertRule](t, h.do("GET", "/api/alert-rules/"+rule, h.readToken, nil)); !stored(got) {
+		t.Errorf("alert rule = %+v, want the stored rule", got)
+	}
+	for _, want := range []int{http.StatusNoContent, http.StatusNotFound} {
+		resp := h.do("DELETE", "/api/alert-rules/"+rule, h.actToken, nil)
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("delete: status = %d, want %d", resp.StatusCode, want)
+		}
 	}
 }

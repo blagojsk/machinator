@@ -4,7 +4,7 @@
 
 The agent runs on every monitored host — or is emulated by the hub itself in SSH mode — and is the only thing
 that touches `systemctl`, `journalctl` and the Docker socket. It collects one full snapshot per cycle, reports
-it to the hub, and executes the commands the hub queues, staying outbound-only the whole time: it connects out
+it to the hub, and reads the logs the hub asks for, staying outbound-only the whole time: it connects out
 to post reports, long-poll for commands, and open streams, and never accepts an inbound connection.
 
 ## Requirements
@@ -150,9 +150,6 @@ every process's `<procRoot>/<pid>/fd` symlinks.
 The agent SHALL send `POST /api/agent/report` with the `model.Report`. The hub's response SHALL carry any
 commands queued for that host since the agent's last contact.
 
-The report SHALL carry `engines`, one `EngineSample` per engine target the agent holds, and `engines_revision`, the
-revision of the configuration it holds, each omitted while the agent holds none — see the `engine-metrics` spec.
-
 #### Scenario: Commands were queued since the agent's last contact
 - **WHEN** the hub has commands queued for a host since that host's last contact
 - **THEN** the response to that host's `POST /api/agent/report` carries them
@@ -171,73 +168,11 @@ time, in arrival order, through the same collectors used for reporting.
 
 Every command SHALL post exactly one `model.CommandResult` to `POST /api/agent/results`, a failure included. A
 target that fails `model.ValidName` SHALL be refused with a result whose `ok` is `false` before anything runs.
-`docker_prune`'s Target is not a unit or container name: it is `all`, or the requested kinds — `images`,
-`containers`, `volumes`, `build-cache` — joined with `:` so it still passes `model.ValidName`, which a comma
-would not. The result of `configure_tunnel` for a Cloudflare connector SHALL carry `stack_revision`, 2 when this
-agent started the connector from an env-file, and an agent that does not know the field leaves it out, which the hub
-reads as 1.
 
 #### Scenario: A command's target fails validation
 - **WHEN** a queued command's target fails `model.ValidName`
 - **THEN** the agent refuses it with a result whose `ok` is `false`
 - **AND** nothing runs on the host for that command
-
-### Requirement: The agent executes a fixed vocabulary of command kinds
-
-The agent SHALL support exactly the following command kinds and SHALL run exactly what each names:
-
-| Kind | What runs |
-|---|---|
-| `restart_unit` | `systemctl restart <unit>` |
-| `start_unit` | `systemctl start <unit>` |
-| `stop_unit` | `systemctl stop <unit>`, which does not disable the unit: an enabled one comes back at the next boot |
-| `enable_unit` | `systemctl enable <unit>`, which does not start it now |
-| `disable_unit` | `systemctl disable <unit>`, which does not stop a unit that is running |
-| `unit_logs` | `journalctl -u <unit> [--since <value>] -n <lines> --no-pager -o short-iso`, then `match` filters in Go |
-| `restart_container` | `POST /containers/<id-or-name>/restart` |
-| `start_container` | `POST /containers/<id-or-name>/start`; Docker's 304, the container already running, is success |
-| `stop_container` | `POST /containers/<id-or-name>/stop?t=10`; Docker's 304, the container already stopped, is success |
-| `start_stack` | `POST /containers/<id>/start` for every container whose `com.docker.compose.project` label equals the Target, selected in Go, at most 4 at a time under a 20-second deadline; a project with none answers `no containers in stack <project>` — see the `compose-stacks` spec |
-| `stop_stack` | `POST /containers/<id>/stop?t=10` for each of them the same way, removing nothing, and refused whole with `refused: the agent's own stack` when one of them may be the agent's own container |
-| `restart_stack` | `POST /containers/<id>/restart?t=10` for each of them the same way, refused whole like `stop_stack` |
-| `container_logs` | `GET /containers/<id-or-name>/logs?stdout=1&stderr=1&tail=<lines>[&since=<unix-seconds>]`, de-multiplexed, then `match` filters in Go |
-| `deploy_application` | `git clone`/`fetch`, a `.env` at 0600, then `docker compose pull` and `up -d --remove-orphans` — see the `deploys` spec |
-| `rollback_application` | the same, over `machinator.rollback.yml` pinning each service to a recorded digest, and no pull |
-| `build_application` | clones, builds and `docker push`es the image to the application's registry on a dedicated build host, brings nothing up, and answers with the commit and the pushed digest — see the `build-packs` spec |
-| `configure_proxy` | the host's whole route set rendered to a Caddyfile, and one `machinator-proxy` container run or reloaded — see the `proxy` spec |
-| `configure_engines` | the host's whole engine configuration, sent by the hub with a `revision`, held in memory only and never written to disk, from which the PostgreSQL and nginx collectors read — see the `engine-metrics` spec |
-| `configure_tunnel` | one connection held open outwards so a host with no public address is still reached: a `cloudflared` container, or an SSH reverse tunnel this process holds to a relay — see the `tunnels` spec |
-| `configure_relay` | the whole `authorized_keys` of the `machinator-relay` user on a host that relays for others, written from the keys the hub sent |
-| `backup_database` | a `docker exec` dump per engine, gzip-compressed and PUT to S3-compatible storage — see the `databases` spec |
-| `restore_database` | the same in reverse, into a scratch container of the same engine first and the real one only if `verify` is `false` |
-| `save_database` | has a managed Redis server write its snapshot to its volume with `SAVE` and answers that it did, through `docker exec` with the password in an `--env-file`; the hub sends it before it re-applies a database — see the `secrets-off-argv` spec |
-| `remove_database` | takes one managed database off the host through `internal/deploy`: its container `machinator-db-<id>`, volume and directory, the compose project brought down with `down --volumes --remove-orphans` only when the directory's compose file declares that container name, then `docker rm --force --volumes` and `docker volume rm --force` by name; the Target is the container's name and nothing else travels with it, and success is judged by what is left on the host — see the `databases` spec |
-| `remove_application` | `docker compose -p <project> down --volumes --remove-orphans` for one preview's stack, the project name computed by the agent from the checked values in the command's `Deploy` spec, then the application's checkout, generated directory, key file and static Dockerfile deleted from paths built from those values under the deploy root; the hub sends it for a preview alone — see the `preview-deployments` spec |
-| `docker_prune` | one or more of `POST /images/prune?filters={"dangling":{"false":true}}` (every unused image, not only dangling ones), `POST /containers/prune`, `POST /volumes/prune` (unused volumes only — no `all` filter, the older, safer form every API version answers the same way), `POST /build/prune`, in that order for a Target of `all`; result output is the bytes reclaimed per kind, one kind's failure never stopping the rest |
-| `self_update` | `GET /api/agent/release/{version}/{arch}` from the hub, verified, swapped in for the running binary, then the agent exits |
-| `run_application_task` | `docker compose -p <project> -f <compose file> [-f the settings override] exec -T <service> <argv…>` in the deploy's own checkout, the argv taken from the task the hub sends — see the `scheduled-tasks` spec |
-| `stream_unit_logs` | the same `journalctl` line with `-f`, each line written to the command's stream as it arrives |
-| `stream_container_logs` | the same Docker logs call with `follow=1`, de-multiplexed and written to the command's stream as it arrives |
-| `open_terminal` | `script -qfc /bin/sh /dev/null` for a pty on the host, or a Docker exec with a TTY inside a container, its output written to the command's stream and its input read from the request described below — see the `web-terminal` spec |
-
-#### Scenario: docker_prune runs with a Target of all and one kind fails
-- **WHEN** `docker_prune` runs with a Target of `all` and the images prune fails
-- **THEN** the containers, volumes and build-cache prunes still run in order
-- **AND** the result reports the bytes reclaimed per kind
-
-#### Scenario: build_application runs on a dedicated build host
-- **WHEN** a `build_application` command runs on a host named as an application's build host
-- **THEN** that host clones, builds and pushes the image to the application's registry
-- **AND** the result carries the commit and the pushed digest, and nothing is brought up on that host
-
-#### Scenario: A unit is stopped but not disabled
-- **WHEN** `stop_unit` stops a unit that is enabled and the host later reboots
-- **THEN** the unit starts again, because `stop_unit` runs `systemctl stop` alone
-- **AND** keeping it down at the next boot takes `disable_unit` as well
-
-#### Scenario: A container lifecycle verb finds the container already in the state asked for
-- **WHEN** `start_container` or `stop_container` runs and Docker answers 304 rather than 204
-- **THEN** the result's `ok` is `true`, since a verb that had nothing to change is not a failure
 
 ### Requirement: Log commands filter in Go and never pass caller-supplied text to a shell or to journalctl's own filter
 
@@ -273,118 +208,28 @@ never come. A `lines` above 5000 SHALL be capped as ever.
 A command whose output arrives over time rather than at the end SHALL write it to a stream, and the agent SHALL
 stay outbound-only to do it: it SHALL open `POST /api/agent/streams/{id}` with its host token and a chunked
 request body, and write each line into that body as it arrives. `Command.StreamID` SHALL name the stream; the
-two `stream_*` kinds SHALL always carry one, and the two deploy kinds SHALL carry one whenever the hub wants
-the build log live. The stream SHALL end from either end — the agent closing the body when the follow is over,
-or the hub answering the request with `Connection: close` so the agent's next write fails and the tail
-producing it stops. A follow with nothing to say SHALL write nothing every 5 seconds, which the hub answers
-exactly as it answers a line. Either way the command SHALL post the one result it owes: how many bytes it sent,
-and what ended it.
+two `stream_*` kinds SHALL always carry one. The stream SHALL end from either end — the agent closing the body
+when the follow is over, or the hub answering the request with `Connection: close` so the agent's next write
+fails and the tail producing it stops. A follow with nothing to say SHALL write nothing every 5 seconds, which
+the hub answers exactly as it answers a line. Either way the command SHALL post the one result it owes: how many
+bytes it sent, and what ended it.
 
 #### Scenario: A quiet unit's tail outlives nothing
 - **WHEN** a followed unit produces no output for an extended period
 - **THEN** the agent writes nothing every 5 seconds rather than closing the stream
 - **AND** the hub answers that heartbeat exactly as it answers a line
 
-### Requirement: A terminal is a stream with a way back
-
-`open_terminal` SHALL write what the shell prints into a stream exactly as a tail does, and SHALL take what is
-typed into it from a second request the agent opens: `GET /api/agent/terminals/{id}/input`, where `id` is
-`Command.Terminal.InputID`. The hub SHALL answer that request and then write each keystroke into the response
-body as it is typed, flushing every one; the agent SHALL copy that body into the shell's standard input. Both
-directions SHALL therefore be requests the agent made — a shell on a host still needs no inbound port — and
-both SHALL end the same way: the hub ends the response with `Connection: close`, which closes the shell's own
-standard input and ends the stream, which the agent notices through a failed write.
-
-The pty SHALL come from util-linux's `script`, and the program it runs SHALL be the constant `/bin/sh`: the
-kind carries no argv, and `script`'s own `-c` argument is that constant and never anything a request supplied.
-A container's shell SHALL be a Docker exec with `Tty` true through `internal/collect`, over the socket like
-everything else Docker is asked — the one call that writes its request to the connection the dial seam opens and
-reads the response off it, because a hijacked exec stream stops being a request the moment the daemon answers it.
-`open_terminal`'s Target is the constant `terminal`, for the reason `configure_proxy`'s is.
-
-#### Scenario: A host cannot open a terminal
-- **WHEN** an agent's host has no `script` installed, or no Docker for a container terminal
-- **THEN** the agent answers with a result saying it cannot open one
-
-#### Scenario: An SSH host is asked for a terminal
-- **WHEN** a terminal is requested for a host reached over SSH
-- **THEN** the hub refuses the terminal before anything is queued, since an SSH host has no agent to ask at all
-
 ### Requirement: A streaming command runs beside the queue, not in it, and a host caps concurrent streams
 
-Everything that acts SHALL still run one at a time in arrival order; a tail SHALL NOT, because it lasts for as
-long as somebody is watching, and holding the queue for that would stop every restart on the host until the
-last browser tab closed. This is safe because a tail changes nothing on the host. A host SHALL carry at most 4
+Every other command SHALL run one at a time in arrival order; a tail SHALL NOT, because it lasts for as
+long as somebody is watching, and holding the queue for that would keep every other log read on the host waiting
+until the last browser tab closed. A host SHALL carry at most 4
 streaming commands at once — an agent and an SSH connection alike — and SHALL refuse the fifth with a result
 saying so, rather than leaving a caller watching a stream nothing will ever write to.
 
 #### Scenario: A fifth stream is requested on a host already streaming four
 - **WHEN** a host already has 4 streaming commands running
 - **THEN** the agent refuses a fifth streaming command with a result saying so
-
-### Requirement: Long-running command kinds are bounded by longer timeouts than the default
-
-The agent SHALL bound every command it runs itself, 25 seconds for an ordinary kind and longer where the work is
-minutes rather than seconds. These are the agent's own bounds and this is the one place they are stated; how long
-the hub waits for a result is a separate, longer number per kind, stated once in the `hub` spec. Each bound here
-SHALL stay under the hub's wait on the same kind, so the agent is the one that gives up and the hub is still
-waiting to record why it did.
-
-The three deploy kinds, `remove_database`, `remove_application` and the backup kinds SHALL be bounded at 15 minutes
-rather than the 25 seconds every other kind gets: a clone, an image pull, a database dump and a `compose down` that
-waits out a stop grace period are minutes of work, and they are the only kinds the hub is deliberately not
-waiting on within the ordinary bound. The deploy kinds and `remove_application` SHALL carry `Command.Deploy`
-and the backup kinds `Command.Backup`, which no other kind reads; a deploy's result SHALL carry `commit` and
-`image_set`, and a backup's `size_bytes`, which no other kind sets.
-
-`configure_proxy` SHALL be bounded at 5 minutes for the same reason — the first one on a host pulls the Caddy
-image — and SHALL carry `Command.Proxy`, which no other kind reads, and SHALL answer with `config_hash`, which
-no other kind sets. Its `target` is the constant `proxy`: the kind acts on the host itself rather than on a
-unit or a container, and every kind has a target that must pass `model.ValidName`.
-
-`run_application_task` SHALL get four minutes for the same reason at a smaller scale — a migration or a nightly
-job is not a `systemctl` call — and SHALL carry `Command.Task`, which no other kind reads; its Target is a task
-id rather than a unit or container name, and it is the one kind whose argv the agent did not choose.
-
-`configure_tunnel` SHALL be bounded at 5 minutes for `configure_proxy`'s own reason — the first one on a host
-pulls a connector image — and SHALL carry `Command.Tunnel`. `configure_relay` writes one file and SHALL get the
-ordinary bound, and SHALL carry `Command.Relay`. Their targets are the constants `tunnel` and `relay`, which act
-on the host itself exactly as `proxy` does.
-
-#### Scenario: A deploy takes several minutes
-- **WHEN** a `deploy_application` command is still running after the 25 seconds an ordinary command gets
-- **THEN** the agent keeps running it, since the deploy kinds are bounded at 15 minutes rather than 25 seconds
-- **AND** the hub is still waiting, since its own bound on a deploy is longer again
-
-#### Scenario: An ordinary command outlasts the agent's own bound
-- **WHEN** a `restart_unit` command has run for 25 seconds without finishing
-- **THEN** the agent gives up and returns a result saying so
-- **AND** the hub, which waits longer than that, records the result rather than timing out on its own
-
-### Requirement: Self-update downloads, verifies and swaps in its own binary, then confirms itself after restart
-
-`self_update`'s target SHALL be a version matching `v?\d+\.\d+\.\d+` (`model.ValidVersion`), not a unit or
-container name. The agent SHALL download its own architecture's binary from the hub, SHALL verify it against
-the SHA-256 the hub sends in the `X-Machinator-Sha256` response header, SHALL write it to `machinator.new`
-beside the running binary (its own path, from `os.Executable()`), SHALL rename the current binary to
-`machinator.prev`, SHALL rename the new one into place, and SHALL write a marker file `update.pending` (in the
-same directory) naming the version it moved on from. It SHALL then post its result and exit 0, so systemd's
-`Restart=always` brings it back up running the new binary.
-
-On a start that finds the marker, the agent SHALL have two minutes to report successfully once; if it does, the
-marker is removed, and the new `HostInfo.AgentVersion` on that report is what turns into `agent_updated` on the
-hub (see the `hub` spec). If it does not, the agent SHALL restore `machinator.prev`, remove the marker, and
-exit — restarted again by systemd, this time into the binary that was running before the update.
-
-#### Scenario: The updated binary reports successfully within two minutes
-- **WHEN** the agent restarts after a self-update and reports successfully within two minutes
-- **THEN** the `update.pending` marker is removed
-- **AND** the hub's next report shows the new `HostInfo.AgentVersion`
-
-#### Scenario: The updated binary fails to report within two minutes
-- **WHEN** the agent restarts after a self-update and does not report successfully within two minutes
-- **THEN** the agent restores `machinator.prev`, removes the marker, and exits
-- **AND** systemd restarts it again into the binary that was running before the update
 
 ### Requirement: The agent runs with least privilege and a narrow writable set
 
@@ -497,14 +342,12 @@ open unit alerts as they are.
 The agent SHALL answer every command kind other than `unit_logs`, `container_logs`, `stream_unit_logs` and
 `stream_container_logs` with exactly one result whose error is `refused: this agent is monitor-only`, and SHALL run
 nothing for it. The refusal SHALL apply on the queued path and on the streaming path alike, and in SSH mode, where the
-hub runs the agent's own code. No setting SHALL change it: `MACHINATOR_AGENT_MONITOR_ONLY` and
-`MACHINATOR_AGENT_ACT_UNITS` are accepted and ignored (see the `configuration` spec). The error text SHALL NOT change,
-since a hub of an earlier release reads it to tell this refusal from a failure. The sections of this spec that say how
-another kind runs describe code that no command reaches any more.
+hub runs the agent's own code. A kind the agent has never heard of SHALL get the same answer. No setting SHALL change
+it: what earlier releases read for acting is accepted and ignored (see the `configuration` spec). The error text SHALL
+NOT change, since a hub of an earlier release reads it to tell this refusal from a failure.
 
 When it starts, the agent SHALL reopen no relay tunnel an earlier release left recorded. It SHALL still confirm or undo
-an update that an earlier release carried out, as "Self-update downloads, verifies and swaps in its own binary, then
-confirms itself after restart" says for a start that finds the marker.
+an update that an earlier release carried out, as "An update an earlier release began is confirmed or undone" says.
 
 #### Scenario: A restart reaches a monitor-only agent
 - **WHEN** an agent receives `restart_unit`, whatever its settings
@@ -909,3 +752,48 @@ start limit, since a unit that is restarted for ever never becomes `failed` and 
 #### Scenario: Another user on the host
 - **WHEN** a user that is neither root nor in the agent's group opens `/run/machinator-docker-proxy.sock`
 - **THEN** the connection is refused by the socket's mode
+
+### Requirement: Each log kind runs exactly what it names
+
+The agent SHALL run four command kinds and SHALL run exactly what each names:
+
+| Kind | What runs |
+|---|---|
+| `unit_logs` | `journalctl -u <unit> [--since <value>] -n <lines> --no-pager -o short-iso`, then `match` filters in Go |
+| `container_logs` | `GET /containers/<id-or-name>/logs?stdout=1&stderr=1&tail=<lines>[&since=<unix-seconds>]`, de-multiplexed, then `match` filters in Go |
+| `stream_unit_logs` | the same `journalctl` line with `-f`, each line written to the command's stream as it arrives |
+| `stream_container_logs` | the same Docker logs call with `follow=1`, de-multiplexed and written to the command's stream as it arrives |
+
+#### Scenario: A unit's log is read
+- **WHEN** the agent receives `unit_logs` for `nginx.service` with 100 lines
+- **THEN** it runs `journalctl -u nginx.service -n 100 --no-pager -o short-iso` and posts its output as the one result
+
+### Requirement: A log read is bounded at 25 seconds and a follow at an hour
+
+The agent SHALL bound `unit_logs` and `container_logs` at 25 seconds and the two `stream_*` kinds at one hour, and
+SHALL answer a log read that runs out of time with a result whose `ok` is `false`. The hour is a backstop: a follow
+ends when the hub ends its stream, and the bound is for a hub that went away without saying so. How long the hub waits
+for a result is stated in the `hub` spec.
+
+#### Scenario: A log read does not finish
+- **WHEN** a `unit_logs` command has run for 25 seconds without finishing
+- **THEN** the agent gives up and posts a result whose `ok` is `false`
+
+### Requirement: An update an earlier release began is confirmed or undone
+
+An earlier release that its hub updated to this one left the binary it replaced as `machinator.prev` beside the running
+binary, and a marker file `update.pending` in the same directory naming the version it moved on from. On a start that
+finds the marker, the agent SHALL have two minutes to report successfully once; if it does, the marker is removed, and
+the new `HostInfo.AgentVersion` on that report is what turns into `agent_updated` on the hub (see the `hub` spec). If it
+does not, the agent SHALL restore `machinator.prev`, remove the marker, and exit — restarted again by systemd, this
+time into the binary that was running before the update.
+
+#### Scenario: The updated binary reports successfully within two minutes
+- **WHEN** the agent starts with the marker beside it and reports successfully within two minutes
+- **THEN** the `update.pending` marker is removed
+- **AND** that report shows the new `HostInfo.AgentVersion`
+
+#### Scenario: The updated binary fails to report within two minutes
+- **WHEN** the agent starts with the marker beside it and does not report successfully within two minutes
+- **THEN** the agent restores `machinator.prev`, removes the marker, and exits
+- **AND** systemd restarts it again into the binary that was running before the update

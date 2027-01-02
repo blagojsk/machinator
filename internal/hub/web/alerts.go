@@ -61,7 +61,7 @@ func (s *server) renderAlerts(w http.ResponseWriter, r *http.Request, status int
 		})
 	}
 	s.renderStatus(w, status, "alerts", alertsPage{
-		page: s.newPage(ctx, "alerts", viewer), Alerts: rows, CanOperate: canOperate(viewer.Role), Error: problem,
+		page: s.newPage("alerts", viewer), Alerts: rows, CanOperate: canOperate(viewer.Role), Error: problem,
 	})
 }
 

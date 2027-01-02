@@ -53,15 +53,14 @@ lists a host's containers, exactly as before this existed.
 
 ### Requirement: Machinator's own applications and managed databases are excluded rather than shown twice
 
-A container whose compose project label carries an application id this organization actually deployed there,
-or a managed database id it actually runs there, SHALL be excluded from discovered applications rather than
+A container whose compose project label ends with `-` and the 8-hex id of an application or of a managed database that
+an earlier release of this organization put on that host SHALL be excluded from discovered applications rather than
 shown twice, since it is machinator's own and not a discovery. `Service.DiscoveredApplications` SHALL read the
-exclusion set from the applications actually deployed on the host and the databases actually running there — see the
-`deploys` spec for where the first id lands in the project name, and the `databases` spec for the second.
+exclusion set from the stored applications that name the host and the stored databases on it.
 
 #### Scenario: A container's compose project name is an application this organization deployed
-- **WHEN** a container's `com.docker.compose.project` value is an application id this organization actually
-  deployed on that host
+- **WHEN** a container's `com.docker.compose.project` value ends with the id of an application that an
+  earlier release deployed on that host
 - **THEN** the container is excluded from discovered applications rather than shown as a discovery
 
 ### Requirement: Discovered applications are grouped and returned deterministically
@@ -91,8 +90,8 @@ to keys under 256 bytes and at most 64 of them — see the `agent` spec. The sto
 
 Discovered applications SHALL be surfaced as `GET /api/hosts/{host}/discovered`, as `get_host`'s own
 `discovered_applications`, through the read-only `list_discovered_applications` tool, and on the host page's one
-"Applications" table, beside the applications machinator deployed there. The fleet overview's own host rows SHALL
-carry `discovered`, a plain count of the same applications; one derivation answers all of them.
+"Applications" table, beside the applications an earlier release deployed there. The fleet overview's own host
+rows SHALL carry `discovered`, a plain count of the same applications; one derivation answers all of them.
 
 Each discovered application SHALL carry `health`, derived from its own containers, or its unit, with no bound check —
 see the `application-health` spec — and one whose `Source` is `compose` SHALL also carry `state`, the `running`,
@@ -120,8 +119,7 @@ be one.
 No unit SHALL be one because of its name alone: a backup and a certificate renewal are services too, and nothing in a
 unit says which is an application. The setting is the hub's, holds for every host and changes nothing about what an
 agent reports, so a unit an agent's own `--units` leaves out is not discovered. The unit SHALL still be listed among
-the host's units, and naming it an application SHALL give nobody a right to act on it or to read its journal that they
-did not have.
+the host's units, and naming it an application SHALL give nobody a right to read its journal that they did not have.
 
 #### Scenario: A service matches
 

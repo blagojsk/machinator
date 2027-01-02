@@ -83,7 +83,7 @@ None.
 
 - `organizations`: a person changes their own password; a pending sign-in ends with its password; the
   per-user attempt limit covers a sixth route.
-- `dashboard`: the Security page gains the write; it is the fifth write with no API or MCP equivalent.
+- `dashboard`: the Security page gains the write; it is the third write with no API or MCP equivalent.
 - `mcp`: no tool and no API route changes or resets a password, on purpose.
 - `cli`: `machinator user reset-password` (decision 2).
 
@@ -91,9 +91,9 @@ None.
 
 Batch 4 (`batch/platform`) merged. `dashboard-redesign`, planned beside this, may move or restyle
 `security.html`: whichever lands second adapts the form's markup; the route, the fields and the sentences here
-do not change. Both also MODIFY the `dashboard` requirement "Runbook approval, a terminal and a second-factor
-reset have no equivalent anywhere else", each adding a different fifth write (a password here, adding a host
-there): the second to archive restates it as six writes carrying both scenarios (`tasks.md` 8.2 and 8.3).
+do not change. Both also MODIFY the `dashboard` requirement "An invitation and a second-factor reset have no
+equivalent anywhere else", each adding a different third write (a password here, adding a host there): the second to
+archive restates it as four writes carrying both scenarios (`tasks.md` 8.3).
 
 ## Impact
 

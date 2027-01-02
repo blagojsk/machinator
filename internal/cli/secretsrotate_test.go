@@ -19,16 +19,13 @@ func TestSecretsRotateWrapped(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("a wrapped hub rotates from the command and records it as cli", func(t *testing.T) {
-		dsn, path := wrappedDatabase(t)
-		if code, _, stderr := runCLI(t, "var", "set", "A=sealed", "--secrets-key-file", path,
-			"--database-url", dsn); code != exitOK {
-			t.Fatalf("var set: %s", stderr)
-		}
+		dsn, path := wrappedEarlier(t)
 		code, stdout, stderr := runCLI(t, "secrets", "rotate", "--secrets-key-file", path, "--database-url", dsn)
 		if code != exitOK {
 			t.Fatalf("secrets rotate exit %d: %s", code, stderr)
 		}
-		for _, want := range []string{"started data key generation 2", "VARIABLES", "HOOK_SECRETS", "second factors",
+		for _, want := range []string{"started data key generation 2", earlierRotated,
+			"VARIABLES", "HOOK_SECRETS", "second factors",
 			"the previous key is retired 24 hours after the last row moved"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("stdout lacks %q:\n%s", want, stdout)
@@ -51,10 +48,6 @@ func TestSecretsRotateWrapped(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("no action event from cli naming generation 2: %+v", events)
-		}
-		if code, out, stderr := runCLI(t, "var", "list", "--secrets-key-file", path, "--database-url", dsn); code != exitOK ||
-			!strings.Contains(out, "A") {
-			t.Errorf("var list after the rotation: %d %s %s", code, out, stderr)
 		}
 	})
 
@@ -100,15 +93,12 @@ func TestSecretsRotateWrapped(t *testing.T) {
 	})
 
 	t.Run("a direct hub rotates with its key in a file", func(t *testing.T) {
-		dsn := storetest.DSN(t)
-		path := keyFile(t, randomKey(t), 0o600)
-		if code, _, stderr := runCLI(t, "var", "set", "A=b", "--secrets-key-file", path, "--database-url", dsn); code != exitOK {
-			t.Fatalf("var set: %s", stderr)
-		}
+		dsn := earlierDSN(t)
+		path := keyFile(t, storetest.EarlierSecretsKey, 0o600)
 		next := randomKey(t)
 		code, stdout, stderr := runCLI(t, "secrets", "rotate", "--secrets-key-file", path, "--new-key", next,
 			"--database-url", dsn)
-		if code != exitOK || !strings.Contains(stdout, "re-encrypted 1 variables") {
+		if code != exitOK || !strings.Contains(stdout, earlierRotated) {
 			t.Fatalf("direct rotate: %d %s %s", code, stdout, stderr)
 		}
 		if strings.Contains(stdout+stderr, next) {

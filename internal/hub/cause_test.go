@@ -16,7 +16,6 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub/alert"
 	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/tunnel"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -36,25 +35,13 @@ func TestStoredText(t *testing.T) {
 		want string // "" means err's own text, and nothing logged
 	}{
 		{"a refusal", model.Refused(errors.New("name a host")), ""},
-		{"an outage", &tunnel.Error{Provider: "cloudflare", Status: 503, Message: "down"}, ""},
 		{"not found", fmt.Errorf("host %q: %w", "web", store.ErrNotFound), ""},
-		{"no hosts in the store", store.ErrNoHosts, ""},
 		{"unreachable", fmt.Errorf("%w: web is not reporting", ErrHostUnreachable), ""},
 		{"timeout", ErrCommandTimeout, ""},
-		{"no hosts", ErrNoHosts, ""},
-		{"nothing to roll back to", ErrNothingToRollBackTo, ""},
-		{"no online host", ErrNoOnlineHost, ""},
 		{"forbidden", ErrForbidden, ""},
 		{"disabled", ErrOrganizationDisabled, ""},
-		{"restore in flight", ErrRestoreInFlight, ""},
-		{"database removing", ErrDatabaseRemoving, ""},
-		{"database creating", ErrDatabaseCreating, ""},
-		{"stack re-applying", ErrStackReapplying, ""},
-		{"a refused app key", model.Refused(fmt.Errorf("%w: the private key is not PEM", ErrGitHubApp)), ""},
 		{"no key", store.ErrNoSecretsKey, "no secrets key configured"},
 		{"decrypt", fmt.Errorf("%w: %v", store.ErrDecrypt, errDial), "could not decrypt a stored value"},
-		{"github", fmt.Errorf("%w: %w", ErrGitHubApp, errDial),
-			"github app: github could not be reached or its answer could not be read"},
 		{"anything else", fmt.Errorf("store: read: %w", errDial), fixed},
 	}
 	for _, tc := range tests {

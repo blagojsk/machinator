@@ -74,7 +74,7 @@ the bare array of samples, and the tier it was read from MUST be stated in the r
   from, for example "24 samples, tier 5m"
 
 ### Requirement: The tool table is MCP's contract
-The catalogue SHALL hold exactly 155 tools, and every one of them, its scope and its input SHALL be exactly as
+The catalogue SHALL hold exactly 62 tools, and every one of them, its scope and its input SHALL be exactly as
 follows:
 
 | Tool | Scope | Input |
@@ -90,29 +90,12 @@ follows:
 | `list_listeners` | read | `host` |
 | `list_units` | read | `host`, `state` (optional) |
 | `unit_logs` | read | `host`, `unit`, `lines` (default 100), `since` (optional), `match` (optional) |
-| `restart_unit` | act | `host`, `unit` |
-| `start_unit` | act | `host`, `unit` |
-| `stop_unit` | act | `host`, `unit` |
-| `enable_unit` | act | `host`, `unit` |
-| `disable_unit` | act | `host`, `unit` |
 | `list_containers` | read | `host`, `state` (optional) |
 | `list_discovered_applications` | read | `host` |
 | `container_metrics` | read | `host`, `container`, `since` (default `1h`), `step_seconds` (default 60) |
 | `container_logs` | read | `host`, `container`, `lines` (default 100), `since` (optional), `match` (optional); the container's project must be reachable, a container with no project needs every project |
-| `restart_container` | act | `host`, `container` |
-| `start_container` | act | `host`, `container` |
-| `stop_container` | act | `host`, `container` |
 | `list_stacks` | read | `host`; the host's compose stacks, `[]` when it has none |
 | `get_stack` | read | `host`, `stack` (the compose project name) |
-| `start_stack` | act | `host`, `stack` |
-| `stop_stack` | act | `host`, `stack`; removes nothing, but a cleanup schedule's prune takes a stopped stack's containers |
-| `restart_stack` | act | `host`, `stack` |
-| `list_engines` | read | `host` (optional); each engine target with its latest sample, never a URL |
-| `engine_metrics` | read | `host`, `engine`, `since` (default `1h`), `step_seconds` (default 60) |
-| `set_engine` | act | `host`, `kind`, `name`, and for `postgresql` exactly one of `database` and `url`, for `nginx` no `database` and an optional `url`; an upsert by name |
-| `remove_engine` | act | `host`, `engine` |
-| `update_agent` | act | `host`, `version` |
-| `get_proxy` | read | `host`; whether the hub drives a proxy there, its ACME email, and the routes it is serving |
 | `list_events` | read | `host` (optional), `kind` (optional), `since` (default `24h`), `limit` (default 100) |
 | `export_events` | read | `since` (optional; no lower bound when omitted), `cursor` (optional; the previous page's `next_cursor`, wins over `since`), `format` (`jsonl` or `csv`, default `jsonl`), `limit` (default 1000, at most 5000); one page of the organization's event log, oldest first — see "export_events answers one bounded page" |
 | `list_checks` | read | — |
@@ -130,37 +113,18 @@ follows:
 | `create_status_page` | act | `slug`, `title`, `description` (optional), `checks` (optional; check ids in the order the page shows them), `enabled` (optional; default true) |
 | `update_status_page` | act | `id`, `slug`, `title`, `description` (optional), `checks` (optional), `enabled` (optional; default true); replaces it whole |
 | `delete_status_page` | act | `id` |
-| `list_cleanup` | read | `host` |
-| `create_cleanup_schedule` | act | `host`, `kinds` (any of `images`, `containers`, `volumes`, `build-cache`), `every_hours`, `when_disk_over` (optional), `enabled` (optional) |
-| `delete_cleanup_schedule` | act | `host`, `id` |
-| `run_cleanup` | act | `host`, `kinds` (`["all"]`, or any of `images`, `containers`, `volumes`, `build-cache`) |
 | `list_projects` | read | —; each project with its environments and tags |
 | `get_project` | read | `project` |
-| `create_project` | act | `name`, `description` (optional); needs a reach of every project |
-| `update_project` | act | `project`, `name`, `description` (optional) |
 | `delete_project` | act | `project`; its environments, applications, tags and variables go with it |
 | `list_project_members` | read | `project` (optional); the grants of one project or of all, each with its member's email and role |
 | `grant_project_access` | act | `project`, `user` (an email or a user id), `role` (`admin`, `operator` or `viewer`); needs a reach of every project |
 | `revoke_project_access` | act | `project`, `user`; needs a reach of every project |
 | `list_environments` | read | `project` |
 | `get_environment` | read | `project`, `environment` |
-| `create_environment` | act | `project`, `name` |
-| `update_environment` | act | `project`, `environment`, `name` |
 | `delete_environment` | act | `project`, `environment` |
 | `list_applications` | read | `project` (optional), `environment` (optional), `host` (optional) |
 | `get_application` | read | `project`, `environment`, `application` |
-| `create_application` | act | `project`, `environment`, `name`, `kind`, and, all optional, `source_ref`, `source_url`, `source_path`, `source_id`, `base_dir`, `watch_paths`, `dockerfile`, `context`, `build_dir`, `builder`, `registry`, `build_host`, `hosts` |
-| `update_application` | act | `project`, `environment`, `application`, and `create_application`'s own fields; replaces it whole |
 | `delete_application` | act | `project`, `environment`, `application` |
-| `get_application_settings` | read | `project`, `environment`, `application` |
-| `set_application_settings` | act | `project`, `environment`, `application`, `settings`; replaces them whole |
-| `list_application_tasks` | read | `project`, `environment`, `application`; every task's argv included |
-| `run_application_task` | act | `project`, `environment`, `application`, `task` (id or name) |
-| `list_variables` | read | `scope` (optional), `id` (optional); every secret's value `<secret>` |
-| `set_variable` | act | `scope`, `id` (optional), `name`, `value`, `secret` (optional), `build_time` (optional) |
-| `delete_variable` | act | `id` |
-| `import_variables` | act | `scope`, `id` (optional), `content` (the `.env` file itself), `secret` (optional), `build_time` (optional) |
-| `resolved_variables` | act | `project`, `environment`, `application`; the four scopes merged, every secret's value redacted |
 | `list_tags` | read | `tag` (optional), `kind` (optional), `target` (optional) |
 | `set_tag` | act | `kind`, `id`, `tag`; the same answer whether or not it was already there |
 | `remove_tag` | act | `kind`, `id`, `tag` |
@@ -172,63 +136,6 @@ follows:
 | `get_alert_rule` | read | `id` |
 | `create_alert_rule` | act | `name`, `host` (optional), `metric`, `op`, `threshold`, `for_seconds` (default 0), `severity` |
 | `delete_alert_rule` | act | `id` |
-| `list_git_sources` | read | — |
-| `get_git_source` | read | `source` (id or name); the public key and never the private material |
-| `create_git_source` | act | `name`, `kind`, and for `github_app` `app_id`, `installation_id`, `private_key`, `webhook_secret` |
-| `delete_git_source` | act | `source` (id or name); refused while an application still clones with it |
-| `list_registries` | read | —; the server and the username, never the password |
-| `create_registry` | act | `name`, `server`, `username`, `password` |
-| `delete_registry` | act | `registry` (id or name); refused while an application still reaches an image with it |
-| `deploy_application` | act | `project`, `environment`, `application`, `ref` (optional) |
-| `rollback_application` | act | `project`, `environment`, `application`, `to` (optional) |
-| `list_deployments` | read | `project`, `environment`, `application`, `limit` (default 100) |
-| `get_deployment` | read | `deployment`; the build log included |
-| `list_domains` | read | `project`, `environment`, `application`; each row carries `instant` |
-| `set_domain` | act | `project`, `environment`, `application`, `domain`, `host`, `service` (optional), `port` (optional for a redirect), `primary` (optional), `redirect_to` (optional), `tls` (optional, default true) |
-| `remove_domain` | act | `project`, `environment`, `application`, `domain` (id or the domain itself) |
-| `enable_proxy` | act | `host`, `enabled` (optional, default true), `email` (optional), `wildcard` (optional: sets or clears the host's wildcard domain; omit to leave it as it is) |
-| `list_tunnels` | read | —; the organization's tunnel credentials and every host attached to one, never a token or a key |
-| `create_tunnel_credential` | act | `provider`, `name`, `account_id`, `zone_id`, `token`; a relay's key is generated by attaching it instead |
-| `delete_tunnel_credential` | act | `credential` (id or name); a host still reached through it is detached |
-| `attach_tunnel` | act | `host`, and exactly one of `credential` (a cloudflare credential) and `relay` (another host) |
-| `detach_tunnel` | act | `host` |
-| `list_databases` | read | `project` (optional), `environment` (optional) |
-| `get_database` | read | `project`, `environment`, `database`; `connection_url` always empty, and there is no `reveal` |
-| `create_database` | act | `project`, `environment`, `name`, `engine` (`postgresql`, `mysql`, `mariadb` or `redis`), `host`, `version` (optional), `public_port` (optional) |
-| `delete_database` | act | `project`, `environment`, `database`; the hub's record only — the container and the volume stay |
-| `destroy_database` | act | `project`, `environment`, `database`; removes the container and the volume from the host, then the record; cannot be undone, and backup objects in the bucket stay |
-| `list_backups` | read | `project`, `environment`, `database`, `limit` (default 100) |
-| `backup_database` | act | `project`, `environment`, `database`, `target` (optional) |
-| `get_backup_schedule` | read | `project`, `environment`, `database` |
-| `set_backup_schedule` | act | `project`, `environment`, `database`, `every_hours`, `keep`, `target`, `at_minute` (optional); a database has one, so this replaces it |
-| `delete_backup_schedule` | act | `project`, `environment`, `database` |
-| `verify_backup` | act | `backup` |
-| `restore_backup` | act | `backup` |
-| `list_storage_targets` | read | —; never a secret access key |
-| `create_storage_target` | act | `name`, `endpoint`, `bucket`, `access_key_id`, `secret_access_key`, `region` (optional), `path_style` (optional); the secret is written and never read back |
-| `delete_storage_target` | act | `target` (id or name); refused while a backup or a schedule still names it |
-| `list_cloud_credentials` | read | —; never a token |
-| `create_cloud_credential` | act | `provider`, `name`, `token` |
-| `delete_cloud_credential` | act | `credential` (id or name) |
-| `cloud_credential_options` | read | `credential` (id or name); the regions, sizes and images that credential's own provider will accept |
-| `list_cloud_servers` | read | —; deleted servers included |
-| `get_cloud_server` | read | `server` (id or name) |
-| `provision_server` | act | `credential`, `name`, `region`, `size`, `image`, `project` (optional), `environment` (optional; needs `project`) |
-| `reboot_server` | act | `server` (id or name) |
-| `delete_server` | act | `server` (id or name) |
-| `list_previews` | read | `project` (optional), `environment` (optional), `application` (optional); each filter needs the one before it |
-| `get_preview_settings` | read | `project`, `environment`, `application` |
-| `set_preview_settings` | act | `project`, `environment`, `application`, and, all optional, `enabled`, `host`, `max_count`, `max_age_days`, `cpus`, `memory`; an owner or an admin reaching every project |
-| `create_preview` | act | `project`, `environment`, `application`, and one of `pull_request` and `branch` with `label`; queues the deploy |
-| `remove_preview` | act | `preview` (id); a preview already removing is not an error |
-| `list_runbooks` | read | —; every runbook with its steps |
-| `get_runbook` | read | `runbook` (id or name) |
-| `update_runbook` | act | `runbook` (id or name), `name`, `description` (optional), `steps`; replaces it whole, and is refused while a run of it is outstanding |
-| `delete_runbook` | act | `runbook` (id or name); its runs go with it, and it is refused while one of them is outstanding |
-| `list_runbook_runs` | read | `runbook` (optional), `limit` (default 100); newest first |
-| `get_runbook_run` | read | `run`; each executed step's own output included |
-| `create_runbook` | act | `name`, `description` (optional), `steps` |
-| `start_runbook` | act | `runbook` (id or name); answers with a run, usually waiting for a person |
 | `list_alerts` | read | —; the open alerts, oldest first |
 | `close_alert` | act | `id`; refused while the alert's problem is still there |
 | `list_snoozes` | read | — |
@@ -238,23 +145,15 @@ follows:
 Each tool declares exactly one scope, `read` or `act`, in the table above, and calling it requires the token to
 hold that scope.
 
-The six lifecycle rows are the ones the change `unit-and-container-lifecycle` ships, which this change is
-written after; the three snooze rows moved here from the "Snooze tools" requirement, so that the number in the
-sentence above counts every tool the code registers.
-
-`get_cloud_server` is named for the `cloud` family it lists beside — `list_cloud_servers`,
-`list_cloud_credentials`, `cloud_credential_options` — and not for `delete_server`, which is already spelled
-that way and is a name, not a key, so it is not renamed here.
-
 #### Scenario: An act tool needs the act scope
-- **WHEN** a token without the `act` scope calls a tool the table marks `act`, such as `restart_unit` or
-  `deploy_application`
+- **WHEN** a token without the `act` scope calls a tool the table marks `act`, such as `create_check` or
+  `delete_project`
 - **THEN** the call is refused for lacking that scope
 
 #### Scenario: The scope a tool declares is the scope its route declares
 - **WHEN** a tool's scope in the table above is compared with the door of the route it mirrors in the `api`
   spec
-- **THEN** the two are the same, `resolved_variables` included, which is `act` because the route is
+- **THEN** the two are the same
 
 ### Requirement: get_organization answers with the organization's own state in both modes
 `get_organization` SHALL answer with the organization the token acts in: `id`, `name`, `plan_id`, `host_limit`,
@@ -266,132 +165,30 @@ of 0 (unlimited, because nothing enforces one there) and `"none"` for a subscrip
 - **WHEN** `get_organization` is called against a self-hosted hub
 - **THEN** it answers plan `free`, `host_limit` 0, and `subscription_status` `"none"`
 
-### Requirement: deploy_application and rollback_application answer with queued rows, not an outcome
-`deploy_application` and `rollback_application` SHALL answer with the queued rows and not with an outcome — the
-work takes minutes and no tool call waits on a host — so a model MUST read `get_deployment` to find out how it
-went.
-
-A call that carries a progress token SHALL be the one exception, and it changes nothing for a call that does
-not: the call SHALL then stay open for at most 10 minutes, send `notifications/progress` as the queued
-rows move, and answer with the rows as they finally stand, or as they stand when the 10 minutes end. The
-default — no token, queued rows, `get_deployment` afterwards — SHALL remain what every call made today does,
-and SHALL remain what a model reads in the tool's own description.
-
-#### Scenario: A deploy tool call answers before the deploy runs
-- **WHEN** `deploy_application` is called
-- **THEN** it answers with the queued `Deployment` rows, and a model reads `get_deployment` afterward to learn
-  how the deploy went
-
-#### Scenario: A deploy tool call with a progress token answers with the finished rows
-- **WHEN** `deploy_application` is called with a progress token and every queued row reaches a terminal state
-  inside the call's window
-- **THEN** it answers with those rows in their terminal state, having sent a progress notification per state
-  change
-
-### Requirement: Domain and proxy tools answer with the row or the state, and events say how it went
-`set_domain`, `remove_domain` and `enable_proxy` SHALL be the same shape: they answer with the row or the state,
-and `list_events` is where `proxy_configured` and `proxy_failed` say how the host got on. See the `proxy` spec.
-
-#### Scenario: enable_proxy answers immediately, and the event log carries the outcome
-- **WHEN** `enable_proxy` is called
-- **THEN** it answers with the current proxy state immediately, and a `proxy_configured` or `proxy_failed` event
-  later reports how the host took it
-
-### Requirement: Tunnel tools answer with the tunnel state, and events say how it went
-`attach_tunnel` and `detach_tunnel` SHALL answer with the tunnel state and leave `tunnel_configured` and
-`tunnel_failed` to say how the host took it. See the `tunnels` spec.
-
-#### Scenario: attach_tunnel answers immediately, and the event log carries the outcome
-- **WHEN** `attach_tunnel` is called
-- **THEN** it answers with the current tunnel state immediately, and a `tunnel_configured` or `tunnel_failed`
-  event later reports how the host took it
-
-### Requirement: Database and backup tools answer before the work is done, and no tool returns a connection URL
-`create_database`, `backup_database`, `verify_backup` and `restore_backup` SHALL answer the same asynchronous
-way, and `list_databases` and `list_backups` are where those outcomes are read. **No tool SHALL return a
-connection URL.** It is the database's password, and the one read that hands it back is an endpoint a person
-reaches with `mach db show --reveal`.
-
-`create_database`, `backup_database` and `restore_backup` SHALL report progress when the call carried a progress
-token, under the same rule as a deploy: the call stays open for at most 10 minutes and answers with the row as
-it finally stands. `restore_backup` answers the backup it restored from, which a restore does not change; its
-one notification is where the outcome is, and a notification the broker dropped is found by the re-read, which
-asks the hub for the outcome this restore left in the event log since it was queued, so an earlier restore's
-outcome is never taken for it, and a read that fails leaves the call waiting. A work notice for a restore SHALL
-carry the time its restore was accepted: the backup id is shared by every restore of it, so the call ends on a
-notice's state only when that time is its own, and any other notice only wakes the call to read the outcome its own
-restore left in the event log. `verify_backup` SHALL NOT, because
-its own outcome is one state change and a notification saying so would arrive with the answer. A connection URL
-SHALL NOT appear in a progress notification any more than in an answer.
-
-#### Scenario: create_database never returns a connection URL
-- **WHEN** `create_database` is called
-- **THEN** the answer never includes a connection URL, unlike the API's own create-database endpoint
-
-#### Scenario: A backup outcome is read from list_backups, not from the call that started it
-- **WHEN** `backup_database` is called
-- **THEN** it answers before the backup finishes, and its outcome is read afterward from `list_backups`
-
-#### Scenario: A dropped restore notice does not hold the call
-- **WHEN** `restore_backup` is called with a progress token and the broker drops the restore's work notice
-- **THEN** the next 15-second re-read finds the restore's outcome, recorded since it was queued, sends the one
-  notification and answers the backup, without waiting out the 10 minutes
-
-#### Scenario: Another restore's notice does not end a restore's call
-- **WHEN** `restore_backup` is called with a progress token and a notice for an earlier restore of the same backup
-  arrives while this restore is still running
-- **THEN** the call SHALL stay open and send nothing, and SHALL end only when its own restore's outcome is found
-
-#### Scenario: A restore's own notice ends its call when the end event could not be written
-- **WHEN** `restore_backup` is called with a progress token and the restore ends but the store refuses its end event
-- **THEN** the restore's own notice, carrying its acceptance time, SHALL end the call with the notice's outcome
-  without waiting out the 10 minutes
-
-#### Scenario: A progress notification carries no connection URL
-- **WHEN** `create_database` is called with a progress token
-- **THEN** no notification it sends carries the database's connection URL
-
 ### Requirement: There is no streaming tool, and there is not going to be one
 MCP's own tool call SHALL be one request and one answer, and a tail is neither: an AI operator reads `unit_logs`
 or `container_logs` for a snapshot, and reaches for the API's `POST …/tail` and `GET /api/streams/{id}` when it
-genuinely wants to watch one arrive. The two `stream_*` command kinds are therefore the first the tool catalogue
-does not mirror.
+genuinely wants to watch one arrive. The command kinds `stream_unit_logs` and `stream_container_logs`
+therefore have no tool.
 
 #### Scenario: Watching a log requires the API, not a tool
 - **WHEN** an AI operator wants to watch a log arrive rather than read a snapshot
 - **THEN** no MCP tool provides that; it reaches the API's `POST …/tail` and `GET /api/streams/{id}` instead
 
 ### Requirement: No tool reaches sealed configuration
-No tool SHALL reach a source's sealed configuration, a registry's password or a tunnel credential's own secret,
-and this MUST NOT be an oversight: a private key, a webhook secret, a registry password and an account token are
-what a deploy, a signature check and a provider call read, and no tool reaches any of them.
+No tool SHALL reach a value sealed under the secrets key, one that an earlier release stored for a removed feature
+included, and this MUST NOT be an oversight.
 
 #### Scenario: No tool call can retrieve a private key, webhook secret, registry password or account token
 - **WHEN** the tool catalogue is searched for a way to read a git source's private key, a source's webhook
   secret, a registry's password, or a tunnel credential's account token
 - **THEN** no such tool exists
 
-### Requirement: No tool defines a task; an AI operator only runs what is already written down
-No tool SHALL define a task: an AI operator MUST only run what somebody wrote down, and `list_application_tasks`
-is where it reads what that is. See the `scheduled-tasks` spec.
-
-#### Scenario: Reading a task's definition, not authoring one
-- **WHEN** an AI operator wants to know what a scheduled task runs
-- **THEN** it reads `list_application_tasks`; no tool exists to create or edit a task's definition
-
-### Requirement: No tool approves a runbook run
-No tool SHALL approve a runbook run either, and that one is not an omission: approval is a person's act, and
-`start_runbook` MUST say so in its own description.
-
-#### Scenario: A run started by a tool still waits on a person to approve it
-- **WHEN** `start_runbook` starts a run that requires approval
-- **THEN** no tool exists to approve or reject it; that remains a person's act
-
 ### Requirement: No tool creates an invitation
 No tool SHALL create, list or revoke an invitation, and no API route SHALL either: a member can do what no token
-may (approve a runbook run, open a terminal, reset a second factor), so a token that could invite an address it
-controls would hold all three. An invitation is created by a person on `/settings/members` or by `machinator user
-invite`; `grant_project_access` only widens what an existing member reaches.
+may, resetting a second factor among it, so a token that could invite an address it controls would hold that too.
+An invitation is created by a person on `/settings/members` or by `machinator user invite`; `grant_project_access`
+only widens what an existing member reaches.
 
 #### Scenario: A client cannot invite
 - **WHEN** a client looks for a tool that invites an address
@@ -477,16 +274,12 @@ The exceptions SHALL be exactly these, and each of them SHALL be a decision alre
 | Not mirrored | Why |
 |---|---|
 | `POST …/units/{unit}/tail`, `POST …/containers/{container}/tail`, `GET /api/streams/{id}` | A tool call is one request and one answer; see "There is no streaming tool, and there is not going to be one" |
-| `POST …/applications/{app}/tasks`, `DELETE …/applications/{app}/tasks/{id}` | See "No tool defines a task; an AI operator only runs what is already written down" |
-| `POST /api/runbook-runs/{id}/approve`, `POST /api/runbook-runs/{id}/reject` | See "No tool approves a runbook run". Both answer 403 to every API token anyway |
-| `POST …/applications/{app}/hook` | It answers with the application's deploy webhook secret; see "No tool reaches sealed configuration" |
-| `GET`/`POST /api/hosts/{host}/wildcard` | Already reachable: `get_host` carries `wildcard_domain`, and `enable_proxy` takes `wildcard`, as the `wildcard-domains` spec requires |
 | `POST /api/agent/*`, `GET /api/agent/*` | A host token's door, which an API token cannot open at all; see the `api` spec |
-| `POST /api/hooks/{application_id}`, `POST /api/hooks/github/{source}`, `POST /api/billing/webhook/{provider}` | No bearer at all: each is verified by its own signature and called by a provider, never by a client |
+| `POST /api/billing/webhook/{provider}` | No bearer at all: it is verified by its own signature and called by a provider, never by a client |
 | `GET /version`, `GET /api/openapi.json` | A client reads both over plain HTTP; a tool that answered the document describing the tools would be a mirror facing a mirror |
 
-The wildcard row is the shape every future exception SHALL take: a route is not mirrored when the capability
-it carries is already reachable through a tool that exists, and the row SHALL say which tool.
+A later route may also go without a tool when a tool that exists already reaches what it carries; its row SHALL then
+say which tool.
 
 #### Scenario: A route family with a door of read or act has a tool
 - **WHEN** the `api` spec's route table is compared with the tool table below
@@ -557,101 +350,6 @@ tool error `format must be jsonl or csv`.
 #### Scenario: An empty export is still a document
 - **WHEN** `export_events` is called with `format` `csv` and the organization has no events in the window
 - **THEN** `count` is 0, `truncated` is `false` and `body` is the header row alone
-
-### Requirement: A tool that answers before the work is done reports progress when asked to
-
-Seven tools answer before the work they started has finished: `deploy_application`, `rollback_application`,
-`create_database`, `backup_database`, `restore_backup`, `provision_server` and `start_runbook`. Each of them
-SHALL send `notifications/progress` on the calling session — `ServerSession.NotifyProgress` — when, and only
-when, the client's `tools/call` carried a progress token in its `_meta`, which the SDK exposes as
-`CallToolParams.GetProgressToken`.
-
-A notification SHALL be sent when the queued row the call created changes state, and the last one SHALL be
-sent when the outcome event lands. The states are the ones already recorded: a deployment's `queued`,
-`running` and its terminal state; a backup's `running` and its terminal state; a database's `creating` and
-its terminal state; a provisioned server's `creating` and its terminal state; a runbook run's `running`, each
-step it records, and its terminal state. A restore changes no row — the backup it reads stays as it was — so
-`restore_backup` SHALL send exactly one notification, when the restore ends, saying `succeeded` or `failed`.
-
-Each notification SHALL carry the progress token it was asked under and a `message` naming what changed and
-its state in the same words the row uses, for example `deployment 12 on web-1: running`. `progress` SHALL be
-the number of state changes reported so far on this call, so it rises by one with every notification as the
-protocol requires, and `total` SHALL be set where the number of changes is known when the call starts: two
-per queued row for a deploy or a rollback (`running`, then its terminal state), the run's steps plus two for
-a runbook run, and one for a backup, a database, a server and a restore. A run that fails at its second step
-ends below its `total`, and its last `message` says so. A deploy of one application to three hosts is one
-call, three rows and one progress sequence with a `total` of six.
-
-The window a call with a progress token stays open for SHALL be 10 minutes from the moment the rows were
-queued, and SHALL end sooner when every row has reached a terminal state or the client cancels the call. When
-it ends with work still running the call SHALL answer the rows as they stand, which is the answer a call
-without a token gives, later.
-
-`start_runbook` SHALL NOT wait on a person: a run of a runbook that needs approval (`Runbook.NeedsApproval()`: a
-step with `needs_approval`, so the run is created with `approved_by` empty) is answered at once, token or no
-token, with no notification, because approval takes as long as a person takes and no tool call waits on one. Every
-run is stored `pending_approval` when it is inserted and a run of a runbook that needs none is approved by the same
-call, so the status at creation cannot tell the two apart and SHALL NOT be what is read. Only a run of a runbook
-none of whose steps needs approval reports progress.
-
-A tool SHALL NOT invent progress: nothing is sent between two state changes, because a notification that says
-only that time has passed teaches a model nothing and costs it context.
-
-Progress SHALL be driven from the subscriber broker and from nothing else. `Emit` already publishes every
-outcome event there; what it does not carry today is a row moving from `queued` to `running`, a runbook run
-recording a step, or a restore ending, none of which is an event. The hub SHALL therefore publish a work
-notice — the kind of row, its id, its new state and whether that state is terminal, and nothing more — to the
-organization's subscribers at each of those state changes, from the code that writes the state, and after
-`Emit` where the change has an outcome event. A work notice is not an event: it is not stored, raises no
-alert and reaches no notification channel. A progress notification is therefore one more consumer of the
-broker, beside `/ui/stream`, and never a second reading of a report. See the `hub` spec.
-
-A subscriber whose buffer is full is dropped from that one push, so a call that asked for progress SHALL also
-re-read its own rows through `Service` every 15 seconds and report a change it finds; it sends nothing when
-it finds none.
-
-#### Scenario: A call with no progress token behaves exactly as it does today
-- **WHEN** `deploy_application` is called without a progress token
-- **THEN** no progress notification is sent, and the call answers with the queued `Deployment` rows
-  immediately
-
-#### Scenario: A deploy with a progress token reports each state change
-- **WHEN** `deploy_application` is called with a progress token and the deployment it queued moves from
-  `queued` to `running` and then to a terminal state
-- **THEN** the hub sends one `notifications/progress` carrying that token per state change
-- **AND** the last one is sent when the outcome event lands
-
-#### Scenario: A run that waits for a person is answered at once
-- **WHEN** `start_runbook` is called with a progress token for a runbook that has a step needing approval
-- **THEN** the call answers that run immediately, `pending_approval` with no `approved_by`, and sends no
-  notification
-
-#### Scenario: A run that needs no one is followed
-- **WHEN** `start_runbook` is called with a progress token for a runbook none of whose steps needs approval
-- **THEN** the run is created approved by the caller and the call stays open, sending a notification per state
-  change
-
-#### Scenario: The window closes on work still running
-- **WHEN** `deploy_application` is called with a progress token and a row is still `running` after 10 minutes
-- **THEN** the call answers the rows as they stand, and the deploy carries on to its own outcome
-
-#### Scenario: Nothing is sent while a state has not changed
-- **WHEN** a queued row sits in one state for some minutes
-- **THEN** no progress notification is sent for that interval
-
-### Requirement: A progress token binds to one call and never to the work
-
-A progress token SHALL bind to the tool call that carried it and to nothing else. A client that disconnects,
-cancels, or lets the call's deadline pass SHALL stop receiving notifications, and the queued work SHALL carry
-on unaffected — a deploy is a row in the database drained by a ticker, not something a client holds open.
-Re-reading the outcome afterwards SHALL be what it is today: `get_deployment`, `list_backups`,
-`list_cloud_servers`, `get_runbook_run`.
-
-The hub SHALL NOT store a progress token, and a token SHALL never be reused for a later call.
-
-#### Scenario: A client disconnects mid-deploy
-- **WHEN** a client that asked for progress disconnects before the deploy finishes
-- **THEN** the deploy carries on to its own outcome and the outcome is read later through `get_deployment`
 
 ### Requirement: Three resources serve the fleet as documents a client can subscribe to
 
@@ -750,20 +448,16 @@ what makes a dropped push cost a client nothing but a stale document until the n
 
 ### Requirement: The catalogue is tools and resources; no prompt is served
 
-The system SHALL serve no prompt, and SHALL NOT advertise the prompts capability. This is the same refusal as
-"No tool defines a task; an AI operator only runs what is already written down", read one level up: a prompt
-is a server-authored plan a client runs, and machinator already has exactly one of those — the runbook, which
-is stored, listed with its steps, approved by a person and recorded as an `action` event. A prompt would be a
-second plan with none of that, and the reason to refuse it is the reason to refuse a task-defining tool.
+The system SHALL serve no prompt, and SHALL NOT advertise the prompts capability. A prompt is a server-authored
+plan a client runs, and nothing would record who ran it.
 
 #### Scenario: A client asks for the prompt list
 - **WHEN** a client lists prompts against `/mcp`
 - **THEN** no prompt is offered, and the prompts capability is not advertised
 
 ### Requirement: A tool shows a refusal and never the cause of a failure
-A refusal or a provider outage, as the `api` spec defines them, and any other error meant for the caller SHALL be a
-tool error carrying its text. Any other failure SHALL be a protocol error that says `internal error`, or which of the
-two secrets-key failures it was, and MUST be logged with its cause.
+A refusal, as the `api` spec defines it, and any other error meant for the caller SHALL be a tool error carrying its
+text. Any other failure SHALL be a protocol error that says `internal error`, and MUST be logged with its cause.
 
 #### Scenario: A refused value
 - **WHEN** `create_channel` names a kind that does not exist

@@ -71,8 +71,7 @@ func TestHelpShowsNoValueFromTheEnvironment(t *testing.T) {
 	// A name completed by a variable: where the source gives that variable its values. A family missing here fails
 	// below, since "tag " alone is no command.
 	families := map[string]*regexp.Regexp{
-		"tag ":     regexp.MustCompile(`runTagWrite\(ctx, e, args, "([^"]+)"\)`),
-		"runbook ": regexp.MustCompile(`verb, past :?= "([^"]+)"`),
+		"tag ": regexp.MustCompile(`runTagWrite\(ctx, e, args, "([^"]+)"\)`),
 	}
 	calls := regexp.MustCompile(`\b(?:newFlagSet|hubCommands)\([^,)]+,\s*("?)([^",]+)`)
 	for _, m := range calls.FindAllStringSubmatch(source.String(), -1) {

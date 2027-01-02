@@ -1,0 +1,172 @@
+{
+  "id": "id",
+  "kind": "deploy_application",
+  "target": "target",
+  "lines": 7,
+  "since": "since",
+  "match": "match",
+  "deploy": {
+    "application_id": "applicationid",
+    "application_name": "applicationname",
+    "project": "project",
+    "environment": "environment",
+    "kind": "kind",
+    "source": {
+      "url": "url",
+      "ref": "ref",
+      "path": "path",
+      "image": "image",
+      "dockerfile": "dockerfile",
+      "context": "context",
+      "build_dir": "builddir",
+      "builder": "builder"
+    },
+    "variables": {
+      "key": "variables"
+    },
+    "compose": "compose",
+    "settings": {
+      "services": {
+        "key": {
+          "healthcheck": {
+            "test": [
+              "test"
+            ],
+            "interval_seconds": 7,
+            "timeout_seconds": 7,
+            "retries": 7
+          },
+          "restart": "restart",
+          "cpus": 1.5,
+          "memory": 7,
+          "ports": [
+            "ports"
+          ],
+          "volumes": [
+            "volumes"
+          ],
+          "labels": {
+            "key": "labels"
+          },
+          "extra": {
+            "key": "any"
+          }
+        }
+      }
+    },
+    "image_set": {
+      "key": "imageset"
+    },
+    "commit": "commit",
+    "ref": "ref",
+    "base_dir": "basedir",
+    "clone_url": "cloneurl",
+    "deploy_key": "deploykey",
+    "build_args": {
+      "key": "buildargs"
+    },
+    "registry": {
+      "server": "server",
+      "username": "username",
+      "password": "password"
+    },
+    "image_repository": "imagerepository"
+  },
+  "proxy": {
+    "enabled": true,
+    "email": "email",
+    "routes": [
+      {
+        "domain": "domain",
+        "service": "service",
+        "port": 7,
+        "tls": true,
+        "redirect_to": "redirectto",
+        "redirect_tls": true,
+        "project": "project",
+        "upstream": "upstream"
+      }
+    ]
+  },
+  "engines": {
+    "revision": "revision",
+    "targets": [
+      {
+        "id": "id",
+        "kind": "kind",
+        "name": "name",
+        "container": "container",
+        "user": "user",
+        "url": "url"
+      }
+    ]
+  },
+  "tunnel": {
+    "provider": "provider",
+    "enabled": true,
+    "token": "token",
+    "hostnames": [
+      "hostnames"
+    ],
+    "relay_address": "relayaddress",
+    "relay_user": "relayuser",
+    "relay_ssh_port": 7,
+    "relay_socket": "relaysocket",
+    "private_key": "privatekey",
+    "relay_host_key": "relayhostkey"
+  },
+  "relay": {
+    "public_keys": [
+      "publickeys"
+    ]
+  },
+  "backup": {
+    "database_id": "databaseid",
+    "engine": "engine",
+    "version": "version",
+    "container": "container",
+    "name": "name",
+    "password": "password",
+    "key": "key",
+    "verify": true,
+    "storage": {
+      "endpoint": "endpoint",
+      "region": "region",
+      "bucket": "bucket",
+      "access_key_id": "accesskeyid",
+      "secret_access_key": "secretaccesskey",
+      "path_style": true
+    }
+  },
+  "task": {
+    "task_id": "taskid",
+    "name": "name",
+    "application_id": "applicationid",
+    "application_name": "applicationname",
+    "project": "project",
+    "environment": "environment",
+    "kind": "kind",
+    "source": {
+      "url": "url",
+      "ref": "ref",
+      "path": "path",
+      "image": "image",
+      "dockerfile": "dockerfile",
+      "context": "context",
+      "build_dir": "builddir",
+      "builder": "builder"
+    },
+    "service": "service",
+    "argv": [
+      "argv"
+    ]
+  },
+  "terminal": {
+    "input_id": "inputid",
+    "container": "container",
+    "columns": 7,
+    "rows": 7
+  },
+  "stream_id": "streamid",
+  "issued_at": "2026-01-01T08:00:00Z"
+}

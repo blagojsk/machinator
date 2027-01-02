@@ -92,33 +92,3 @@ func TestStackReads(t *testing.T) {
 		}
 	})
 }
-
-// TestStackToolDescriptions pins what an AI operator reads before it stops a stack.
-func TestStackToolDescriptions(t *testing.T) {
-	f := newFixture(t)
-	cs := connect(t, mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil))
-	res, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("ListTools: %v", err)
-	}
-	descriptions := map[string]string{}
-	for _, tool := range res.Tools {
-		descriptions[tool.Name] = tool.Description
-	}
-	tests := []struct{ tool, want string }{
-		{"stop_stack", "Nothing is removed"},
-		{"stop_stack", "cleanup schedule's prune removes a stopped stack's containers"},
-		{"stop_stack", "an all prune their volumes"},
-		{"stop_stack", "next deploy"},
-		{"stop_stack", "no dependency order"},
-		{"start_stack", "no dependency order"},
-		{"restart_stack", "no dependency order"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.tool+" says "+tt.want, func(t *testing.T) {
-			if !strings.Contains(descriptions[tt.tool], tt.want) {
-				t.Errorf("description of %s = %q, want it to say %q", tt.tool, descriptions[tt.tool], tt.want)
-			}
-		})
-	}
-}

@@ -6,9 +6,8 @@ import (
 	"github.com/blagojsk/machinator/internal/hub"
 )
 
-// Clock is the time this package reads: the 10-minute progress window, the
-// 15-second re-read and the 5-second coalescing all take it as a parameter,
-// so a test advances it rather than sleeping.
+// Clock is the time this package reads: the 5-second coalescing takes it as a
+// parameter, so a test advances it rather than sleeping.
 type Clock interface {
 	Now() time.Time
 	After(d time.Duration) <-chan time.Time

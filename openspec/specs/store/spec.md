@@ -94,6 +94,14 @@ The system SHALL persist the following tables:
 `deployments.commit_sha` is not called `commit` because `commit` is a reserved word and quoting a column at
 every call site is the mistake waiting to happen.
 
+The tables of what machinator no longer does (`git_sources`, `registries`, `variables`, `deployments`, `domains`,
+`tunnel_credentials`, `databases`, `storage_targets`, `backup_schedules`, `backups`, `engine_targets`, the engine
+series, `cloud_credentials`, `cloud_servers`, `preview_settings`, `previews`, `cleanup_schedules`, `runbooks`,
+`runbook_runs` and `application_tasks`) SHALL stay with the rows an earlier release left, so that release still runs on
+the database. No door adds or changes a row in them, nor in `projects`, `environments` and `applications`. What still
+touches them is the rotation of sealed values, retention, the settling at start of what was under way (see the
+`monitor-only` spec), and the removal of a host, a project, an environment or an application.
+
 #### Scenario: A snapshot table is fully replaced on the next report
 - **WHEN** a host's report is ingested
 - **THEN** `units`, `containers`, `processes` and `listeners` for that host are replaced with the new snapshot
@@ -214,30 +222,6 @@ backups are still recorded cannot be deleted, because the rows would name object
 #### Scenario: Deleting a storage target with recorded backups is refused
 - **WHEN** a storage target is still named by one or more rows in `backups` or `backup_schedules`
 - **THEN** deleting the storage target is refused
-
-### Requirement: A git source's config and a registry's password are sealed and organization-scoped
-
-`git_sources.config_ciphertext` and `registries.secret_ciphertext` SHALL be sealed the same way as a variable's
-value, and `applications.source_id` and `applications.registry_id` SHALL point at them through a foreign key on
-the pair (org_id, …) rather than on the id alone, so an application cannot name another organization's
-credential at all. Both SHALL be `ON DELETE RESTRICT`: dropping a source an application still clones with, or a
-registry it still pulls from, would turn its next deploy into an unauthenticated one, failing far from the act
-that caused it. `applications.build_host_id` SHALL carry no foreign key, exactly as `hosts` does not: removing a
-host must not be refused because an application still names it as its builder, and a deploy that cannot reach
-the builder says so in its own build log.
-
-#### Scenario: An application cannot name another organization's git source or registry
-- **WHEN** `applications.source_id` or `applications.registry_id` is set to a row from a different organization
-- **THEN** the foreign key on the pair (org_id, …) rejects the write
-
-#### Scenario: Deleting a git source an application still clones with is refused
-- **WHEN** a git source is still named by `applications.source_id` on one or more applications
-- **THEN** deleting the git source is refused
-
-#### Scenario: Removing a build host is not refused; an unreachable builder fails in its build log
-- **WHEN** a host named as an application's `build_host_id` is removed
-- **THEN** removing the host is not refused
-- **AND** a later deploy that cannot reach the builder records the failure in its own build log
 
 ### Requirement: A snapshot writes in one round trip because row-level security refuses `COPY FROM`
 
@@ -489,3 +473,23 @@ stay and be listed.
 #### Scenario: An old snooze is pruned
 - **WHEN** one snooze ended eight days ago, another ended an hour ago and a third is still running, and retention runs
 - **THEN** only the first is deleted
+
+### Requirement: A stored git source's config and registry's password are sealed and organization-scoped
+
+`git_sources.config_ciphertext` and `registries.secret_ciphertext` SHALL be sealed the same way as a variable's
+value, and `applications.source_id` and `applications.registry_id` SHALL point at them through a foreign key on
+the pair (org_id, …) rather than on the id alone, so an application cannot name another organization's
+credential at all. Both SHALL be `ON DELETE RESTRICT`. `applications.build_host_id` SHALL carry no foreign key,
+exactly as `hosts` does not: removing a host must not be refused because an application still names it as its builder.
+
+#### Scenario: An application cannot name another organization's git source or registry
+- **WHEN** `applications.source_id` or `applications.registry_id` is set to a row from a different organization
+- **THEN** the foreign key on the pair (org_id, …) rejects the write
+
+#### Scenario: Deleting a git source an application still names is refused
+- **WHEN** a `git_sources` row still named by `applications.source_id` on one or more applications is deleted
+- **THEN** the database refuses it
+
+#### Scenario: Removing a build host is not refused
+- **WHEN** a host named as an application's `build_host_id` is removed
+- **THEN** removing the host is not refused

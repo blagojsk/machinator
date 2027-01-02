@@ -87,7 +87,7 @@ func TestCreateInvitationSends(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			st, orgID, _ := storetest.OrgFixture(t)
-			logs := &lockedBuffer{}
+			logs := &syncBuffer{}
 			cfg := Config{PublicURL: tc.publicURL, Logger: slog.New(slog.NewTextHandler(logs, nil))}
 			var mailer *recordingMailer
 			if tc.mailer != nil {

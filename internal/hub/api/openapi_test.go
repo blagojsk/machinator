@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"github.com/blagojsk/machinator/internal/model"
 )
 
 // TestOpenAPIDocument checks the document GET /api/openapi.json answers
@@ -159,8 +157,6 @@ func requiredOf(schema map[string]any) []string {
 // own name and url are required, but interval_seconds, timeout_seconds and
 // expect_status are not, even though all three are plain non-pointer ints
 // with no omitempty -- POST /api/checks defaults every one of them.
-// rollbackRequest carries none at all, since a rollback's body is entirely
-// optional.
 func TestOpenAPIRequestRequiredFields(t *testing.T) {
 	h := newTestHub(t)
 	doc := decodeDocument(t, h)
@@ -173,40 +169,9 @@ func TestOpenAPIRequestRequiredFields(t *testing.T) {
 		t.Error("checkRequest has no interval_seconds property")
 	}
 
-	projectReq := schemaOf(t, doc, "projectRequest")
-	if got := requiredOf(projectReq); len(got) != 1 || got[0] != "name" {
-		t.Errorf("projectRequest required = %v, want [name]", got)
-	}
-
-	rollbackReq := schemaOf(t, doc, "rollbackRequest")
-	if got := requiredOf(rollbackReq); len(got) != 0 {
-		t.Errorf("rollbackRequest required = %v, want none", got)
-	}
-}
-
-// TestOpenAPICloudServerPlacement checks the placement is optional on the request and present on the response.
-func TestOpenAPICloudServerPlacement(t *testing.T) {
-	h := newTestHub(t)
-	doc := decodeDocument(t, h)
-
-	request := schemaOf(t, doc, "cloudServerRequest")
-	props, _ := request["properties"].(map[string]any)
-	required := requiredOf(request)
-	for _, name := range []string{"project", "environment"} {
-		if props[name] == nil {
-			t.Errorf("cloudServerRequest has no %s property", name)
-		}
-		for _, r := range required {
-			if r == name {
-				t.Errorf("cloudServerRequest requires %s", name)
-			}
-		}
-	}
-	response, _ := schemaOf(t, doc, "CloudServer")["properties"].(map[string]any)
-	for _, name := range []string{"project_id", "environment_id"} {
-		if response[name] == nil {
-			t.Errorf("CloudServer has no %s property", name)
-		}
+	snoozeReq := schemaOf(t, doc, "snoozeRequest")
+	if got := requiredOf(snoozeReq); len(got) != 1 || got[0] != "level" {
+		t.Errorf("snoozeRequest required = %v, want [level]", got)
 	}
 }
 
@@ -238,22 +203,21 @@ func pathOperation(t *testing.T, doc map[string]any, pattern, method string) map
 	return op
 }
 
-// TestOpenAPIRollbackBodyIsOptional checks the rollback operation's own
+// TestOpenAPITailBodyIsOptional checks a tail operation's own
 // requestBody.required is false: the handler accepts no body at all, and
 // the document must say so rather than claim every Request-carrying
 // endpoint's body is mandatory.
-func TestOpenAPIRollbackBodyIsOptional(t *testing.T) {
+func TestOpenAPITailBodyIsOptional(t *testing.T) {
 	h := newTestHub(t)
 	doc := decodeDocument(t, h)
 
-	op := pathOperation(t, doc,
-		"/api/projects/{project}/environments/{env}/applications/{app}/rollback", "post")
+	op := pathOperation(t, doc, "/api/hosts/{host}/units/{unit}/tail", "post")
 	reqBody, ok := op["requestBody"].(map[string]any)
 	if !ok {
-		t.Fatal("rollback operation has no requestBody")
+		t.Fatal("tail operation has no requestBody")
 	}
 	if required, _ := reqBody["required"].(bool); required {
-		t.Error("rollback requestBody.required = true, want false")
+		t.Error("tail requestBody.required = true, want false")
 	}
 }
 
@@ -289,50 +253,5 @@ func TestOpenAPIEventsExportDescribesBothMediaTypes(t *testing.T) {
 	csvSchema, _ := csv["schema"].(map[string]any)
 	if desc, _ := csvSchema["description"].(string); desc == "" {
 		t.Error("events export csv schema has no description")
-	}
-}
-
-// TestOpenAPIReleaseIsBinaryWithChecksumHeader checks the release download's
-// 200 response describes application/octet-stream with OpenAPI's own binary
-// idiom, and names the X-Machinator-Sha256 header the real handler sets.
-func TestOpenAPIReleaseIsBinaryWithChecksumHeader(t *testing.T) {
-	h := newTestHub(t)
-	doc := decodeDocument(t, h)
-
-	op := pathOperation(t, doc, "/api/agent/release/{version}/{arch}", "get")
-	responses, _ := op["responses"].(map[string]any)
-	resp, ok := responses["200"].(map[string]any)
-	if !ok {
-		t.Fatal("release operation has no 200 response")
-	}
-	content, _ := resp["content"].(map[string]any)
-	octet, ok := content["application/octet-stream"].(map[string]any)
-	if !ok {
-		t.Fatal("release response has no application/octet-stream media type")
-	}
-	schema, _ := octet["schema"].(map[string]any)
-	if schema["type"] != "string" || schema["format"] != "binary" {
-		t.Errorf("release schema = %v, want type=string format=binary", schema)
-	}
-
-	headers, _ := resp["headers"].(map[string]any)
-	if _, ok := headers[model.ReleaseSHA256Header]; !ok {
-		t.Errorf("release response headers = %v, want %q", headers, model.ReleaseSHA256Header)
-	}
-}
-
-// TestOpenAPIDeployHookDescribesBody checks the deploy webhook operation names its free-form JSON body.
-func TestOpenAPIDeployHookDescribesBody(t *testing.T) {
-	h := newTestHub(t)
-	doc := decodeDocument(t, h)
-
-	op := pathOperation(t, doc, HookPath+"{application_id}", "post")
-	reqBody, ok := op["requestBody"].(map[string]any)
-	if !ok {
-		t.Fatal("deploy hook operation has no requestBody")
-	}
-	content, _ := reqBody["content"].(map[string]any)
-	if _, ok := content["application/json"]; !ok {
-		t.Errorf("deploy hook requestBody content = %v, want application/json", content)
 	}
 }

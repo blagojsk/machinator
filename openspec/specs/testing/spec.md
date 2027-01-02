@@ -80,14 +80,14 @@ would see everything.
 ### Requirement: Every endpoint and tool has a cross-organization test
 
 Every endpoint and every tool SHALL have a cross-organization test: a token of one organization naming another's
-host, check, project, environment, application, domain, tag, variable, database, storage target or backup gets
-404, or a tool error that says not found. The two doors SHALL be tested the same way — a host token on `/api/*`
-and an API token on `/api/agent/*` are both 401 — and so SHALL the dashboard's sign-in, expiry and switcher.
+host, check, project, environment, application or tag gets 404, or a tool error that says not found. The two
+doors SHALL be tested the same way — a host token on `/api/*` and an API token on `/api/agent/*` are both 401 —
+and so SHALL the dashboard's sign-in, expiry and switcher.
 
 #### Scenario: A token names another organization's resource
 
 - **WHEN** a token of one organization addresses another organization's host, check, project, environment,
-  application, domain, tag, variable, database, storage target or backup
+  application or tag
 - **THEN** an endpoint answers 404 and a tool answers an error that says not found
 
 #### Scenario: The wrong credential is used on either door
@@ -156,92 +156,6 @@ configuration, and the configuration spec's table stays the whole list of what t
 - **THEN** it reads `MACHINATOR_DF`, `MACHINATOR_UNITS` or `MACHINATOR_RESTARTS` from the environment `run` set
 - **AND** no hub or agent code reads any of those three variables
 
-### Requirement: Encryption and redaction have a dedicated suite
-
-The encryption SHALL have its own suite in `internal/hub/store`: a round trip; a ciphertext copied into another
-organization on a raw connection failing to open; a second key failing to open; a store with no key refusing
-every variable call; and a rotation after which the old key stops working and the new one starts. Redaction
-SHALL be asserted at every layer that could leak it — the store, the API, MCP and the dashboard — and the
-resolution order SHALL be asserted as a table of the four scopes setting one name.
-
-#### Scenario: A ciphertext is read from another organization on a raw connection
-
-- **WHEN** a ciphertext is copied into another organization and opened on a raw connection
-- **THEN** it fails to open
-
-#### Scenario: The encryption key is rotated
-
-- **WHEN** the encryption key is rotated, in direct mode by replacing the key, in wrapped mode by `secrets rotate` or by
-  promoting a next key file
-- **THEN** in direct mode the old key stops working and the new key starts working
-- **AND** in wrapped mode a value sealed before the rotation still opens, through the `previous` data key
-
-#### Scenario: A store has no encryption key configured
-
-- **WHEN** a store has no key configured
-- **THEN** every variable call is refused
-
-### Requirement: The deploy executor is tested against a fake Runner
-
-`internal/deploy` SHALL drive the whole executor against a fake `Runner` that records every argv: the clone and
-fetch argument lists, the `.env` written at 0600, the compose invocations, the rollback override's content, and
-the refusal of a bad ref, url, path, commit or compose project name with no command run at all. The settings
-override SHALL have a case per field, and a rollback SHALL assert that all three `-f` files reach compose; a task
-SHALL assert the `exec -T <service> <argv…>` it becomes and the refusal of a bad argv, service or checkout with
-no command run.
-
-#### Scenario: A bad ref, url, path, commit or compose project name is given
-
-- **WHEN** the deploy executor is given a bad ref, url, path, commit or compose project name
-- **THEN** it refuses and no command is run against the fake `Runner`
-
-#### Scenario: A rollback runs
-
-- **WHEN** the deploy executor rolls back
-- **THEN** all three `-f` files reach the compose invocation
-
-#### Scenario: A task runs
-
-- **WHEN** the deploy executor runs a task
-- **THEN** it becomes `exec -T <service> <argv…>` against the fake `Runner`
-
-### Requirement: The task scheduler is tested against a fixture clock
-
-The task scheduler SHALL be driven with the fixture's own clock: nothing is due before its first interval
-elapses, what is due runs once, and the claim keeps the next sweep from running it again.
-
-#### Scenario: A task's interval has not elapsed
-
-- **WHEN** the fixture clock has not reached a task's first interval
-- **THEN** the task does not run
-
-#### Scenario: A due task is claimed
-
-- **WHEN** a due task has run once and been claimed
-- **THEN** the next sweep does not run it again
-
-### Requirement: A runbook run is tested end to end against a fake agent
-
-A runbook run SHALL be driven end to end against the fake agent in `internal/hub`: nothing reaches a host before
-somebody approves, a token and a viewer are both refused the approval and an operator is not, the steps arrive
-in order and stop at the first failure with each result recorded, the dispatcher picks up an approval written
-the way the command line writes one, and the startup sweep fails a run a stopped hub left running.
-
-#### Scenario: Approval is attempted by a token or a viewer
-
-- **WHEN** a token or a viewer attempts to approve a runbook run
-- **THEN** the approval is refused
-
-#### Scenario: A step in the run fails
-
-- **WHEN** a step in a runbook run fails
-- **THEN** the run stops at that step and each result up to and including it is recorded
-
-#### Scenario: A stopped hub left a run running
-
-- **WHEN** the hub starts up after having stopped while a run was still running
-- **THEN** the startup sweep fails that run
-
 ### Requirement: The agent loop is tested against an httptest hub
 
 `internal/agent` SHALL run its loop against an `httptest` hub with fake collectors.
@@ -254,8 +168,9 @@ the way the command line writes one, and the startup sweep fails a run a stopped
 ### Requirement: internal/e2e drives the whole system in one process
 
 `internal/e2e` SHALL start a hub and an agent in one process, with fake collectors, and SHALL drive a report, a
-diff, an event, a command and its result through the real HTTP path, and — in a second pass over the same
-wiring, in the hosted mode — a sign-up, a plan limit, a lapse and the reopening.
+diff, an event, a log command and its result through the real HTTP path, and — in a second pass over the same
+wiring, in the hosted mode — a sign-up, a plan limit, a lapse and the reopening. It SHALL also ask for a removed
+route, tool and page, and put an act in the broker by hand, which is refused.
 
 It SHALL NOT run on GitHub; `make check` runs it with every other package (owner, 2026-11-09).
 
@@ -293,29 +208,6 @@ in each mode. Every one of those SHALL also assert the self-hosted half — no `
 
 - **WHEN** any of the hosted-mode layers above is tested
 - **THEN** the same test also asserts the self-hosted half has no `/signup`, no limit, and no route for it
-
-### Requirement: The stream is tested at every layer it crosses
-
-The stream SHALL have a test at every layer it crosses: the broker's fan-out, its drop of a watcher that stopped
-reading and its four endings; the API's Server-Sent Events route relaying an agent's own chunked request and
-ending when the last watcher lets go; the agent's tail stopping when the hub closes the stream; the SSH poller's
-follow through the `sshtest` fixture, including a log fetch that still runs while a tail is open; the dashboard's tail
-page; and one end-to-end step over the real HTTP path.
-
-#### Scenario: A watcher stops reading
-
-- **WHEN** a stream watcher stops reading
-- **THEN** the broker drops it
-
-#### Scenario: The last watcher lets go
-
-- **WHEN** the last watcher of an agent's chunked stream lets go
-- **THEN** the API's Server-Sent Events route ends
-
-#### Scenario: The build log's progress writer fails
-
-- **WHEN** a deploy is asked for
-- **THEN** it is refused, so no build log reaches a writer and this case has no test
 
 ### Requirement: A new endpoint or tool ships with a client-shaped test
 
@@ -380,3 +272,59 @@ naming the command that removes it.
 - **WHEN** `MACHINATOR_TEST_DATABASE_URL` is not set
 - **THEN** `storetest.Main` starts the `machinator-test-postgres` Docker container once, leaves it running, and
   `storetest.Open(t)` creates the test's fresh database on it
+
+### Requirement: Encryption has a dedicated suite
+
+The encryption SHALL have its own suite in `internal/hub/store`: a round trip; a ciphertext copied into another
+organization on a raw connection failing to open; a second key failing to open; a store with no key refusing
+every call that seals or opens a value; and a rotation after which the old key stops working and the new one starts.
+
+#### Scenario: A ciphertext is read from another organization on a raw connection
+
+- **WHEN** a ciphertext is copied into another organization and opened on a raw connection
+- **THEN** it fails to open
+
+#### Scenario: The encryption key is rotated
+
+- **WHEN** the encryption key is rotated, in direct mode by replacing the key, in wrapped mode by `secrets rotate` or by
+  promoting a next key file
+- **THEN** in direct mode the old key stops working and the new key starts working
+- **AND** in wrapped mode a value sealed before the rotation still opens, through the `previous` data key
+
+#### Scenario: A store has no encryption key configured
+
+- **WHEN** a store has no key configured
+- **THEN** every call that seals or opens a value is refused
+
+### Requirement: What stays is pinned, and what an earlier release stored is seeded
+
+The routes, the tools, the commands and the pages SHALL each be pinned by name in `testdata/stays.txt` beside their
+tests, so that one that disappears, and one that is added without being listed, fails them. A test of what the hub
+still does with the rows of a removed feature SHALL take them from `storetest.EarlierRelease`, since no code writes
+them any more.
+
+#### Scenario: A route disappears
+- **WHEN** a route named in `internal/hub/api/testdata/stays.txt` is no longer served
+- **THEN** the package's tests fail and name it
+
+#### Scenario: A stopped hub left a run running
+- **WHEN** the hub starts on rows that hold a runbook run an earlier release left `running`
+- **THEN** the test sees that run `failed`
+
+### Requirement: A log stream is tested at every layer it crosses
+
+The stream SHALL have a test at every layer it crosses: the broker's fan-out, its drop of a watcher that stopped
+reading and its four endings; the API's Server-Sent Events route relaying an agent's own chunked request and
+ending when the last watcher lets go; the agent's tail stopping when the hub closes the stream; the SSH poller's
+follow through the `sshtest` fixture, including a log fetch that still runs while a tail is open; the dashboard's tail
+page; and one end-to-end step over the real HTTP path.
+
+#### Scenario: A watcher stops reading
+
+- **WHEN** a stream watcher stops reading
+- **THEN** the broker drops it
+
+#### Scenario: The last watcher lets go
+
+- **WHEN** the last watcher of an agent's chunked stream lets go
+- **THEN** the API's Server-Sent Events route ends

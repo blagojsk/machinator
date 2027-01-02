@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -115,7 +116,7 @@ func runHub(ctx context.Context, e env, args []string) error {
 		return err
 	}
 	streamMax := fs.Duration("stream-max", streamMaxDefault,
-		"how long one live log or build stream may last before the hub ends it (MACHINATOR_HUB_STREAM_MAX)")
+		"how long one live log stream may last before the hub ends it (MACHINATOR_HUB_STREAM_MAX)")
 	sshIntervalDefault, err := envDuration("MACHINATOR_HUB_SSH_INTERVAL", 10*time.Second)
 	if err != nil {
 		return err
@@ -148,7 +149,8 @@ func runHub(ctx context.Context, e env, args []string) error {
 		"how old the active data key may get before the hub rotates it; unset starts no rotation "+
 			"(MACHINATOR_HUB_SECRETS_ROTATE_EVERY)")
 	level := fs.String("log-level", envOr("MACHINATOR_LOG_LEVEL", "info"), "debug, info, warn or error (MACHINATOR_LOG_LEVEL)")
-	releasesRepo := fs.String("releases-repo", envOr("MACHINATOR_RELEASES_REPO", release.DefaultRepo), "owner/repo GET /api/releases and agent updates are read from (MACHINATOR_RELEASES_REPO)")
+	releasesRepo := fs.String("releases-repo", envOr("MACHINATOR_RELEASES_REPO", release.DefaultRepo),
+		"owner/repo GET /api/releases is read from (MACHINATOR_RELEASES_REPO)")
 	apiAllowFlag := fs.String("api-allow", envOr("MACHINATOR_HUB_API_ALLOW", ""),
 		"comma-separated CIDRs allowed to reach /api/* (except /api/agent/*) and /mcp; empty means everyone (MACHINATOR_HUB_API_ALLOW)")
 	dashboardAllowFlag := fs.String("dashboard-allow", envOr("MACHINATOR_HUB_DASHBOARD_ALLOW", ""),
@@ -178,13 +180,11 @@ func runHub(ctx context.Context, e env, args []string) error {
 		"AgentaOS webhook signing secret (MACHINATOR_HUB_AGENTAOS_WEBHOOK_SECRET)")
 	agentaosURL := fs.String("agentaos-url", envOr("MACHINATOR_HUB_AGENTAOS_URL", ""),
 		"AgentaOS base URL; empty means the adapter's own (MACHINATOR_HUB_AGENTAOS_URL)")
-	// publicURLFlag is the one place --public-url is registered: cloud
-	// provisioning bakes it into a server's cloud-init, and checkout builds
-	// the provider's webhook callback from the same setting, so there is one
-	// flag and one value to keep straight rather than two that could drift.
 	publicURL := publicURLFlag(fs)
-	installerURL := installerURLFlag(fs)
-	githubToken := githubTokenFlag(fs) // read by the releases client and sent to a provisioned server's installer
+	// What earlier releases read for a feature that is gone is still read, so a hub set up for one of those starts.
+	installerURL := fs.String("installer-url", envOr("MACHINATOR_HUB_INSTALLER_URL", ""),
+		"ignored: the hub creates no server (MACHINATOR_HUB_INSTALLER_URL)")
+	githubToken := githubTokenFlag(fs)
 	singleSignOn := singleSignOnFlags(fs)
 
 	rest, err := parseArgs(fs, args)
@@ -227,6 +227,11 @@ func runHub(ctx context.Context, e env, args []string) error {
 	sso, err := singleSignOn.resolve(*publicURL, *hosted)
 	if err != nil {
 		return err
+	}
+
+	if *installerURL != "" {
+		// The value is left out: a URL may carry a password.
+		logger.Warn("hub: --installer-url (MACHINATOR_HUB_INSTALLER_URL) is ignored: the hub only monitors")
 	}
 
 	// Resolved once, here, rather than inside internal/update: a self-update
@@ -339,8 +344,6 @@ func runHub(ctx context.Context, e env, args []string) error {
 		RequireTwoFactor:       *requireTwoFactor,
 		SingleSignOn:           sso,
 		SecretsRotateEvery:     *secretsRotate,
-		InstallerURL:           *installerURL,
-		GitHubToken:            *githubToken,
 		Version:                version,
 		Releases:               releases,
 		AppLabels:              appLabels,
@@ -651,6 +654,19 @@ func checkTwoFactorKey(ctx context.Context, st *store.Store, require bool) error
 	return nil
 }
 
+// publicURLFlag registers --public-url, the one place it is spelled: the hub and `user invite` both read it.
+func publicURLFlag(fs *flag.FlagSet) *string {
+	return fs.String("public-url", envOr("MACHINATOR_HUB_PUBLIC_URL", ""),
+		"the hub's own URL, e.g. https://hub.example.com -- in invitation links and used to build checkout's "+
+			"webhook callback (MACHINATOR_HUB_PUBLIC_URL)")
+}
+
+// githubTokenFlag registers the token the releases client reads GitHub with.
+func githubTokenFlag(fs *flag.FlagSet) *string {
+	return fs.String("github-token", envOr("MACHINATOR_GITHUB_TOKEN", ""),
+		"GitHub token for the releases API, for a private repository or a higher rate limit (MACHINATOR_GITHUB_TOKEN)")
+}
+
 // hubRoutes is what newHubHandler needs beyond the service: the modes and the three address lists.
 type hubRoutes struct {
 	Hosted         bool
@@ -689,11 +705,6 @@ func newHubHandler(svc *hub.Service, version string, logger *slog.Logger, c hubR
 	if c.Hosted {
 		mux.Handle("/api/billing/", apiHandler)
 	}
-	// /api/hooks/ is outside the allowlist for the same reason /api/agent/
-	// is: a git host pushes a deploy webhook from wherever it runs, never
-	// from an office or an operator's own address. It presents no token
-	// either — its credential is the signature over its own body.
-	mux.Handle(api.HookPath, apiHandler)
 	mux.Handle("/api/", netaccess.Middleware(apiAllow, trustedProxies, netaccess.WriteJSONForbidden, apiHandler))
 	// /version lives outside the /api/ prefix — a deploy polls it before any
 	// token exists on the box being rolled out — but it is the same handler,

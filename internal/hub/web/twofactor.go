@@ -297,7 +297,7 @@ func (s *server) renderSecurity(w http.ResponseWriter, r *http.Request, status i
 		s.serverError(w, err)
 		return
 	}
-	p := securityPage{page: s.newPage(r.Context(), "security", viewer), SecurityView: view}
+	p := securityPage{page: s.newPage("security", viewer), SecurityView: view}
 	if with != nil {
 		with(&p)
 	}
