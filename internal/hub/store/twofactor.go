@@ -151,7 +151,7 @@ func (s *Store) StartTOTPEnrolment(ctx context.Context, userID, secret string, n
 	}
 	var started bool
 	err = s.inTx(ctx, "start second factor", func(tx pgx.Tx) error {
-		if err := s.lockForSealing(ctx, tx, userID); err != nil {
+		if err := s.lockForSealing(ctx, tx); err != nil {
 			return err
 		}
 		const q = `UPDATE users SET totp_secret_ciphertext = $2, totp_started_at = $3
@@ -173,25 +173,19 @@ func (s *Store) StartTOTPEnrolment(ctx context.Context, userID, secret string, n
 	return fmt.Errorf("store: start enrolment for %q: %w", userID, ErrNotFound)
 }
 
-// lockForSealing locks a user's row and, in wrapped mode, returns ErrNoSecretsKey unless the database then holds an
-// active data key: a hub that runs on after the key was retired still has the old one in memory, and would seal what no
-// later start can open. A retirement locks every user, so the key is read only once the row is ours.
-func (s *Store) lockForSealing(ctx context.Context, tx pgx.Tx, userID string) error {
+// lockForSealing does nothing in direct mode. In wrapped mode it locks the active data key's row, and returns
+// ErrNoSecretsKey when there is none: a hub that runs on after the key was retired still has the old one in memory, and
+// would seal what no later start can open. It comes before any lock on a user's row, as a retirement takes them.
+func (s *Store) lockForSealing(ctx context.Context, tx pgx.Tx) error {
 	if !s.secretsKey.wrapped() {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1 FOR NO KEY UPDATE`, userID); err != nil {
-		return err
+	const q = `SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active' FOR KEY SHARE`
+	tag, err := tx.Exec(ctx, q)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = ErrNoSecretsKey
 	}
-	var held bool
-	const q = `SELECT EXISTS (SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active')`
-	if err := tx.QueryRow(ctx, q).Scan(&held); err != nil {
-		return err
-	}
-	if !held {
-		return ErrNoSecretsKey
-	}
-	return nil
+	return err
 }
 
 // TOTPSecret opens a user's stored secret. It is the one read that returns it
@@ -220,7 +214,7 @@ func (s *Store) ConfirmTOTP(ctx context.Context, userID string, step int64, code
 		return err
 	}
 	return s.inTx(ctx, "confirm second factor", func(tx pgx.Tx) error {
-		if err := s.lockForSealing(ctx, tx, userID); err != nil {
+		if err := s.lockForSealing(ctx, tx); err != nil {
 			return err
 		}
 		const enable = `UPDATE users SET totp_enabled = TRUE, totp_started_at = NULL, totp_last_step = $2,

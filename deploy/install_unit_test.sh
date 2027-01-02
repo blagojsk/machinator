@@ -272,13 +272,21 @@ if [ "$(id -u)" -ne 0 ]; then
 		[ "$status" -eq 1 ] && grep -qx 'install.sh: must be run as root' "$work/err" ||
 			fail "$good: exit $status: $(head -n 1 "$work/err")"
 	done
-	# The flags of earlier versions stop nothing, whatever their value and with or without --user.
-	run_script --relay --act-units 'shop*.service' --with-pack
-	[ "$(grep ignored "$work/err")" = "--with-pack is ignored: machinator only monitors
---act-units is ignored: machinator only monitors
---relay is ignored: machinator only monitors" ] && tail -n 1 "$work/err" | grep -qx 'install.sh: must be run as root' ||
-		fail "the ignored flags: exit $status: $(cat "$work/err")"
 fi
+# The flags of earlier versions stop nothing, whatever their value and with or without --user. A host that is not Linux
+# stops the run after the warnings, for root too.
+mkdir "$work/other-os"
+printf '#!/bin/sh\necho Other\n' >"$work/other-os/uname"
+chmod +x "$work/other-os/uname"
+if [ "$(id -u)" -eq 0 ]; then stop='only Linux hosts are supported'; else stop='must be run as root'; fi
+path=$PATH
+PATH="$work/other-os:$PATH"
+run_script --relay --act-units 'shop*.service' --with-pack
+PATH=$path
+[ "$(grep ignored "$work/err")" = "--with-pack is ignored: machinator only monitors
+--act-units is ignored: machinator only monitors
+--relay is ignored: machinator only monitors" ] && [ "$(tail -n 1 "$work/err")" = "install.sh: $stop" ] ||
+	fail "the ignored flags: exit $status: $(cat "$work/err")"
 # An earlier install's pack, for root too: --user root stops each run after the warning. The script is a copy that looks
 # for pack in $work, so the test reads and writes nothing in /usr/local/bin.
 script="$work/install.sh"

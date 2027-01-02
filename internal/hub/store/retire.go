@@ -122,9 +122,13 @@ func (s *Store) RetireSecretsKey(ctx context.Context, actor string) (KeyUse, err
 	defer lock.release()
 	var use KeyUse
 	err = s.Across().within(ctx, func(tx pgx.Tx) error {
-		// Every user, so that no second factor is begun or confirmed between the last count and the commit.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM users ORDER BY id FOR NO KEY UPDATE`); err != nil {
-			return err
+		// The keys first, so that whoever seals a second factor waits from before the count until the commit
+		// (lockForSealing), and a user created meanwhile too. Then every user, so that none turns theirs off in between.
+		for _, q := range []string{`SELECT 1 FROM secrets_keys ORDER BY purpose, generation FOR UPDATE`,
+			`SELECT 1 FROM users ORDER BY id FOR NO KEY UPDATE`} {
+			if _, err := tx.Exec(ctx, q); err != nil {
+				return err
+			}
 		}
 		if use, err = readKeyUse(ctx, tx); err != nil {
 			return err
@@ -147,13 +151,15 @@ func (s *Store) RetireSecretsKey(ctx context.Context, actor string) (KeyUse, err
 	return use, nil
 }
 
+const stopTheHub = "stop the hub and run secrets retire again"
+
 // discard empties what use counted. A statement that changed another number of rows than were counted, or a count
 // afterwards that is not zero, fails the transaction.
 func (s *Store) discard(ctx context.Context, tx pgx.Tx, use KeyUse, actor string) error {
 	change := func(what string, want int, q string) error {
 		tag, err := tx.Exec(ctx, q)
 		if err == nil && tag.RowsAffected() != int64(want) {
-			err = fmt.Errorf("%s: counted %d and changed %d", what, want, tag.RowsAffected())
+			err = fmt.Errorf("%s: counted %d and changed %d; %s", what, want, tag.RowsAffected(), stopTheHub)
 		}
 		return err
 	}
@@ -178,7 +184,8 @@ func (s *Store) discard(ctx context.Context, tx pgx.Tx, use KeyUse, actor string
 		return err
 	}
 	if !left.Empty() {
-		return fmt.Errorf("%d values and %d data keys are still there", left.total(), left.DataKeys)
+		return fmt.Errorf("%d values, %d second factors, %d recovery codes and %d data keys are still there; "+
+			stopTheHub, left.total(), len(left.SecondFactors)+left.Unconfirmed, left.RecoveryCodes, left.DataKeys)
 	}
 	orgs, err := collect[struct{ ID string }](ctx, tx, `SELECT id FROM organizations ORDER BY id`)
 	if err != nil {

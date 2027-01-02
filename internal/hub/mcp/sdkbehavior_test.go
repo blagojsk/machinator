@@ -140,7 +140,10 @@ func TestSDKSubscriptionPath(t *testing.T) {
 			updated := make(chan string, 8)
 			client := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "v0"}, &mcp.ClientOptions{
 				ResourceUpdatedHandler: func(_ context.Context, req *mcp.ResourceUpdatedNotificationRequest) {
-					updated <- req.Params.URI
+					select {
+					case updated <- req.Params.URI:
+					default:
+					}
 				},
 			})
 			cs, err := client.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: srv.URL},
@@ -155,16 +158,24 @@ func TestSDKSubscriptionPath(t *testing.T) {
 			// Under the 2026-07-28 protocol Subscribe is a held request, so it cannot be waited on.
 			go func() { _ = cs.Subscribe(context.Background(), &mcp.SubscribeParams{URI: uri}) }()
 			server := probe.serverFor(t, uri)
-			if err := server.ResourceUpdated(context.Background(), &mcp.ResourceUpdatedNotificationParams{URI: uri}); err != nil {
-				t.Fatalf("ResourceUpdated: %v", err)
-			}
-			select {
-			case got := <-updated:
-				if got != uri {
-					t.Errorf("notified of %q, want %q", got, uri)
+			// The SDK records the subscription only after SubscribeHandler returns, and sends an update to nobody before
+			// that, so the update is sent until one arrives.
+			timeout := time.After(5 * time.Second)
+			for {
+				err := server.ResourceUpdated(context.Background(), &mcp.ResourceUpdatedNotificationParams{URI: uri})
+				if err != nil {
+					t.Fatalf("ResourceUpdated: %v", err)
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("the subscribed client was never notified")
+				select {
+				case got := <-updated:
+					if got != uri {
+						t.Errorf("notified of %q, want %q", got, uri)
+					}
+					return
+				case <-time.After(10 * time.Millisecond):
+				case <-timeout:
+					t.Fatal("the subscribed client was never notified")
+				}
 			}
 		})
 	}
