@@ -396,7 +396,8 @@ A removed route answers 404, or 405 where another method of its path stays; a re
 exits 2. An AI client keeps the tools it listed before: reconnect it, or have it list them again.
 
 **Ignored settings.** The agent's `--monitor-only`, `--act-units`, `--deploy-root` and `--backup-root` and the hub's
-`--installer-url`, with their environment variables, are still accepted, do nothing, and are each named once in the log.
+`--installer-url`, with their environment variables, are still accepted and do nothing. Each one that is set is named
+once in the log, `--monitor-only` only where it is set to `false`.
 `install.sh` ignores `--with-pack` with a warning.
 
 **Order, and going back.** Upgrade the hub or the agents first: either works with the other on 1.0.0. Going back to
