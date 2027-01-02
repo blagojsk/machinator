@@ -225,6 +225,12 @@ func TestUsageErrors(t *testing.T) {
 		{"no arguments", nil, "no command given"},
 		{"unknown command", []string{"frobnicate"}, "is not a machinator command"},
 		{"hub takes a subcommand argument", []string{"hub", "host"}, "hub takes flags only"},
+		{"app remove without project", []string{"app", "remove", "x", "--env", "production"},
+			"--project and --env are required"},
+		{"app remove without env", []string{"app", "remove", "x", "--project", "shop"}, "--project and --env are required"},
+		{"env remove without project", []string{"env", "remove", "x"}, "--project is required"},
+		{"what follows -- is no flag", []string{"host", "list", "--", "--database-url"},
+			`unexpected argument "--database-url"`},
 		{"unknown host subcommand", []string{"host", "frobnicate"}, "is not a host subcommand"},
 		{"hub without database", []string{"hub"}, "--database-url is required"},
 		{"host list without database", []string{"host", "list"}, "--database-url is required"},
@@ -1678,16 +1684,17 @@ func TestTokenCreateProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	project, err := st.Org(org.ID).AddProject(ctx, "shop", "")
+	host, _, err := st.Org(org.ID).AddHost(ctx, "web-1")
 	if err != nil {
 		t.Fatal(err)
 	}
+	project := storetest.EarlierReleaseAt(t, dsn, org.ID, host.ID, host.ID).One.Project
 	code, stdout, stderr := runCLI(t, "token", "create", "--name", "ci", "--project", "shop", "--database-url", dsn)
 	if code != exitOK || !strings.Contains(stdout, "restricted to project shop") {
 		t.Fatalf("exit %d, stdout %s stderr %s", code, stdout, stderr)
 	}
 	_, list, _ := runCLI(t, "token", "list", "--database-url", dsn)
-	if !strings.Contains(list, project.ID) {
+	if !strings.Contains(list, project) {
 		t.Errorf("token list does not name the project:\n%s", list)
 	}
 	if code, _, _ := runCLI(t, "token", "create", "--name", "x", "--project", "nope", "--database-url", dsn); code == exitOK {
@@ -1927,4 +1934,22 @@ func TestTokenCreateCompletesAfterAFailedEvent(t *testing.T) {
 	if len(events) != 1 || events[0].Message != "token claude created" || events[0].Actor != operatorActor() {
 		t.Errorf("events = %+v, want one %q by %q", events, "token claude created", operatorActor())
 	}
+}
+
+// openOrgStore opens dsn directly, the way every management command does,
+// and returns the handle scoped to the named organization -- what these
+// tests read the database back through, rather than through the CLI that
+// wrote it.
+func openOrgStore(t *testing.T, dsn, orgName string) (*store.Store, *store.OrgStore) {
+	t.Helper()
+	st, err := store.Open(context.Background(), dsn)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	org, err := st.OrganizationByName(context.Background(), orgName)
+	if err != nil {
+		t.Fatalf("OrganizationByName: %v", err)
+	}
+	return st, st.Org(org.ID)
 }

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -97,19 +96,8 @@ func readSecretsKeyFile(path string, logger *slog.Logger) ([]byte, error) {
 	return key, nil
 }
 
-// useKeys puts a store a command opened in the mode its database is in: wrapped, where the key file unwraps the
-// hub's data keys, or direct, where the environment variable's key, or failing that the file's, is the key.
-func useKeys(ctx context.Context, st *store.Store, k secretsKeys, usage func()) error {
-	wrapped, err := st.Wrapped(ctx)
-	if err != nil {
-		return err
-	}
-	if wrapped {
-		if k.file == nil {
-			return store.ErrNoKeyFile
-		}
-		return st.UseKeyFiles(ctx, k.file)
-	}
+// useKeys gives a store a command opened in direct mode its master key.
+func useKeys(st *store.Store, k secretsKeys, usage func()) error {
 	switch {
 	case k.env != "":
 		return st.UseSecretsKey(k.env)
