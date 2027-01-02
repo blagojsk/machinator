@@ -186,6 +186,9 @@ func (s *Store) TOTPSecret(ctx context.Context, userID string) (string, error) {
 // is keep, in one transaction; an empty keep ends them all. It is accepted
 // only for an unconfirmed secret and a step newer than the last one accepted,
 // one row or ErrCodeRefused, so two requests with one code cannot both pass.
+//
+// In wrapped mode it also needs an active data key in the database, or returns ErrNoSecretsKey: a hub that runs on
+// after the key was retired still holds the old one in memory, and would turn on what no later start can open.
 func (s *Store) ConfirmTOTP(ctx context.Context, userID string, step int64, codes []string, keep string) error {
 	hashes, err := s.hashCodes(codes)
 	if err != nil {
@@ -194,12 +197,18 @@ func (s *Store) ConfirmTOTP(ctx context.Context, userID string, step int64, code
 	return s.inTx(ctx, "confirm second factor", func(tx pgx.Tx) error {
 		const enable = `UPDATE users SET totp_enabled = TRUE, totp_started_at = NULL, totp_last_step = $2,
 			totp_failures = 0, totp_locked_until = NULL
-			WHERE id = $1 AND NOT totp_enabled AND totp_secret_ciphertext IS NOT NULL AND totp_last_step < $2`
-		tag, err := tx.Exec(ctx, enable, userID, step)
+			WHERE id = $1 AND NOT totp_enabled AND totp_secret_ciphertext IS NOT NULL AND totp_last_step < $2
+				AND (NOT $3 OR EXISTS (SELECT 1 FROM secrets_keys WHERE purpose = 'data' AND state = 'active'))`
+		tag, err := tx.Exec(ctx, enable, userID, step, s.secretsKey.wrapped())
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() != 1 {
+			if s.secretsKey.wrapped() {
+				if wrapped, err := s.Wrapped(ctx); err != nil || !wrapped {
+					return errors.Join(err, ErrNoSecretsKey)
+				}
+			}
 			return ErrCodeRefused
 		}
 		if err := replaceCodes(ctx, tx, userID, hashes); err != nil {

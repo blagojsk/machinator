@@ -377,7 +377,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s env list|remove --project P\n", Program)
 	fmt.Fprintf(w, "  %s app list|remove ...             applications, on the hosts they run on\n", Program)
 	fmt.Fprintf(w, "  %s tag add|remove|list ...\n", Program)
-	fmt.Fprintf(w, "  %s secrets rotate|status ...         rotate the secrets key, or show where it stands\n", Program)
+	fmt.Fprintf(w, "  %s secrets rotate|status|retire ...  rotate the secrets key, show where it stands, or retire it\n", Program)
 	fmt.Fprintf(w, "  %s plan list                     the hosted mode's plans\n", Program)
 	fmt.Fprintf(w, "  %s plan set ID --host-limit N --price MINOR --provider-ref LINK\n", Program)
 	fmt.Fprintf(w, "  %s version\n", Program)

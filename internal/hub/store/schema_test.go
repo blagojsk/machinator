@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -258,6 +259,27 @@ func migratedConn(t *testing.T) *pgx.Conn {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	return connect(t, dsn)
+}
+
+// TestEverySealedTableLetsTheHubsOwnPassThrough guards the counts of sealed values: under a policy without the hub's own
+// setting they would be zero, and a hub would start without the key it needs or retire one that still seals something.
+func TestEverySealedTableLetsTheHubsOwnPassThrough(t *testing.T) {
+	t.Parallel()
+	conn := migratedConn(t)
+	for _, name := range store.SealedColumns() {
+		table, _, _ := strings.Cut(name, ".")
+		var bound, through bool
+		err := conn.QueryRow(context.Background(), `SELECT c.relrowsecurity, COALESCE(bool_or(
+				p.qual LIKE '%app.across%' AND COALESCE(p.with_check, p.qual) LIKE '%app.across%'), FALSE)
+			FROM pg_class c LEFT JOIN pg_policies p ON p.schemaname = 'public' AND p.tablename = c.relname
+			WHERE c.oid = ('public.' || $1)::regclass GROUP BY c.relrowsecurity`, table).Scan(&bound, &through)
+		if err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		if bound && !through {
+			t.Errorf("%s has row-level security and no policy for app.across", table)
+		}
+	}
 }
 
 func TestEveryByteaColumnIsInTheRotationInventory(t *testing.T) {

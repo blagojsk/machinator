@@ -463,8 +463,11 @@ func (s *Service) confirmEnrolment(ctx context.Context, user model.User, input, 
 		return nil, err
 	}
 	if err := s.st.ConfirmTOTP(ctx, user.ID, step, codes, keepSession); err != nil {
-		if errors.Is(err, store.ErrCodeRefused) {
+		switch {
+		case errors.Is(err, store.ErrCodeRefused):
 			return nil, ErrCodeInvalid
+		case errors.Is(err, store.ErrNoSecretsKey):
+			return nil, ErrNoSecretsKey
 		}
 		return nil, err
 	}
