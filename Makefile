@@ -28,6 +28,8 @@ quick: gofmt-check vet staticcheck goreleaser-check specs-check ops release-look
 release-lookup:
 	.github/scripts/test-release-tag.sh
 	standards/scripts/test-next-version.sh
+	.github/scripts/test-check-module-path.sh
+	.github/scripts/check-module-path.sh
 
 site-check:
 	.github/scripts/test-check-site.sh
