@@ -292,7 +292,7 @@ func TestStreamEndsWhenNobodyWatches(t *testing.T) {
 	f := newFixture(t)
 	streamStartGrace = restore
 
-	id := f.newStream(f.orgID, "host-1", streamOptions{})
+	id := f.newStream(f.orgID, "host-1", "")
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
@@ -304,35 +304,8 @@ func TestStreamEndsWhenNobodyWatches(t *testing.T) {
 	t.Fatalf("the stream was still open %s after it was created with no watcher", streamStartGrace)
 }
 
-// TestDeployStreamOutlivesItsWatchers covers the one difference between the
-// two kinds of stream: a build log is produced whether or not anybody is
-// watching, so it does not end when the last of them leaves and does not
-// need one to begin with.
-func TestDeployStreamOutlivesItsWatchers(t *testing.T) {
-	f := newFixture(t)
-	id := f.newStream(f.orgID, "host-1", streamOptions{deploymentID: "deploy-1"})
-
-	watch, err := f.WatchStream(f.principal("actor"), id)
-	if err != nil {
-		t.Fatalf("WatchStream: %v", err)
-	}
-	watch.Close()
-
-	if err := f.WriteStream(id, []byte("still building\n")); err != nil {
-		t.Fatalf("WriteStream after the last watcher left: %v, want the stream still open", err)
-	}
-	if got := f.streamForDeployment("deploy-1"); got != id {
-		t.Errorf("streamForDeployment = %q, want %q", got, id)
-	}
-
-	f.EndStream(id, "the deploy finished")
-	if got := f.streamForDeployment("deploy-1"); got != "" {
-		t.Errorf("streamForDeployment after the end = %q, want it forgotten", got)
-	}
-}
-
-// TestStreamsEndWhenTheHubStops covers what a live stream holds open: its watcher, the host's upload and a terminal's
-// input all end, each told why.
+// TestStreamsEndWhenTheHubStops covers what a live stream holds open: its watcher and the host's upload end, and the
+// watcher is told why.
 func TestStreamsEndWhenTheHubStops(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

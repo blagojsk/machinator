@@ -26,8 +26,8 @@ type rotationFixture struct {
 	now     time.Time
 }
 
-// newRotationFixture is a hub in wrapped mode whose active data key is keyAge old, with two organizations and a
-// variable in the first.
+// newRotationFixture is a hub in wrapped mode whose active data key is keyAge old, with two organizations and a person
+// with a second factor.
 func newRotationFixture(t *testing.T, every, keyAge time.Duration) *rotationFixture {
 	t.Helper()
 	ctx := context.Background()
@@ -57,9 +57,12 @@ func newRotationFixture(t *testing.T, every, keyAge time.Duration) *rotationFixt
 		}
 		f.orgs = append(f.orgs, rec.ID)
 	}
-	if _, err := f.st.Org(f.orgs[0]).SetVariable(ctx, model.Variable{
-		Scope: model.OrganizationScope, Name: "V", Value: "v"}); err != nil {
-		t.Fatalf("SetVariable: %v", err)
+	user, _, err := f.st.CreateUser(ctx, store.NewUser{Email: "person@example.test"})
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if err := f.st.StartTOTPEnrolment(ctx, user.ID, "JBSWY3DPEHPK3PXP", f.now); err != nil {
+		t.Fatalf("StartTOTPEnrolment: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	f.svc = New(f.st, Config{Logger: logger, Clock: func() time.Time { return f.now }, SecretsRotateEvery: every}, nil)
@@ -147,7 +150,7 @@ func TestAdvanceSecretsRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = conn.Close(ctx) }()
-		if _, err := conn.Exec(ctx, `UPDATE variables SET value_ciphertext = '\x00112233'::bytea`); err != nil {
+		if _, err := conn.Exec(ctx, `UPDATE users SET totp_secret_ciphertext = '\x00112233'::bytea`); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.svc.AdvanceSecretsRotation(ctx, store.StartedBySchedule); err == nil {
@@ -198,8 +201,7 @@ func TestAdvanceSecretsRotation(t *testing.T) {
 	})
 }
 
-// TestSecretsRotationNeverHoldsTheTicker is the shape of startCloudPoll's test: a pass blocked on a row lock must
-// not hold Run's select.
+// TestSecretsRotationNeverHoldsTheTicker: a pass blocked on a row lock must not hold Run's select.
 func TestSecretsRotationNeverHoldsTheTicker(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -213,7 +215,7 @@ func TestSecretsRotationNeverHoldsTheTicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM variables FOR UPDATE`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM users FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
 

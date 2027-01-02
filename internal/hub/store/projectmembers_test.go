@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/internal/hub/store/storetest"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -27,10 +28,7 @@ func member(t *testing.T, s *store.Store, org *store.OrgStore, email string, rol
 func TestSetGrant(t *testing.T) {
 	s, org := newStore(t)
 	ctx := context.Background()
-	project, err := org.AddProject(ctx, "api", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := storetest.Project(t, s, org.OrgID(), "api")
 	alice := member(t, s, org, "alice@example.test", model.RoleOperator)
 	outsider, _, err := s.CreateUser(ctx, store.NewUser{Email: "outsider@example.test"})
 	if err != nil {
@@ -86,8 +84,8 @@ func TestSetGrant(t *testing.T) {
 func TestGrantsReadAndDelete(t *testing.T) {
 	s, org := newStore(t)
 	ctx := context.Background()
-	one, _ := org.AddProject(ctx, "one", "")
-	two, _ := org.AddProject(ctx, "two", "")
+	one := storetest.Project(t, s, org.OrgID(), "one")
+	two := storetest.Project(t, s, org.OrgID(), "two")
 	alice := member(t, s, org, "alice@example.test", model.RoleOperator)
 	bob := member(t, s, org, "bob@example.test", model.RoleViewer)
 
@@ -147,7 +145,7 @@ func TestGrantsCascade(t *testing.T) {
 	ctx := context.Background()
 	t.Run("removing a membership removes the member's grants", func(t *testing.T) {
 		s, org := newStore(t)
-		project, _ := org.AddProject(ctx, "api", "")
+		project := storetest.Project(t, s, org.OrgID(), "api")
 		alice := member(t, s, org, "alice@example.test", model.RoleOperator)
 		if _, _, err := org.SetGrant(ctx, project.ID, alice.ID, model.RoleViewer); err != nil {
 			t.Fatal(err)
@@ -161,7 +159,7 @@ func TestGrantsCascade(t *testing.T) {
 	})
 	t.Run("deleting a project removes its grants and its restricted tokens", func(t *testing.T) {
 		s, org := newStore(t)
-		project, _ := org.AddProject(ctx, "api", "")
+		project := storetest.Project(t, s, org.OrgID(), "api")
 		alice := member(t, s, org, "alice@example.test", model.RoleOperator)
 		if _, _, err := org.SetGrant(ctx, project.ID, alice.ID, model.RoleViewer); err != nil {
 			t.Fatal(err)
@@ -184,15 +182,12 @@ func TestGrantsCascade(t *testing.T) {
 func TestRestrictedToken(t *testing.T) {
 	ctx := context.Background()
 	s, org := newStore(t)
-	project, _ := org.AddProject(ctx, "api", "")
+	project := storetest.Project(t, s, org.OrgID(), "api")
 	other, err := s.AddOrganization(ctx, "other")
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := s.Org(other.ID).AddProject(ctx, "theirs", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	foreign := storetest.Project(t, s, other.ID, "theirs")
 
 	t.Run("a restricted token round-trips", func(t *testing.T) {
 		created, secret, err := org.CreateToken(ctx, "ci", []model.Scope{model.ScopeAct}, time.Time{}, project.ID)

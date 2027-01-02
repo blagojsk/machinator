@@ -164,7 +164,16 @@ func DeriveOrgKey(master []byte, orgID string) ([]byte, error) { return orgSecre
 
 // OpenSealed opens one organization's sealed value with the key in use.
 func (s *Store) OpenSealed(orgID string, sealed []byte) (string, error) {
-	return openValue(s.secretsKey, orgID, sealed)
+	return s.secretsKey.open(func(master []byte) (string, error) { return openUnder(master, orgID, sealed) })
+}
+
+// Seal seals a value of an organization under the key the store seals with.
+func (s *Store) Seal(orgID, value string) ([]byte, error) {
+	master, err := s.secretsKey.sealKey()
+	if err != nil {
+		return nil, err
+	}
+	return sealUnder(master, orgID, value)
 }
 
 // RingReloads counts how many times the ring read secrets_keys because an open failed.

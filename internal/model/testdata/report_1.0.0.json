@@ -1,0 +1,155 @@
+{
+  "host": {
+    "hostname": "hostname",
+    "os": "os",
+    "kernel": "kernel",
+    "arch": "arch",
+    "cpus": 7,
+    "mem_total": 7,
+    "boot_time": "2026-01-01T08:00:00Z",
+    "agent_version": "agentversion"
+  },
+  "sample": {
+    "at": "2026-01-01T08:00:00Z",
+    "cpu_percent": 1.5,
+    "mem_used": 7,
+    "mem_total": 7,
+    "swap_used": 7,
+    "swap_total": 7,
+    "disk_used": 7,
+    "disk_total": 7,
+    "load1": 1.5,
+    "load5": 1.5,
+    "load15": 1.5,
+    "net_rx": 7,
+    "net_tx": 7,
+    "mounts": [
+      {
+        "path": "path",
+        "fstype": "fstype",
+        "total": 7,
+        "used": 7
+      }
+    ]
+  },
+  "systemd": true,
+  "units": [
+    {
+      "name": "name",
+      "description": "description",
+      "load_state": "loadstate",
+      "active_state": "activestate",
+      "sub_state": "substate",
+      "restarts_since": 7
+    }
+  ],
+  "units_failed": true,
+  "docker": true,
+  "containers": [
+    {
+      "id": "id",
+      "name": "name",
+      "image": "image",
+      "state": "state",
+      "status": "status",
+      "created": "2026-01-01T08:00:00Z",
+      "labels": {
+        "key": "labels"
+      },
+      "health": "health",
+      "exit_code": 7,
+      "restart_policy": "restartpolicy"
+    }
+  ],
+  "container_samples": [
+    {
+      "container_id": "containerid",
+      "name": "name",
+      "at": "2026-01-01T08:00:00Z",
+      "cpu_percent": 1.5,
+      "mem_used": 7,
+      "mem_limit": 7,
+      "net_rx": 7,
+      "net_tx": 7,
+      "restarts": 7,
+      "restarts_since": 7
+    }
+  ],
+  "processes": [
+    {
+      "pid": 7,
+      "ppid": 7,
+      "user": "user",
+      "command": "command",
+      "cpu_percent": 1.5,
+      "rss": 7,
+      "started_at": "2026-01-01T08:00:00Z"
+    }
+  ],
+  "listeners": [
+    {
+      "proto": "proto",
+      "address": "address",
+      "port": 7,
+      "pid": 7,
+      "command": "command"
+    }
+  ],
+  "containers_failed": true,
+  "units_unknown": [
+    "unitsunknown"
+  ],
+  "restarts_unknown": true,
+  "os_updates": {
+    "pending": 7,
+    "security": 7,
+    "security_since": "2026-01-01T08:00:00Z",
+    "reboot_required_since": "2026-01-01T08:00:00Z",
+    "reboot_packages": [
+      "rebootpackages"
+    ],
+    "checked_at": "2026-01-01T08:00:00Z"
+  },
+  "certificates": [
+    {
+      "name": "name",
+      "not_after": "2026-01-01T08:00:00Z",
+      "error": "error"
+    }
+  ],
+  "engines": [
+    {
+      "target_id": "targetid",
+      "kind": "kind",
+      "at": "2026-01-01T08:00:00Z",
+      "present": true,
+      "postgresql": {
+        "connections_used": 7,
+        "connections_max": 7,
+        "database_bytes": 7,
+        "xact_commit": 7,
+        "xact_rollback": 7,
+        "cache_hit_ratio": 1.5,
+        "is_replica": true,
+        "replication_lag_seconds": 1.5,
+        "longest_query_seconds": 1.5,
+        "min_connections_used": 7,
+        "max_connections_used": 7,
+        "min_cache_hit_ratio": 1.5,
+        "max_cache_hit_ratio": 1.5
+      },
+      "nginx": {
+        "active_connections": 7,
+        "accepted": 7,
+        "handled": 7,
+        "requests": 7,
+        "reading": 7,
+        "writing": 7,
+        "waiting": 7,
+        "min_active_connections": 7,
+        "max_active_connections": 7
+      }
+    }
+  ],
+  "engines_revision": "enginesrevision"
+}

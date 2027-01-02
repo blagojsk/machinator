@@ -293,15 +293,6 @@ func TestPollerReportsAndRunsCommands(t *testing.T) {
 		}
 	})
 
-	t.Run("a restart is refused and never reaches the host", func(t *testing.T) {
-		if _, err := svc.RestartUnit(ctx, principal(orgID), host, "nginx.service"); !errors.Is(err, hub.ErrMonitorOnly) {
-			t.Errorf("RestartUnit = %v, want the refusal", err)
-		}
-		if got := f.Restarted(t); len(got) != 0 {
-			t.Errorf("restarted = %v, want nothing", got)
-		}
-	})
-
 	t.Run("logs come back over the same connection", func(t *testing.T) {
 		result, err := svc.UnitLogs(ctx, host, "nginx.service", hub.LogQuery{Lines: 10})
 		if err != nil {
@@ -316,6 +307,11 @@ func TestPollerReportsAndRunsCommands(t *testing.T) {
 	})
 
 	stop()
+	t.Run("nothing on the host was changed", func(t *testing.T) {
+		if verbs, posts := f.UnitVerbs(t), f.DockerPosts(); len(f.Restarted(t))+len(verbs)+len(posts) != 0 {
+			t.Errorf("restarted %v, unit verbs %v, docker posts %v; want none", f.Restarted(t), verbs, posts)
+		}
+	})
 }
 
 // TestPollerKeepsOrganizationsApart is the cross-organization case for a

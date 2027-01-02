@@ -215,11 +215,3 @@ func (s *Service) AdminOrganizations(ctx context.Context, v Viewer) ([]Organizat
 	}
 	return out, nil
 }
-
-// CanOperateIn reports whether the viewer may write inside a project: it reaches it and its role there is operator
-// or above. The dashboard draws a project's buttons from it.
-func (v Viewer) CanOperateIn(projectID string) bool { return CanOperate(v.Principal(), projectID) }
-
-// CanConfigurePreviews reports whether the viewer may change an application's preview settings: an owner or an admin
-// that reaches every project, the same rule Service.SetPreviewSettings holds.
-func (v Viewer) CanConfigurePreviews() bool { return requireOwnerOrAdmin(v.Principal()) == nil }

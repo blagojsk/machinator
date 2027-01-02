@@ -42,13 +42,6 @@ func mayOperate(p model.Principal, projectID string) error {
 	return fmt.Errorf("%w: your role in this project does not allow it", ErrForbidden)
 }
 
-// canOperate is mayOperate as a yes or no, for a page deciding whether to draw a button.
-func canOperate(p model.Principal, projectID string) bool { return mayOperate(p, projectID) == nil }
-
-// CanOperate reports whether the principal may write inside the project: it reaches it and its role there is
-// operator or above.
-func CanOperate(p model.Principal, projectID string) bool { return canOperate(p, projectID) }
-
 // refuseRestrictedToken is the first line of every organization-scoped write: a token restricted to a project
 // writes only what hangs off that project.
 func refuseRestrictedToken(p model.Principal) error {
@@ -82,25 +75,6 @@ func requireOwnerOrAdmin(p model.Principal) error {
 	return nil
 }
 
-// projectOfEnvironment returns the project an environment is in; an environment the organization does not hold is
-// store.ErrNotFound.
-func (s *Service) projectOfEnvironment(ctx context.Context, p model.Principal, environmentID string) (string, error) {
-	env, err := s.org(p).EnvironmentByID(ctx, environmentID)
-	if err != nil {
-		return "", err
-	}
-	return env.ProjectID, nil
-}
-
-// projectOfApplication returns the project an application is in.
-func (s *Service) projectOfApplication(ctx context.Context, p model.Principal, applicationID string) (string, error) {
-	app, err := s.org(p).ApplicationByID(ctx, applicationID)
-	if err != nil {
-		return "", err
-	}
-	return app.ProjectID, nil
-}
-
 // applicationProjects is the project of every application of the organization by application id, from one read of
 // the applications, for the lists that carry an application id and no project.
 func (s *Service) applicationProjects(ctx context.Context, p model.Principal) (map[string]string, error) {
@@ -116,32 +90,28 @@ func (s *Service) applicationProjects(ctx context.Context, p model.Principal) (m
 }
 
 // ErrNeedsContainerProject is the refusal of a door that reads inside a container to a principal that does not
-// reach, or may not operate in, the container's project. The container is in a listing the caller can read, so it
+// reach the container's project. The container is in a listing the caller can read, so it
 // is a 403 and not a 404.
 var ErrNeedsContainerProject = fmt.Errorf("%w: this needs access to the container's project", ErrForbidden)
 
-// everyProject is what a stream or a terminal records when only a principal that reaches every project may read it.
+// everyProject is what a stream records when only a principal that reaches every project may read it.
 const everyProject = "*"
 
-// containerReach decides whether p may read inside a container, or open a shell in it when operate is true, and
-// returns what a stream or a terminal opened for it records: the container's project, or everyProject for a
-// container machinator did not deploy and for the host itself (container ""). The owner is resolved for every
+// containerReach decides whether p may read inside a container, and returns what a stream opened for it records: the
+// container's project, or everyProject for a container machinator did not deploy. The owner is resolved for every
 // principal, one that reaches everything included.
-func (s *Service) containerReach(ctx context.Context, p model.Principal, host model.Host, container string,
-	operate bool) (string, error) {
-	project := ""
-	if container != "" {
-		var err error
-		if project, err = s.containerProject(ctx, p, host, container); err != nil {
-			return "", err
-		}
+func (s *Service) containerReach(ctx context.Context, p model.Principal, host model.Host,
+	container string) (string, error) {
+	project, err := s.containerProject(ctx, p, host, container)
+	if err != nil {
+		return "", err
 	}
-	return reachOfProject(p, project, operate)
+	return reachOfProject(p, project)
 }
 
 // reachOfProject is the decision of containerReach once the container's project is known, "" being a container that
-// belongs to no project and the host itself.
-func reachOfProject(p model.Principal, project string, operate bool) (string, error) {
+// belongs to no project.
+func reachOfProject(p model.Principal, project string) (string, error) {
 	if project == "" {
 		if !p.Reach.All() {
 			return "", ErrNeedsEveryProject
@@ -150,9 +120,6 @@ func reachOfProject(p model.Principal, project string, operate bool) (string, er
 	}
 	if !p.Reach.Reaches(project) {
 		return "", ErrNeedsContainerProject
-	}
-	if operate && !canOperate(p, project) {
-		return "", mayOperate(p, project)
 	}
 	return project, nil
 }
@@ -220,27 +187,24 @@ func (s *Service) containerProjects(ctx context.Context, p model.Principal, host
 	return out, nil
 }
 
-// mayReadScope reports whether p may be handed what a stream or terminal opened under scope carries: the
-// organization's own (""), every project's, or one project's, which for a terminal also takes the right to operate.
-func mayReadScope(p model.Principal, scope string, terminal bool) bool {
+// mayReadScope reports whether p may be handed what a stream opened under scope carries: the organization's own (""),
+// every project's, or one project's.
+func mayReadScope(p model.Principal, scope string) bool {
 	switch scope {
 	case "":
 		return true
 	case everyProject:
 		return p.Reach.All()
 	}
-	if terminal {
-		return canOperate(p, scope)
-	}
 	return p.Reach.Reaches(scope)
 }
 
 // ContainerRights is what a principal may do inside one container.
-type ContainerRights struct{ Read, Shell bool }
+type ContainerRights struct{ Read bool }
 
-// ContainerAccess reports what p may do inside each of the given containers of host, by name: read its logs, and
-// open a shell in it. A page draws its links from it, and the doors ask again. The host's containers are resolved to
-// their projects once, not once per container.
+// ContainerAccess reports what p may do inside each of the given containers of host, by name: read its logs. A page
+// draws its links from it, and the doors ask again. The host's containers are resolved to their projects once, not
+// once per container.
 func (s *Service) ContainerAccess(ctx context.Context, p model.Principal, host model.Host,
 	containers []ContainerStatus) (map[string]ContainerRights, error) {
 	listed := make([]model.Container, len(containers))
@@ -251,17 +215,10 @@ func (s *Service) ContainerAccess(ctx context.Context, p model.Principal, host m
 	if err != nil {
 		return nil, err
 	}
-	person := p.User != nil && terminalOpenerOf(p) == nil
 	out := make(map[string]ContainerRights, len(containers))
 	for _, c := range containers {
-		_, readErr := reachOfProject(p, projects[c.Name], false)
-		_, shellErr := reachOfProject(p, projects[c.Name], true)
-		out[c.Name] = ContainerRights{Read: readErr == nil, Shell: shellErr == nil && person}
+		_, err := reachOfProject(p, projects[c.Name])
+		out[c.Name] = ContainerRights{Read: err == nil}
 	}
 	return out, nil
-}
-
-// HostShell reports whether p may open a shell on the host itself: a person who reaches every project.
-func HostShell(p model.Principal) bool {
-	return p.User != nil && terminalOpenerOf(p) == nil && p.Reach.All()
 }

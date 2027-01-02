@@ -56,9 +56,6 @@ import (
 // there. Callers test for it with errors.Is.
 var ErrNotFound = errors.New("not found")
 
-// ErrNoHosts is what queueing the deploy a preview is owed wraps when its application runs on no hosts.
-var ErrNoHosts = errors.New("the application runs on no hosts")
-
 // The migrations are embedded so a copied binary carries its own schema. A
 // deployment is one file scp'd to /usr/local/bin; there is no directory of SQL
 // to ship beside it and nothing to go missing on a VPS.

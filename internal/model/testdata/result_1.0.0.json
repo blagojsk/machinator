@@ -1,0 +1,14 @@
+{
+  "id": "id",
+  "ok": true,
+  "output": "output",
+  "error": "error",
+  "commit": "commit",
+  "image_set": {
+    "key": "imageset"
+  },
+  "config_hash": "confighash",
+  "size_bytes": 7,
+  "stack_revision": 7,
+  "finished_at": "2026-01-01T08:00:00Z"
+}

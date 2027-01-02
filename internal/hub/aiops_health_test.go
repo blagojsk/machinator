@@ -124,9 +124,9 @@ func (f *fixture) healthApplication(t *testing.T) (model.Application, model.Host
 	f.ingest(t, host, report())
 	shop := f.earlier(t, host).One
 	storetest.Exec(t, f.st, `UPDATE applications SET hosts = '{}' WHERE project_id <> $1`, shop.Project)
-	app, err := f.Application(ctx, p, shop.Application)
+	app, err := f.ResolveApplication(ctx, p, shop.Environment, shop.Application)
 	if err != nil {
-		t.Fatalf("Application: %v", err)
+		t.Fatalf("ResolveApplication: %v", err)
 	}
 	f.events.take()
 	return app, host

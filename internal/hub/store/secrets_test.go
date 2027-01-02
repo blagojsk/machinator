@@ -10,7 +10,6 @@ import (
 
 	"github.com/blagojsk/machinator/internal/hub/store"
 	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
 )
 
 // randomKey is a master key in the shape MACHINATOR_SECRETS_KEY carries.
@@ -71,15 +70,12 @@ func TestSecretsRoundTripAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add organization b: %v", err)
 	}
-	set(t, st.Org(a.ID), model.Variable{Scope: model.OrganizationScope, Name: "TOKEN", Value: "s3cret"})
+	setVariable(t, st, a.ID, "TOKEN", "s3cret")
 
 	t.Run("round trip", func(t *testing.T) {
-		vars, err := st.Org(a.ID).ListVariables(ctx, store.VariableFilter{})
-		if err != nil {
-			t.Fatalf("ListVariables: %v", err)
-		}
-		if len(vars) != 1 || vars[0].Value != "s3cret" {
-			t.Fatalf("read back %+v, want one variable holding s3cret", vars)
+		vars, err := variables(st, a.ID)
+		if err != nil || len(vars) != 1 || vars["TOKEN"] != "s3cret" {
+			t.Fatalf("read back %v, %v, want one variable holding s3cret", vars, err)
 		}
 	})
 
@@ -96,7 +92,7 @@ func TestSecretsRoundTripAndIsolation(t *testing.T) {
 		if _, err := conn.Exec(ctx, copyRow, b.ID, a.ID); err != nil {
 			t.Fatalf("copy ciphertext into the other organization: %v", err)
 		}
-		_, err := st.Org(b.ID).ListVariables(ctx, store.VariableFilter{})
+		_, err := variables(st, b.ID)
 		if !errors.Is(err, store.ErrDecrypt) {
 			t.Errorf("another organization's read = %v, want ErrDecrypt", err)
 		}
@@ -104,7 +100,7 @@ func TestSecretsRoundTripAndIsolation(t *testing.T) {
 
 	t.Run("wrong key does not open", func(t *testing.T) {
 		other := openWithKey(t, dsn, randomKey(t))
-		_, err := other.Org(a.ID).ListVariables(ctx, store.VariableFilter{})
+		_, err := variables(other, a.ID)
 		if !errors.Is(err, store.ErrDecrypt) {
 			t.Errorf("another key's read = %v, want ErrDecrypt", err)
 		}
@@ -116,12 +112,11 @@ func TestSecretsRoundTripAndIsolation(t *testing.T) {
 			t.Fatalf("store.Open: %v", err)
 		}
 		t.Cleanup(func() { _ = none.Close() })
-		if _, err := none.Org(a.ID).ListVariables(ctx, store.VariableFilter{}); !errors.Is(err, store.ErrNoSecretsKey) {
-			t.Errorf("ListVariables with no key = %v, want ErrNoSecretsKey", err)
+		if _, err := variables(none, a.ID); !errors.Is(err, store.ErrNoSecretsKey) {
+			t.Errorf("opening with no key = %v, want ErrNoSecretsKey", err)
 		}
-		set := model.Variable{Scope: model.OrganizationScope, Name: "X", Value: "y"}
-		if _, err := none.Org(a.ID).SetVariable(ctx, set); !errors.Is(err, store.ErrNoSecretsKey) {
-			t.Errorf("SetVariable with no key = %v, want ErrNoSecretsKey", err)
+		if _, err := none.Seal(a.ID, "y"); !errors.Is(err, store.ErrNoSecretsKey) {
+			t.Errorf("sealing with no key = %v, want ErrNoSecretsKey", err)
 		}
 	})
 }
@@ -143,139 +138,31 @@ func TestSecretsKeyRotation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("add organization: %v", err)
 	}
-	set(t, st.Org(a.ID), model.Variable{Scope: model.OrganizationScope, Name: "ONE", Value: "1"})
-	set(t, st.Org(a.ID), model.Variable{Scope: model.OrganizationScope, Name: "TWO", Value: "2", Secret: true})
-	set(t, st.Org(b.ID), model.Variable{Scope: model.OrganizationScope, Name: "THREE", Value: "3"})
-	if _, err := st.Org(a.ID).AddCloudCredential(ctx, model.Hetzner, "prod", "hetzner-secret-token"); err != nil {
-		t.Fatalf("AddCloudCredential: %v", err)
-	}
-	if _, err := st.Org(a.ID).AddGitSource(ctx, model.DeployKeySource, "ci",
-		model.GitSourceConfig{PrivateKey: fakePrivateKey}, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA ci"); err != nil {
-		t.Fatalf("AddGitSource: %v", err)
-	}
-	if _, err := st.Org(a.ID).AddTunnelCredential(ctx, model.CloudflareTunnel, "cf-prod",
-		model.TunnelCredentialConfig{AccountID: "acct-1", ZoneID: "zone-1", APIToken: cloudflareAPIToken},
-		"", ""); err != nil {
-		t.Fatalf("AddTunnelCredential: %v", err)
-	}
+	setVariable(t, st, a.ID, "ONE", "1")
+	setVariable(t, st, a.ID, "TWO", "2")
+	setVariable(t, st, b.ID, "THREE", "3")
 
 	rotation, err := st.RotateSecretsKey(ctx, second)
 	if err != nil {
 		t.Fatalf("RotateSecretsKey: %v", err)
 	}
-	counts := rotation.Organizations
-	byOrgVars, byOrgCreds, byOrgSources, byOrgTunnels := map[string]int{}, map[string]int{}, map[string]int{}, map[string]int{}
-	for _, c := range counts {
-		byOrgVars[c.OrgID] = c.Variables
-		byOrgCreds[c.OrgID] = c.CloudCredentials
-		byOrgSources[c.OrgID] = c.GitSources
-		byOrgTunnels[c.OrgID] = c.TunnelCredentials
+	if n := ownCount(t, rotation, a.ID).Variables; n != 2 {
+		t.Errorf("re-encrypted %d variables of a, want 2", n)
 	}
-	if byOrgVars[a.ID] != 2 || byOrgVars[b.ID] != 1 {
-		t.Errorf("variable counts %+v, want 2 for a and 1 for b", byOrgVars)
-	}
-	if byOrgCreds[a.ID] != 1 || byOrgCreds[b.ID] != 0 {
-		t.Errorf("cloud credential counts %+v, want 1 for a and 0 for b", byOrgCreds)
-	}
-	if byOrgSources[a.ID] != 1 || byOrgSources[b.ID] != 0 {
-		t.Errorf("git source counts %+v, want 1 for a and 0 for b", byOrgSources)
-	}
-	if byOrgTunnels[a.ID] != 1 || byOrgTunnels[b.ID] != 0 {
-		t.Errorf("tunnel credential counts %+v, want 1 for a and 0 for b", byOrgTunnels)
+	if n := ownCount(t, rotation, b.ID).Variables; n != 1 {
+		t.Errorf("re-encrypted %d variables of b, want 1", n)
 	}
 
 	t.Run("new key opens", func(t *testing.T) {
-		fresh := openWithKey(t, dsn, second)
-		vars, err := fresh.Org(a.ID).ListVariables(ctx, store.VariableFilter{})
-		if err != nil {
-			t.Fatalf("ListVariables: %v", err)
-		}
-		if len(vars) != 2 {
-			t.Fatalf("read back %d variables, want 2", len(vars))
-		}
-		// ONE sorts before TWO, and a secret still reads as redacted after a
-		// rotation: rotation changes the key, never what may be shown.
-		if vars[0].Value != "1" {
-			t.Errorf("ONE = %q, want 1", vars[0].Value)
-		}
-		if vars[1].Value != model.Redacted {
-			t.Errorf("TWO = %q, want %q", vars[1].Value, model.Redacted)
-		}
-
-		creds, err := fresh.Org(a.ID).ListCloudCredentials(ctx)
-		if err != nil {
-			t.Fatalf("ListCloudCredentials: %v", err)
-		}
-		if len(creds) != 1 {
-			t.Fatalf("read back %d cloud credentials, want 1", len(creds))
-		}
-		_, token, err := fresh.Org(a.ID).CloudCredentialToken(ctx, creds[0].ID)
-		if err != nil {
-			t.Fatalf("CloudCredentialToken under the new key: %v", err)
-		}
-		if token != "hetzner-secret-token" {
-			t.Errorf("token = %q, want the original", token)
-		}
-
-		sources, err := fresh.Org(a.ID).ListGitSources(ctx)
-		if err != nil {
-			t.Fatalf("ListGitSources: %v", err)
-		}
-		if len(sources) != 1 {
-			t.Fatalf("read back %d git sources, want 1", len(sources))
-		}
-		config, err := fresh.Org(a.ID).GitSourceConfig(ctx, sources[0].ID)
-		if err != nil {
-			t.Fatalf("GitSourceConfig under the new key: %v", err)
-		}
-		if config.PrivateKey != fakePrivateKey {
-			t.Errorf("private key = %q, want the original", config.PrivateKey)
-		}
-
-		tunnels, err := fresh.Org(a.ID).ListTunnelCredentials(ctx)
-		if err != nil {
-			t.Fatalf("ListTunnelCredentials: %v", err)
-		}
-		if len(tunnels) != 1 {
-			t.Fatalf("read back %d tunnel credentials, want 1", len(tunnels))
-		}
-		tunnelConfig, err := fresh.Org(a.ID).TunnelCredentialConfig(ctx, tunnels[0].ID)
-		if err != nil {
-			t.Fatalf("TunnelCredentialConfig under the new key: %v", err)
-		}
-		if tunnelConfig.APIToken != cloudflareAPIToken {
-			t.Errorf("api token = %q, want the original", tunnelConfig.APIToken)
+		vars, err := variables(openWithKey(t, dsn, second), a.ID)
+		if err != nil || len(vars) != 2 || vars["ONE"] != "1" || vars["TWO"] != "2" {
+			t.Errorf("read back %v, %v, want both values unchanged", vars, err)
 		}
 	})
 
 	t.Run("old key does not", func(t *testing.T) {
-		stale := openWithKey(t, dsn, first)
-		_, err := stale.Org(a.ID).ListVariables(ctx, store.VariableFilter{})
-		if !errors.Is(err, store.ErrDecrypt) {
+		if _, err := variables(openWithKey(t, dsn, first), a.ID); !errors.Is(err, store.ErrDecrypt) {
 			t.Errorf("the old key's read = %v, want ErrDecrypt", err)
-		}
-		creds, err := stale.Org(a.ID).ListCloudCredentials(ctx)
-		if err != nil {
-			t.Fatalf("ListCloudCredentials: %v", err)
-		}
-		if _, _, err := stale.Org(a.ID).CloudCredentialToken(ctx, creds[0].ID); !errors.Is(err, store.ErrDecrypt) {
-			t.Errorf("the old key's cloud credential read = %v, want ErrDecrypt", err)
-		}
-
-		sources, err := stale.Org(a.ID).ListGitSources(ctx)
-		if err != nil {
-			t.Fatalf("ListGitSources: %v", err)
-		}
-		if _, err := stale.Org(a.ID).GitSourceConfig(ctx, sources[0].ID); !errors.Is(err, store.ErrDecrypt) {
-			t.Errorf("the old key's git source read = %v, want ErrDecrypt", err)
-		}
-
-		tunnels, err := stale.Org(a.ID).ListTunnelCredentials(ctx)
-		if err != nil {
-			t.Fatalf("ListTunnelCredentials: %v", err)
-		}
-		if _, err := stale.Org(a.ID).TunnelCredentialConfig(ctx, tunnels[0].ID); !errors.Is(err, store.ErrDecrypt) {
-			t.Errorf("the old key's tunnel credential read = %v, want ErrDecrypt", err)
 		}
 	})
 }
@@ -295,12 +182,44 @@ func openWithKey(t *testing.T, dsn, key string) *store.Store {
 	return st
 }
 
-// set writes one variable and fails the test if it could not.
-func set(t *testing.T, org *store.OrgStore, v model.Variable) model.Variable {
+// setVariable writes a variable of an organization, sealed under the key st seals with, as the releases that had
+// variables did. No method writes one.
+func setVariable(t *testing.T, st *store.Store, orgID, name, value string) {
 	t.Helper()
-	stored, err := org.SetVariable(context.Background(), v)
+	sealed, err := st.Seal(orgID, value)
 	if err != nil {
-		t.Fatalf("SetVariable(%s): %v", v.Name, err)
+		t.Fatalf("seal %s: %v", name, err)
 	}
-	return stored
+	err = st.Exec(context.Background(), `INSERT INTO variables (id, org_id, scope, scope_id, name, value_ciphertext,
+		secret, build_time, created_at, updated_at) VALUES (substr(md5($1 || $2), 1, 8), $1, 'organization', '', $2, $3, false,
+		false, now(), now()) ON CONFLICT (org_id, scope, scope_id, name) DO UPDATE SET value_ciphertext = $3`,
+		orgID, name, sealed)
+	if err != nil {
+		t.Fatalf("store %s: %v", name, err)
+	}
+}
+
+// variables opens every variable of an organization with st's key, by name.
+func variables(st *store.Store, orgID string) (map[string]string, error) {
+	ctx := context.Background()
+	const of = ` FROM variables WHERE org_id = $1`
+	n, err := st.Count(ctx, `SELECT count(*)`+of, orgID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, n)
+	for i := range n {
+		sealed, err := st.Bytes(ctx, `SELECT value_ciphertext`+of+` ORDER BY id OFFSET $2 LIMIT 1`, orgID, i)
+		if err != nil {
+			return nil, err
+		}
+		name, err := st.Bytes(ctx, `SELECT convert_to(name, 'UTF8')`+of+` ORDER BY id OFFSET $2 LIMIT 1`, orgID, i)
+		if err != nil {
+			return nil, err
+		}
+		if out[string(name)], err = st.OpenSealed(orgID, sealed); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }

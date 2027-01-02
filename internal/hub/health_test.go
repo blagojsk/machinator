@@ -234,9 +234,9 @@ func TestServiceApplicationHealth(t *testing.T) {
 					}
 				}
 			}
-			got, err := f.Application(ctx, p, shop.Application)
+			got, err := f.ResolveApplication(ctx, p, shop.Environment, shop.Application)
 			if err != nil {
-				t.Fatalf("Application: %v", err)
+				t.Fatalf("ResolveApplication: %v", err)
 			}
 			if got.Health != tt.want {
 				t.Errorf("health = %q, want %q", got.Health, tt.want)
@@ -246,21 +246,6 @@ func TestServiceApplicationHealth(t *testing.T) {
 				t.Errorf("ListApplications = %+v, %v, want one with health %q", list, err, tt.want)
 			}
 		})
-	}
-}
-
-func TestUpdateApplicationIgnoresHealthSent(t *testing.T) {
-	f := newFixture(t)
-	ctx := context.Background()
-	p := f.principal("claude")
-	app, _ := f.healthApplication(t)
-	app.Health = model.ApplicationHealthy
-	updated, err := f.UpdateApplication(ctx, p, app)
-	if err != nil {
-		t.Fatalf("UpdateApplication: %v", err)
-	}
-	if updated.Health != model.ApplicationUnknown {
-		t.Errorf("health = %q, want the derived unknown (no containers reported), not what was sent", updated.Health)
 	}
 }
 

@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,11 +18,6 @@ const (
 	tableDiskSamples1h      = "disk_samples_1h"
 	tableContainerSamples5m = "container_samples_5m"
 	tableContainerSamples1h = "container_samples_1h"
-
-	tablePostgreSQLSamples5m = "postgresql_samples_5m"
-	tablePostgreSQLSamples1h = "postgresql_samples_1h"
-	tableNginxSamples5m      = "nginx_samples_5m"
-	tableNginxSamples1h      = "nginx_samples_1h"
 )
 
 // rollupMarkUpsert advances one high-water mark to through. GREATEST is the
@@ -163,78 +157,6 @@ var rollupContainerSamples5mTo1h = `INSERT INTO container_samples_1h (org_id, ho
 		max_cpu_percent = EXCLUDED.max_cpu_percent, min_mem_used = EXCLUDED.min_mem_used,
 		max_mem_used = EXCLUDED.max_mem_used`
 
-// engineRange is one column a rollup keeps the extremes of: where its low and high come from in the source.
-type engineRange struct {
-	low, high, fromLow, fromHigh string
-	nullable                     bool // a bucket with no value has none, not a zero
-}
-
-// engineRollupQuery builds the INSERT ... SELECT ... ON CONFLICT that folds one engine's samples from src into dest,
-// grouped by target as well as by bucket. Everything is taken over the present samples only, with FILTER, so an
-// outage shorter than a bucket does not drag an average toward zero; a bucket with none present is one row with
-// present false and zeros, and one longer than a bucket is still a row that says so. avg names the averaged columns,
-// flag the boolean one folded with bool_or, ranges the minima and maxima.
-func engineRollupQuery(dest, src, bin string, avg, avgNullable []string, flag string, ranges []engineRange) string {
-	columns := []string{"org_id", "host_id", "target_id", "at", "present"}
-	selects := []string{"$1", "$2", "target_id", "date_bin('" + bin + "', at, TIMESTAMPTZ 'epoch')", "bool_or(present)"}
-	updates := []string{"present = EXCLUDED.present"}
-	add := func(column, expression string) {
-		columns = append(columns, column)
-		selects = append(selects, expression)
-		updates = append(updates, column+" = EXCLUDED."+column)
-	}
-	for _, c := range avg {
-		add(c, "COALESCE(AVG("+c+") FILTER (WHERE present), 0)::double precision")
-	}
-	for _, c := range avgNullable {
-		add(c, "AVG("+c+") FILTER (WHERE present)::double precision")
-	}
-	if flag != "" {
-		add(flag, "COALESCE(bool_or("+flag+") FILTER (WHERE present), false)")
-	}
-	for _, r := range ranges {
-		if r.nullable {
-			add(r.low, "MIN("+r.fromLow+") FILTER (WHERE present)::double precision")
-			add(r.high, "MAX("+r.fromHigh+") FILTER (WHERE present)::double precision")
-			continue
-		}
-		add(r.low, "COALESCE(MIN("+r.fromLow+") FILTER (WHERE present), 0)::double precision")
-		add(r.high, "COALESCE(MAX("+r.fromHigh+") FILTER (WHERE present), 0)::double precision")
-	}
-	return "INSERT INTO " + dest + " (" + strings.Join(columns, ", ") + ")\n\tSELECT " + strings.Join(selects, ", ") +
-		"\n\tFROM " + src + "\n\tWHERE org_id = $1 AND host_id = $2 AND at < $3 AND at >= " + sinceMark(dest) +
-		"\n\tGROUP BY target_id, date_bin('" + bin + "', at, TIMESTAMPTZ 'epoch')" +
-		"\n\tON CONFLICT (org_id, host_id, target_id, at) DO UPDATE SET " + strings.Join(updates, ", ")
-}
-
-var (
-	postgreSQLAvg = []string{"connections_used", "connections_max", "database_bytes", "xact_commit", "xact_rollback",
-		"replication_lag_seconds", "longest_query_seconds"}
-	postgreSQLAvgNullable = []string{"cache_hit_ratio"}
-	nginxAvg              = []string{"active_connections", "accepted", "handled", "requests", "reading", "writing", "waiting"}
-
-	postgreSQLRawRanges = []engineRange{
-		{"min_connections_used", "max_connections_used", "connections_used", "connections_used", false},
-		{"min_cache_hit_ratio", "max_cache_hit_ratio", "cache_hit_ratio", "cache_hit_ratio", true},
-	}
-	postgreSQLRollupRanges = []engineRange{
-		{"min_connections_used", "max_connections_used", "min_connections_used", "max_connections_used", false},
-		{"min_cache_hit_ratio", "max_cache_hit_ratio", "min_cache_hit_ratio", "max_cache_hit_ratio", true},
-	}
-	nginxRawRanges = []engineRange{
-		{"min_active_connections", "max_active_connections", "active_connections", "active_connections", false}}
-	nginxRollupRanges = []engineRange{
-		{"min_active_connections", "max_active_connections", "min_active_connections", "max_active_connections", false}}
-
-	rollupPostgreSQLTo5m = engineRollupQuery(tablePostgreSQLSamples5m, "postgresql_samples", "5 minutes",
-		postgreSQLAvg, postgreSQLAvgNullable, "is_replica", postgreSQLRawRanges)
-	rollupPostgreSQL5mTo1h = engineRollupQuery(tablePostgreSQLSamples1h, tablePostgreSQLSamples5m, "1 hour",
-		postgreSQLAvg, postgreSQLAvgNullable, "is_replica", postgreSQLRollupRanges)
-	rollupNginxTo5m   = engineRollupQuery(tableNginxSamples5m, "nginx_samples", "5 minutes", nginxAvg, nil, "", nginxRawRanges)
-	rollupNginx5mTo1h = engineRollupQuery(tableNginxSamples1h, tableNginxSamples5m, "1 hour", nginxAvg, nil, "",
-		nginxRollupRanges)
-)
-
 // RollupToFiveMinutes folds one host's raw samples, disk samples and
 // container samples older than through, and not already rolled, into their
 // 5-minute tables, and returns how many destination rows were written.
@@ -248,8 +170,6 @@ func (o *OrgStore) RollupToFiveMinutes(ctx context.Context, hostID string, throu
 		{rollupSamplesTo5m, tableSamples5m},
 		{rollupDiskSamplesTo5m, tableDiskSamples5m},
 		{rollupContainerSamplesTo5m, tableContainerSamples5m},
-		{rollupPostgreSQLTo5m, tablePostgreSQLSamples5m},
-		{rollupNginxTo5m, tableNginxSamples5m},
 	})
 	if err != nil {
 		return 0, fmt.Errorf("store: roll up host %q to 5 minutes: %w", hostID, err)
@@ -265,8 +185,6 @@ func (o *OrgStore) RollupToHourly(ctx context.Context, hostID string, through ti
 		{rollupSamples5mTo1h, tableSamples1h},
 		{rollupDiskSamples5mTo1h, tableDiskSamples1h},
 		{rollupContainerSamples5mTo1h, tableContainerSamples1h},
-		{rollupPostgreSQL5mTo1h, tablePostgreSQLSamples1h},
-		{rollupNginx5mTo1h, tableNginxSamples1h},
 	})
 	if err != nil {
 		return 0, fmt.Errorf("store: roll up host %q to hourly: %w", hostID, err)

@@ -1,7 +1,6 @@
 package model
 
 import (
-	"strings"
 	"time"
 )
 
@@ -32,61 +31,10 @@ type Environment struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// DefaultEnvironments are created with every new project, in this order. They
-// are ordinary environments afterwards: either can be removed, and a project
-// can add more.
-var DefaultEnvironments = []string{"production", "staging"}
-
 // ApplicationKind names how an application is defined. The vocabulary is
 // deliberately small: a new kind is a new constant here, the check in the
 // migration that follows it, and whatever runs it.
 type ApplicationKind string
-
-const (
-	KindCompose    ApplicationKind = "compose"    // a compose file
-	KindImage      ApplicationKind = "image"      // a prebuilt image from a registry
-	KindStatic     ApplicationKind = "static"     // static files behind a web server
-	KindDockerfile ApplicationKind = "dockerfile" // a Dockerfile in the repository
-	KindBuildpack  ApplicationKind = "buildpack"  // source with no Dockerfile, built by a buildpack
-)
-
-// ApplicationKinds is every kind, in the order a picker offers them.
-var ApplicationKinds = []ApplicationKind{KindCompose, KindImage, KindStatic, KindDockerfile, KindBuildpack}
-
-// BuiltKinds are the kinds whose image a deploy produces rather than pulls: a
-// Dockerfile in the repository, a static site's generated one, or a
-// buildpack's. All three share one path -- clone, build, then bring up the
-// same generated one-service compose file [KindImage] uses, naming the image
-// that was just built -- so runtime settings, the proxy's routes and rollback
-// by digest keep working unchanged.
-var BuiltKinds = []ApplicationKind{KindStatic, KindDockerfile, KindBuildpack}
-
-// Built reports whether k is a kind a deploy builds an image for.
-func (k ApplicationKind) Built() bool {
-	for _, known := range BuiltKinds {
-		if k == known {
-			return true
-		}
-	}
-	return false
-}
-
-// Clones reports whether k reaches a git repository. Every kind but image
-// does, which is what decides whether a git source's credential is worth
-// resolving for one deploy.
-func (k ApplicationKind) Clones() bool {
-	return k == KindCompose || k.Built()
-}
-
-// Valid reports whether k is one of the known kinds.
-func (k ApplicationKind) Valid() bool {
-	for _, known := range ApplicationKinds {
-		if k == known {
-			return true
-		}
-	}
-	return false
-}
 
 // Source is where an application's definition comes from. It is a JSON object
 // and nothing more here: today it carries {"kind": ..., "ref": ...}, and
@@ -96,12 +44,6 @@ func (k ApplicationKind) Valid() bool {
 // A map rather than a struct on purpose -- a key this build does not know is
 // carried through a read and a write instead of being dropped.
 type Source map[string]any
-
-// SourceOf builds the object the CLI and the API assemble from a kind and a
-// reference. It is the one shape everything writes today.
-func SourceOf(kind ApplicationKind, ref string) Source {
-	return Source{"kind": string(kind), "ref": ref}
-}
 
 // ApplicationHealth is what an application's containers and bound checks say about it together, derived and never
 // stored.
@@ -160,63 +102,12 @@ type Application struct {
 	BuildHostID string `json:"build_host_id"`
 	// Settings are the runtime knobs a deploy renders into a compose
 	// override beside the compose file. They are their own column and their
-	// own write: UpdateApplication never touches them, so replacing an
-	// application wholesale cannot quietly erase what its containers were
-	// limited to.
+	// own write.
 	Settings RuntimeSettings `json:"settings"`
 	// PreviewOf is the id of the application this one is a preview of, and "" for an application that is not one.
 	PreviewOf string    `json:"preview_of"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
-}
-
-// WatchedPrefixes is what a push has to have touched for this application to
-// deploy: its base directory and every watch path. An empty result means the
-// whole repository -- an application at the root with no watch paths deploys
-// on any push, which is what an application that is a repository of its own
-// wants and what every application meant before monorepo paths existed.
-func (a Application) WatchedPrefixes() []string {
-	prefixes := make([]string, 0, len(a.WatchPaths)+1)
-	if a.BaseDir != "" {
-		prefixes = append(prefixes, a.BaseDir)
-	}
-	for _, p := range a.WatchPaths {
-		if p != "" {
-			prefixes = append(prefixes, p)
-		}
-	}
-	return prefixes
-}
-
-// Touches reports whether any of the files a push changed lies under one of
-// this application's watched prefixes. An application watching the whole
-// repository is touched by anything, and so is one asked about no files at
-// all: a push whose changed files are not known has to be assumed to matter.
-func (a Application) Touches(files []string) bool {
-	prefixes := a.WatchedPrefixes()
-	if len(prefixes) == 0 || len(files) == 0 {
-		return true
-	}
-	for _, file := range files {
-		for _, prefix := range prefixes {
-			if underPrefix(file, prefix) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// underPrefix reports whether file is prefix itself or lies inside it. The
-// separator is what makes it a directory: "services/apid/main.go" is not
-// under "services/api", and comparing the strings alone would say it is.
-func underPrefix(file, prefix string) bool {
-	prefix = strings.Trim(prefix, "/")
-	file = strings.TrimPrefix(file, "/")
-	if prefix == "" {
-		return true
-	}
-	return file == prefix || strings.HasPrefix(file, prefix+"/")
 }
 
 // SourceSystemd is the Source of a discovered application that is a systemd service.

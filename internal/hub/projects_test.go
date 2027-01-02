@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/blagojsk/machinator/internal/hub/store"
@@ -43,10 +42,7 @@ func newProjectFixture(t *testing.T) *projectFixture {
 	if err != nil {
 		t.Fatalf("AddHost: %v", err)
 	}
-	project, err := svc.AddProject(ctx, actor, "shop", "the storefront")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
+	project := storetest.Project(t, st, orgID, "shop")
 	env, err := svc.ResolveEnvironment(ctx, actor, project.ID, "production")
 	if err != nil {
 		t.Fatalf("ResolveEnvironment: %v", err)
@@ -86,27 +82,20 @@ func TestEveryWriteRecordsAnAction(t *testing.T) {
 	ctx := context.Background()
 	f := newProjectFixture(t)
 
-	app, err := f.svc.AddApplication(ctx, f.actor, model.Application{
-		ProjectID:     f.project.ID,
-		EnvironmentID: f.env.ID,
-		Name:          "storefront",
-		Kind:          model.KindCompose,
-		Source:        model.SourceOf(model.KindCompose, "github.com/acme/shop"),
-		Hosts:         []string{"web-1"},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
-	if _, err := f.svc.AddEnvironment(ctx, f.actor, f.project.ID, "preview"); err != nil {
-		t.Fatalf("AddEnvironment: %v", err)
-	}
-	if err := f.svc.SetTag(ctx, f.actor, model.TagApplication, app.ID, "payments"); err != nil {
-		t.Fatalf("SetTag: %v", err)
-	}
-	if _, err := f.svc.SetVariable(ctx, f.actor, model.Variable{
-		Scope: model.ApplicationScope, ScopeID: app.ID, Name: "TOKEN", Value: "s3cret", Secret: true,
-	}); err != nil {
-		t.Fatalf("SetVariable: %v", err)
+	app := storetest.Application(t, f.st, f.env, "storefront", f.host.ID)
+	for _, write := range []struct {
+		name string
+		do   func() error
+	}{
+		{"SetTag", func() error { return f.svc.SetTag(ctx, f.actor, model.TagApplication, app, "payments") }},
+		{"UnsetTag", func() error { return f.svc.UnsetTag(ctx, f.actor, model.TagApplication, app, "payments") }},
+		{"DeleteApplication", func() error { return f.svc.DeleteApplication(ctx, f.actor, app) }},
+		{"DeleteEnvironment", func() error { return f.svc.DeleteEnvironment(ctx, f.actor, f.env.ID) }},
+		{"DeleteProject", func() error { return f.svc.DeleteProject(ctx, f.actor, f.project.ID) }},
+	} {
+		if err := write.do(); err != nil {
+			t.Fatalf("%s: %v", write.name, err)
+		}
 	}
 
 	events := f.actionEvents(t)
@@ -115,11 +104,11 @@ func TestEveryWriteRecordsAnAction(t *testing.T) {
 		subject string
 		says    string
 	}{
-		{"project", "shop", "project shop added by deployer"},
-		{"environment", "preview", "environment preview added by deployer"},
-		{"application", "storefront", "application storefront added by deployer"},
 		{"tag", "storefront", "tag payments added to application storefront by deployer"},
-		{"variable", "TOKEN", "secret TOKEN set at application scope by deployer"},
+		{"untag", "storefront", "tag payments removed from application storefront by deployer"},
+		{"application", "storefront", "application storefront removed by deployer"},
+		{"environment", "production", "environment production removed by deployer"},
+		{"project", "shop", "project shop removed by deployer"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,55 +123,6 @@ func TestEveryWriteRecordsAnAction(t *testing.T) {
 			t.Errorf("no action event saying %q; got %+v", tc.says, events)
 		})
 	}
-
-	// The value is the one thing an event must never carry: the log is not a
-	// second copy of the secret.
-	t.Run("no event carries a secret's value", func(t *testing.T) {
-		for _, e := range events {
-			if strings.Contains(e.Message, "s3cret") {
-				t.Fatalf("event %q carries the value", e.Message)
-			}
-		}
-	})
-}
-
-// TestAddApplicationResolvesHostsAndRefusesForeignOnes is why hosts go
-// through ResolveHost rather than straight into the column.
-func TestAddApplicationResolvesHostsAndRefusesForeignOnes(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newProjectFixture(t)
-	other, err := f.st.AddOrganization(ctx, "other")
-	if err != nil {
-		t.Fatalf("AddOrganization: %v", err)
-	}
-	foreign, _, err := f.st.Org(other.ID).AddHost(ctx, "their-1")
-	if err != nil {
-		t.Fatalf("AddHost: %v", err)
-	}
-
-	t.Run("a name becomes an id", func(t *testing.T) {
-		app, err := f.svc.AddApplication(ctx, f.actor, model.Application{
-			ProjectID: f.project.ID, EnvironmentID: f.env.ID, Name: "by-name",
-			Kind: model.KindImage, Hosts: []string{"web-1"},
-		})
-		if err != nil {
-			t.Fatalf("AddApplication: %v", err)
-		}
-		if len(app.Hosts) != 1 || app.Hosts[0] != f.host.ID {
-			t.Errorf("hosts = %v, want [%s]", app.Hosts, f.host.ID)
-		}
-	})
-
-	t.Run("another organization's host is not found", func(t *testing.T) {
-		_, err := f.svc.AddApplication(ctx, f.actor, model.Application{
-			ProjectID: f.project.ID, EnvironmentID: f.env.ID, Name: "foreign",
-			Kind: model.KindImage, Hosts: []string{foreign.ID},
-		})
-		if !errors.Is(err, store.ErrNotFound) {
-			t.Errorf("AddApplication with a foreign host = %v, want ErrNotFound", err)
-		}
-	})
 }
 
 // TestResolveEnvironmentStaysInsideItsProject: an environment id is unique
@@ -192,11 +132,8 @@ func TestResolveEnvironmentStaysInsideItsProject(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newProjectFixture(t)
-	other, err := f.svc.AddProject(ctx, f.actor, "billing", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	_, err = f.svc.ResolveEnvironment(ctx, f.actor, other.ID, f.env.ID)
+	other := storetest.Project(t, f.st, f.orgID, "billing")
+	_, err := f.svc.ResolveEnvironment(ctx, f.actor, other.ID, f.env.ID)
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("ResolveEnvironment across projects = %v, want ErrNotFound", err)
 	}

@@ -63,9 +63,7 @@ func newTestHub(t *testing.T, tune ...func(*hub.Config)) *testHub {
 	st, orgID, org := storetest.OrgFixture(t)
 
 	cfg := hub.Config{
-		CommandTimeout: 300 * time.Millisecond,
-		LogsTimeout:    300 * time.Millisecond,
-		UpdateTimeout:  300 * time.Millisecond,
+		LogsTimeout: 300 * time.Millisecond,
 	}
 	for _, f := range tune {
 		f(&cfg)

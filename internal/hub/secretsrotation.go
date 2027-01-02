@@ -10,7 +10,7 @@ import (
 )
 
 // startSecretsRotation runs one pass of the secrets rotation on a goroutine of its own, unless one is in flight:
-// re-encrypting a large hub must not hold the offline check and the deploy dispatch of Run's select.
+// re-encrypting a large hub must not hold the offline check of Run's select.
 func (s *Service) startSecretsRotation(ctx context.Context) {
 	select {
 	case <-s.secretsRotating:

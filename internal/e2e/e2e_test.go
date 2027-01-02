@@ -14,7 +14,6 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,7 +26,6 @@ import (
 	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/hub/alert"
 	"github.com/blagojsk/machinator/internal/hub/api"
-	"github.com/blagojsk/machinator/internal/hub/cloud"
 	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
 	"github.com/blagojsk/machinator/internal/hub/sshmode"
 	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
@@ -52,6 +50,16 @@ const e2eSecretsKey = "ZTJlLXNlY3JldHMta2V5LWZvci10ZXN0cy0zMmJ5dGU="
 // returns its body.
 func getWithSession(t *testing.T, url string, session *http.Cookie) string {
 	t.Helper()
+	status, body := statusWithSession(t, url, session)
+	if status != http.StatusOK {
+		t.Fatalf("GET %s: status %d, body %s", url, status, body)
+	}
+	return body
+}
+
+// statusWithSession is getWithSession for a page that may not be there.
+func statusWithSession(t *testing.T, url string, session *http.Cookie) (int, string) {
+	t.Helper()
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		t.Fatalf("NewRequest(%s): %v", url, err)
@@ -66,10 +74,7 @@ func getWithSession(t *testing.T, url string, session *http.Cookie) string {
 	if err != nil {
 		t.Fatalf("read %s: %v", url, err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s: status %d, body %s", url, resp.StatusCode, body)
-	}
-	return string(body)
+	return resp.StatusCode, string(body)
 }
 
 // postWithSession posts one dashboard form as the signed-in viewer and
@@ -95,8 +100,7 @@ func postWithSession(t *testing.T, url string, session *http.Cookie) int {
 }
 
 // postFormWithSession posts one dashboard form with values, as a browser does,
-// and returns the status and the body -- which for the route that opens a
-// terminal is the page the session is typed into.
+// and returns the status and the body.
 func postFormWithSession(t *testing.T, target string, form url.Values, session *http.Cookie) (int, string) {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
@@ -179,19 +183,16 @@ func (f *fakeHost) setDiskPercent(percent float64) {
 }
 
 // fakeSystemd is agent.SystemdCollector: one unit, nginx.service, whose
-// state a test flips, and Restart and Logs calls it records instead of
-// running. The mutex guards it against the agent's reporter and executor
-// goroutines racing the test's own.
+// state a test flips, and Logs calls it records instead of running. The mutex
+// guards it against the agent's reporter and executor goroutines racing the
+// test's own.
 type fakeSystemd struct {
-	mu            sync.Mutex
-	activeState   string
-	subState      string
-	restartCalls  []string
-	verbCalls     []string
-	restartOutput string
-	logsCalls     []logCall
-	tailCalls     []logCall
-	logsOutput    string
+	mu          sync.Mutex
+	activeState string
+	subState    string
+	logsCalls   []logCall
+	tailCalls   []logCall
+	logsOutput  string
 }
 
 // logCall is one call to a fake collector's Logs, recording every argument a
@@ -203,10 +204,9 @@ type logCall struct {
 
 func newFakeSystemd() *fakeSystemd {
 	return &fakeSystemd{
-		activeState:   "active",
-		subState:      "running",
-		restartOutput: "Restarted nginx.service",
-		logsOutput:    "-- Logs begin --\nnginx.service: started\n",
+		activeState: "active",
+		subState:    "running",
+		logsOutput:  "-- Logs begin --\nnginx.service: started\n",
 	}
 }
 
@@ -239,44 +239,6 @@ func (f *fakeSystemd) setFailed(failed bool) {
 	f.activeState, f.subState = "active", "running"
 }
 
-// Restart records the call and returns the canned output; it never changes
-// the unit's own state, so a test can tell a command reaching the host apart
-// from the host actually recovering.
-func (f *fakeSystemd) Restart(_ context.Context, unit string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.restartCalls = append(f.restartCalls, unit)
-	return f.restartOutput, nil
-}
-
-// verb records a start, stop, enable or disable as "<verb> <unit>" and, like Restart, leaves the unit's state alone.
-func (f *fakeSystemd) verb(verb, unit string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.verbCalls = append(f.verbCalls, verb+" "+unit)
-	return verb + " " + unit, nil
-}
-
-func (f *fakeSystemd) Start(_ context.Context, unit string) (string, error) {
-	return f.verb("start", unit)
-}
-func (f *fakeSystemd) Stop(_ context.Context, unit string) (string, error) {
-	return f.verb("stop", unit)
-}
-func (f *fakeSystemd) Enable(_ context.Context, unit string) (string, error) {
-	return f.verb("enable", unit)
-}
-func (f *fakeSystemd) Disable(_ context.Context, unit string) (string, error) {
-	return f.verb("disable", unit)
-}
-
-// verbs returns a copy of every "<verb> <unit>" the fake was asked for, in order.
-func (f *fakeSystemd) verbs() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.verbCalls...)
-}
-
 // Logs records the requested arguments and returns the canned output.
 func (f *fakeSystemd) Logs(_ context.Context, unit string, lines int, since, match string) (string, error) {
 	f.mu.Lock()
@@ -304,16 +266,6 @@ func (f *fakeSystemd) Tail(ctx context.Context, unit string, lines int, since, m
 	}
 }
 
-// restarts returns a copy of every unit name Restart was called with, in
-// order.
-func (f *fakeSystemd) restarts() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.restartCalls))
-	copy(out, f.restartCalls)
-	return out
-}
-
 // tailRequests returns a copy of every call Tail was made with, in order.
 func (f *fakeSystemd) tailRequests() []logCall {
 	f.mu.Lock()
@@ -333,10 +285,8 @@ func (f *fakeSystemd) logLineRequests() []logCall {
 // fakeDocker is agent.DockerCollector: one container carrying the labels a
 // compose-based deployment tool leaves on it, so the report the agent posts
 // is what step 8a's discovered-applications check reads back through
-// GET /api/hosts/{host}/discovered. Restart and Logs are never exercised
-// here and just satisfy the interface; Prune always fails every kind it is
-// asked for, which is what the runbook test's own second step relies on to
-// prove a plan fails after its first step already ran.
+// GET /api/hosts/{host}/discovered. Logs is never exercised here and just
+// satisfies the interface.
 //
 // The compose project has two containers, and dbDown, when set, exits the second: that is how a test takes a stack
 // from running to partial. The web container answers a Docker health check, healthy until webUnhealthy is set.
@@ -391,30 +341,6 @@ func (fakeDocker) Exit(context.Context, string) (model.ContainerExit, error) {
 	return model.ContainerExit{Code: 1}, nil
 }
 
-func (fakeDocker) Restart(_ context.Context, nameOrID string) (string, error) {
-	return "restarted " + nameOrID, nil
-}
-
-func (fakeDocker) Start(_ context.Context, nameOrID string) (string, error) {
-	return "started " + nameOrID, nil
-}
-
-func (fakeDocker) Stop(_ context.Context, nameOrID string) (string, error) {
-	return "stopped " + nameOrID, nil
-}
-
-func (fakeDocker) StartStack(_ context.Context, project string) (string, error) {
-	return "started stack " + project, nil
-}
-
-func (fakeDocker) StopStack(_ context.Context, project string) (string, error) {
-	return "stopped stack " + project, nil
-}
-
-func (fakeDocker) RestartStack(_ context.Context, project string) (string, error) {
-	return "restarted stack " + project, nil
-}
-
 func (fakeDocker) Logs(context.Context, string, int, string, string) (string, error) {
 	return "", nil
 }
@@ -424,85 +350,6 @@ func (fakeDocker) Logs(context.Context, string, int, string, string) (string, er
 func (fakeDocker) Tail(_ context.Context, nameOrID string, _ int, _, _ string, w io.Writer) error {
 	_, err := fmt.Fprintf(w, "%s: nothing more\n", nameOrID)
 	return err
-}
-
-func (fakeDocker) Prune(_ context.Context, kinds []model.PruneKind) []model.PruneResult {
-	out := make([]model.PruneResult, 0, len(kinds))
-	for _, k := range kinds {
-		out = append(out, model.PruneResult{Kind: k, Error: "prune not available in this fake"})
-	}
-	return out
-}
-
-// fakeDeployer is agent.DeployExecutor: it records the spec the hub sent and
-// answers with whatever the test has set, so the end-to-end path under test
-// is the hub's -- queue, command, result, row, event -- and not git's.
-type fakeDeployer struct {
-	mu          sync.Mutex
-	deploys     []model.DeploySpec
-	rollbacks   []model.DeploySpec
-	builds      []model.DeploySpec
-	tasks       []model.TaskSpec
-	removed     []string
-	removedApps []model.DeploySpec
-	commit      string
-	images      map[string]string
-}
-
-func newFakeDeployer() *fakeDeployer {
-	return &fakeDeployer{commit: "1111111111111111111111111111111111111111", images: map[string]string{"web": "nginx@sha256:one"}}
-}
-
-func (f *fakeDeployer) Deploy(_ context.Context, spec model.DeploySpec, _ io.Writer) (string, string, map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.deploys = append(f.deploys, spec)
-	return "$ docker compose -f compose.yml up -d\nstarted\n", f.commit, f.images, nil
-}
-
-func (f *fakeDeployer) Rollback(_ context.Context, spec model.DeploySpec, _ io.Writer) (string, string, map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.rollbacks = append(f.rollbacks, spec)
-	return "$ docker compose -f compose.yml -f machinator.rollback.yml up -d\nstarted\n", spec.Commit, spec.ImageSet, nil
-}
-
-func (f *fakeDeployer) Build(_ context.Context, spec model.DeploySpec, _ io.Writer) (string, string, map[string]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.builds = append(f.builds, spec)
-	return "$ docker build -t " + spec.ImageRepository + "\n$ docker push\n", f.commit,
-		map[string]string{spec.ApplicationName: spec.ImageRepository + "@sha256:built"}, nil
-}
-
-func (f *fakeDeployer) RemoveDatabase(_ context.Context, databaseID string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removed = append(f.removed, databaseID)
-	return "$ docker rm --force --volumes " + model.DatabaseContainer(databaseID) + "\n", nil
-}
-
-func (f *fakeDeployer) RemoveApplication(_ context.Context, spec model.DeploySpec) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.removedApps = append(f.removedApps, spec)
-	return "$ docker compose -p " + spec.ApplicationName + " down --volumes --remove-orphans\n", nil
-}
-
-func (f *fakeDeployer) RunTask(_ context.Context, spec model.TaskSpec) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.tasks = append(f.tasks, spec)
-	return "ran " + strings.Join(spec.Argv, " ") + "\n", nil
-}
-
-// sent returns copies of every spec the fake was handed, deploys first.
-func (f *fakeDeployer) sent() (deploys, rollbacks []model.DeploySpec) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	deploys = append(deploys, f.deploys...)
-	rollbacks = append(rollbacks, f.rollbacks...)
-	return deploys, rollbacks
 }
 
 // webhookRecorder stands in for Slack, Discord or ntfy: it decodes every
@@ -642,61 +489,58 @@ func waitForWebhook(t *testing.T, rec *webhookRecorder, n int, timeout time.Dura
 	t.Fatalf("timed out waiting for %d webhook payload(s); got %d", n, len(rec.snapshot()))
 }
 
-// fakeCloudProvider stands in for a real Hetzner or DigitalOcean account for
-// step 16's cloud provisioning: a create call answers immediately with a
-// running server and an address, so the ticker's own polling is not part of
-// what this test waits on.
-type fakeCloudProvider struct {
+// handedAct puts a command in the hub's answer to an agent's next report, which the hub itself never does, and keeps
+// the results the agents post.
+type handedAct struct {
+	http.Handler
 	mu      sync.Mutex
-	nextID  int
-	servers map[string]cloud.Server
-
-	rebooted  []string // provider ids RebootServer was called with
-	rebootErr error
+	pending []model.Command
+	results []model.CommandResult
 }
 
-func newFakeCloudProvider() *fakeCloudProvider {
-	return &fakeCloudProvider{servers: map[string]cloud.Server{}}
+func (h *handedAct) hand(cmd model.Command) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.pending = append(h.pending, cmd)
 }
 
-func (f *fakeCloudProvider) CreateServer(_ context.Context, req cloud.CreateRequest) (cloud.Server, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.nextID++
-	s := cloud.Server{ID: strconv.Itoa(f.nextID), Name: req.Name, Status: "running", IPv4: "203.0.113.50"}
-	f.servers[s.ID] = s
-	return s, nil
-}
-
-func (f *fakeCloudProvider) GetServer(_ context.Context, id string) (cloud.Server, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	s, ok := f.servers[id]
-	if !ok {
-		return cloud.Server{}, &cloud.Error{Provider: "fake", Status: http.StatusNotFound, Message: "not found"}
+// result is what an agent answered to the command id, if it has.
+func (h *handedAct) result(id string) (model.CommandResult, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, res := range h.results {
+		if res.ID == id {
+			return res, true
+		}
 	}
-	return s, nil
+	return model.CommandResult{}, false
 }
 
-func (f *fakeCloudProvider) DeleteServer(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.servers, id)
-	return nil
-}
-
-// RebootServer records the provider id it was asked to reboot.
-func (f *fakeCloudProvider) RebootServer(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.rebooted = append(f.rebooted, id)
-	return f.rebootErr
-}
-
-func (f *fakeCloudProvider) Options(context.Context) (regions, sizes, images []cloud.Option, err error) {
-	return []cloud.Option{{ID: "fsn1", Name: "Falkenstein"}},
-		[]cloud.Option{{ID: "cx22", Name: "CX22"}},
-		[]cloud.Option{{ID: "ubuntu-24.04", Name: "Ubuntu 24.04"}}, nil
+func (h *handedAct) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/api/agent/report":
+		h.mu.Lock()
+		handed := h.pending
+		h.pending = nil
+		h.mu.Unlock()
+		if len(handed) == 0 {
+			break
+		}
+		h.Handler.ServeHTTP(httptest.NewRecorder(), r)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"commands": handed})
+		return
+	case "/api/agent/results":
+		body, err := io.ReadAll(r.Body)
+		var res model.CommandResult
+		if err == nil && json.Unmarshal(body, &res) == nil {
+			h.mu.Lock()
+			h.results = append(h.results, res)
+			h.mu.Unlock()
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+	}
+	h.Handler.ServeHTTP(w, r)
 }
 
 // mustToken creates an API token in org and returns its secret, the one
@@ -715,11 +559,12 @@ func mustToken(t *testing.T, org *store.OrgStore, name string, scopes ...model.S
 // behind one mux and one httptest server -- and a real agent.Run against it
 // with fake collectors, then drives the numbered scenario from the task
 // through real HTTP: a report brings a host online, a unit failing opens an
-// alert and rings the webhook, a restart asked for through the API is
-// refused and never reaches the fake, recovery resolves the alert, logs and
-// disk thresholds round out the API surface, a check is created and probed
-// once, an MCP client lists tools and is refused an action without the act
-// scope, the dashboard answers behind a session sign-in, a second
+// alert and rings the webhook, the route, the tool and the page of what was
+// removed are gone and an act handed to the agent is refused by it, recovery
+// resolves the alert, logs and disk thresholds round out the API surface, a
+// check is created and probed once, an MCP client lists tools and is refused
+// a write without the act scope, the dashboard answers behind a session
+// sign-in, a second
 // organization never sees the first's host, and a second host
 // reached over SSH instead of the agent lands in the same ingest as the first.
 func TestEndToEnd(t *testing.T) {
@@ -730,11 +575,6 @@ func TestEndToEnd(t *testing.T) {
 	st := storetest.Open(t)
 	orgID := store.DefaultOrgID
 	org := st.Org(orgID)
-	// A hub that will hold variables needs its key before it serves anything,
-	// which is what step 12 exercises through the real HTTP path.
-	if err := st.UseSecretsKey(e2eSecretsKey); err != nil {
-		t.Fatalf("UseSecretsKey: %v", err)
-	}
 
 	webhook := &webhookRecorder{}
 	webhookServer := httptest.NewServer(http.HandlerFunc(webhook.handle))
@@ -753,11 +593,10 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("alert.NewMailer: %v", err)
 	}
 	svc := hub.New(st, hub.Config{
-		OfflineAfter:   2 * time.Second,
-		CommandTimeout: 5 * time.Second,
-		LogsTimeout:    5 * time.Second,
-		PublicURL:      "https://hub.e2e.test",
-		Mailer:         mailer,
+		OfflineAfter: 2 * time.Second,
+		LogsTimeout:  5 * time.Second,
+		PublicURL:    "https://hub.e2e.test",
+		Mailer:       mailer,
 	}, notifier)
 	// ReloadEvery is shrunk well below its 30s default so the checker picks
 	// up the check step 7 creates without that step waiting on the default
@@ -788,7 +627,8 @@ func TestEndToEnd(t *testing.T) {
 	}
 	mux.Handle("/", dashboard)
 
-	server := httptest.NewServer(mux)
+	acts := &handedAct{Handler: mux}
+	server := httptest.NewServer(acts)
 	t.Cleanup(server.Close)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -812,7 +652,6 @@ func TestEndToEnd(t *testing.T) {
 
 	fakeH := newFakeHost()
 	fakeS := newFakeSystemd()
-	fakeD := newFakeDeployer()
 	var dbDown, webUnhealthy, extras atomic.Bool
 
 	agentCtx, agentCancel := context.WithCancel(context.Background())
@@ -824,7 +663,7 @@ func TestEndToEnd(t *testing.T) {
 			Interval: 50 * time.Millisecond,
 			Version:  "agent-e2e",
 		}, agent.Collectors{
-			Host: fakeH, Systemd: fakeS, Deploy: fakeD,
+			Host: fakeH, Systemd: fakeS,
 			Docker: fakeDocker{dbDown: &dbDown, webUnhealthy: &webUnhealthy, extras: &extras},
 		})
 	}()
@@ -876,11 +715,20 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("payloads[0].Text = %q, want it to contain %q", payloads[0].Text, "[CRITICAL]")
 	}
 
-	// 3. A restart is refused over the API and a log is read from the same unit: the agent is asked for the one only.
+	// 3. The route that restarted a unit is gone, and an act that reaches the agent all the same is refused by it.
 	status, body := doRequest(t, http.MethodPost,
 		server.URL+"/api/hosts/"+host.Name+"/units/nginx.service/restart", actToken, nil)
-	if status != http.StatusForbidden || !strings.Contains(string(body), "refused: machinator only monitors") {
-		t.Fatalf("restart = %d %s, want 403 and the refusal", status, body)
+	if status != http.StatusNotFound {
+		t.Fatalf("restart = %d %s, want 404", status, body)
+	}
+	acts.hand(model.Command{ID: "act00001", Kind: model.RestartUnit, Target: "nginx.service"})
+	refused, answered := acts.result("act00001")
+	for deadline := time.Now().Add(10 * time.Second); !answered && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+		refused, answered = acts.result("act00001")
+	}
+	if !answered || refused.OK || refused.Error != "refused: this agent is monitor-only" {
+		t.Errorf("the agent answered a restart with %+v (answered %v), want its refusal", refused, answered)
 	}
 
 	// 4. nginx.service recovers: the hub emits unit_recovered and the
@@ -969,8 +817,8 @@ func TestEndToEnd(t *testing.T) {
 	// HTTP, is the wrong trade against "well under a minute" for the whole
 	// suite, so this step stops at creation and the first probe landing.
 
-	// 8. MCP: 155 tools, list_hosts finds the host, and restart_unit is
-	// refused for a read-only token.
+	// 8. MCP: 62 tools, list_hosts finds the host, create_check is refused for
+	// a read-only token, and there is no restart_unit.
 	mcpTransport := &mcp.StreamableClientTransport{
 		Endpoint:   server.URL + "/mcp",
 		HTTPClient: &http.Client{Transport: bearerRoundTripper{token: readToken}},
@@ -986,8 +834,8 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	if len(tools.Tools) != 155 {
-		t.Errorf("len(tools) = %d, want 155", len(tools.Tools))
+	if len(tools.Tools) != 62 {
+		t.Errorf("len(tools) = %d, want 62", len(tools.Tools))
 	}
 
 	listHostsRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_hosts"})
@@ -1015,24 +863,21 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("list_hosts = %+v, want %q among them", mcpHosts, host.Name)
 	}
 
-	restartRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "restart_unit",
-		Arguments: map[string]any{"host": host.Name, "unit": "nginx.service"},
+	forbiddenRes, err := mcpSession.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "create_check",
+		Arguments: map[string]any{"name": "refused", "url": checkTarget.URL},
 	})
 	if err != nil {
-		t.Fatalf("CallTool(restart_unit): %v", err)
+		t.Fatalf("CallTool(create_check): %v", err)
 	}
-	if !restartRes.IsError {
-		t.Fatalf("restart_unit with a read-only token: IsError = false, want true")
+	if !forbiddenRes.IsError || len(forbiddenRes.Content) == 0 {
+		t.Fatalf("create_check with a read-only token = %+v, want an error", forbiddenRes)
 	}
-	if len(restartRes.Content) == 0 {
-		t.Fatal("restart_unit error content is empty")
-	}
-	if tc, ok := restartRes.Content[0].(*mcp.TextContent); !ok || !strings.Contains(tc.Text, "forbidden") {
-		t.Errorf("restart_unit content = %v, want text containing %q", restartRes.Content, "forbidden")
+	if tc, ok := forbiddenRes.Content[0].(*mcp.TextContent); !ok || !strings.Contains(tc.Text, "forbidden") {
+		t.Errorf("create_check content = %v, want text containing %q", forbiddenRes.Content, "forbidden")
 	}
 
-	// 8b. An act token that asks to stop the unit over MCP is refused.
+	// 8b. An act token that asks to restart the unit over MCP finds no such tool.
 	actTransport := &mcp.StreamableClientTransport{
 		Endpoint:   server.URL + "/mcp",
 		HTTPClient: &http.Client{Transport: bearerRoundTripper{token: actToken}},
@@ -1043,16 +888,12 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("mcp act client.Connect: %v", err)
 	}
 	t.Cleanup(func() { _ = actSession.Close() })
-	stopRes, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "stop_unit",
+	_, err = actSession.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "restart_unit",
 		Arguments: map[string]any{"host": host.Name, "unit": "nginx.service"},
 	})
-	if err != nil {
-		t.Fatalf("CallTool(stop_unit): %v", err)
-	}
-	if tc, ok := stopRes.Content[0].(*mcp.TextContent); !stopRes.IsError || !ok ||
-		!strings.Contains(tc.Text, "refused: machinator only monitors") {
-		t.Errorf("stop_unit with an act token = %+v, want the refusal", stopRes)
+	if err == nil || !strings.Contains(err.Error(), `unknown tool "restart_unit"`) {
+		t.Errorf("CallTool(restart_unit) = %v, want no such tool", err)
 	}
 
 	// 8d. Project access: an invitation is accepted over HTTP, the new member is granted one project over MCP, the
@@ -1091,14 +932,7 @@ func TestEndToEnd(t *testing.T) {
 	} else if ms, err := st.MembershipsForUser(e2eCtx, m.ID); err != nil || len(ms) != 1 || ms[0].Role != model.RoleViewer {
 		t.Fatalf("memberships = %+v, %v; want one as viewer", ms, err)
 	}
-	shop, err := org.AddProject(e2eCtx, "access-shop", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
-	blog, err := org.AddProject(e2eCtx, "access-blog", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
+	shop, blog := storetest.Project(t, st, orgID, "access-shop"), storetest.Project(t, st, orgID, "access-blog")
 	grantRes, err := actSession.CallTool(e2eCtx, &mcp.CallToolParams{
 		Name: "grant_project_access", Arguments: map[string]any{"project": "access-shop", "user": "newbie@e2e.test", "role": "viewer"},
 	})
@@ -1208,32 +1042,23 @@ func TestEndToEnd(t *testing.T) {
 	// is listed with its application_id, and the container turning unhealthy is one container_unhealthy event
 	// that list_containers over /mcp carries as health.
 	principal := model.Principal{OrgID: orgID, Token: &model.Token{Name: "e2e"}, Reach: model.ReachAll()}
-	healthProject, err := svc.AddProject(context.Background(), principal, "health-shop", "")
-	if err != nil {
-		t.Fatalf("AddProject: %v", err)
-	}
+	healthProject := storetest.Project(t, st, orgID, "health-shop")
 	healthEnv, err := svc.ResolveEnvironment(context.Background(), principal, healthProject.ID, "production")
 	if err != nil {
 		t.Fatalf("ResolveEnvironment: %v", err)
 	}
-	healthApp, err := svc.AddApplication(context.Background(), principal, model.Application{
-		ProjectID: healthProject.ID, EnvironmentID: healthEnv.ID, Name: "web", Kind: model.KindCompose,
-		Hosts: []string{host.ID},
-	})
-	if err != nil {
-		t.Fatalf("AddApplication: %v", err)
-	}
+	healthApp := storetest.Application(t, st, healthEnv, "web", host.ID)
 	boundRes, err := actSession.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "create_check",
-		Arguments: map[string]any{"name": "bound", "url": checkTarget.URL, "application": healthApp.ID},
+		Arguments: map[string]any{"name": "bound", "url": checkTarget.URL, "application": healthApp},
 	})
 	if err != nil || boundRes.IsError {
 		t.Fatalf("create_check with an application: %v, %+v", err, boundRes)
 	}
 	var bound model.Check
 	boundRaw, _ := json.Marshal(boundRes.StructuredContent)
-	if err := json.Unmarshal(boundRaw, &bound); err != nil || bound.ApplicationID != healthApp.ID {
-		t.Fatalf("create_check answered %s (%v), want application_id %q", boundRaw, err, healthApp.ID)
+	if err := json.Unmarshal(boundRaw, &bound); err != nil || bound.ApplicationID != healthApp {
+		t.Fatalf("create_check answered %s (%v), want application_id %q", boundRaw, err, healthApp)
 	}
 	boundListed := pollUntil[[]hub.CheckStatus](t, server.URL+"/api/checks", readToken, 5*time.Second,
 		func(cs []hub.CheckStatus) bool {
@@ -1245,8 +1070,8 @@ func TestEndToEnd(t *testing.T) {
 			return false
 		})
 	for _, c := range boundListed {
-		if c.Name == "bound" && c.ApplicationID != healthApp.ID {
-			t.Errorf("listed check %q has application_id %q, want %q", c.Name, c.ApplicationID, healthApp.ID)
+		if c.Name == "bound" && c.ApplicationID != healthApp {
+			t.Errorf("listed check %q has application_id %q, want %q", c.Name, c.ApplicationID, healthApp)
 		}
 	}
 	containerHealth := func() string {
@@ -1288,7 +1113,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	// The application is only here for the binding: deleting it leaves the check unbound and later steps unchanged.
-	if err := svc.DeleteApplication(context.Background(), principal, healthApp.ID); err != nil {
+	if err := svc.DeleteApplication(context.Background(), principal, healthApp); err != nil {
 		t.Fatalf("DeleteApplication: %v", err)
 	}
 
@@ -1476,24 +1301,11 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("version = %q, want %q", versionOut.Version, "v-e2e")
 	}
 
-	// 13. The hierarchy and its variables, over the same HTTP path: a project
-	// with its two environments, an application on the host the agent has
-	// been reporting as, an organization variable the application inherits,
-	// an application variable that overrides it, and a secret that the
-	// resolved endpoint redacts even for the act token that asked.
-	projectBody, err := json.Marshal(map[string]any{"name": "e2e-shop", "description": "the storefront"})
-	if err != nil {
-		t.Fatalf("marshal project body: %v", err)
-	}
-	status, body = doRequest(t, http.MethodPost, server.URL+"/api/projects", actToken, projectBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create project status = %d, body = %s", status, body)
-	}
+	// 13. The hierarchy an earlier release left, over the same HTTP path: a
+	// project with its two environments and an application on the host the
+	// agent has been reporting as.
+	shopProject := storetest.Project(t, st, orgID, "e2e-shop")
 	// The dashboard viewer reaches the project through a grant, as a member below admin does.
-	shopProject, err := org.ProjectByName(context.Background(), "e2e-shop")
-	if err != nil {
-		t.Fatalf("ProjectByName: %v", err)
-	}
 	if _, _, err := org.SetGrant(context.Background(), shopProject.ID, viewer.ID, model.RoleViewer); err != nil {
 		t.Fatalf("SetGrant: %v", err)
 	}
@@ -1507,34 +1319,12 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("decode environments: %v", err)
 	}
 	if len(environments) != 2 {
-		t.Fatalf("a new project has %d environments, want production and staging: %+v", len(environments), environments)
+		t.Fatalf("the project has %d environments, want production and staging: %+v", len(environments), environments)
 	}
 
-	appBody, err := json.Marshal(map[string]any{
-		"name": "storefront", "kind": "compose",
-		"source": map[string]any{
-			"kind": "compose", "ref": "release",
-			"url": "https://example.test/acme/shop.git", "path": "compose.yml",
-		},
-		"hosts": []string{host.Name},
-	})
-	if err != nil {
-		t.Fatalf("marshal application body: %v", err)
-	}
-	const appsPath = "/api/projects/e2e-shop/environments/production/applications"
-	status, body = doRequest(t, http.MethodPost, server.URL+appsPath, actToken, appBody)
-	if status != http.StatusCreated {
-		t.Fatalf("create application status = %d, body = %s", status, body)
-	}
-	var createdApp model.Application
-	if err := json.Unmarshal(body, &createdApp); err != nil {
-		t.Fatalf("decode created application: %v", err)
-	}
-	// The request named the host by name; the row holds its id.
-	if len(createdApp.Hosts) != 1 || createdApp.Hosts[0] != host.ID {
-		t.Errorf("application hosts = %v, want [%s]", createdApp.Hosts, host.ID)
-	}
-
+	production := environments[slices.IndexFunc(environments,
+		func(e model.Environment) bool { return e.Name == "production" })]
+	shopApp := storetest.Application(t, st, production, "storefront", host.ID)
 	status, body = doRequest(t, http.MethodGet, server.URL+"/api/applications?host="+host.Name, readToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("applications on host status = %d, body = %s", status, body)
@@ -1543,121 +1333,28 @@ func TestEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(body, &onHost); err != nil {
 		t.Fatalf("decode applications on host: %v", err)
 	}
-	if len(onHost) != 1 || onHost[0].ID != createdApp.ID {
-		t.Errorf("applications on %q = %+v, want the one just created", host.Name, onHost)
+	if len(onHost) != 1 || onHost[0].ID != shopApp {
+		t.Errorf("applications on %q = %+v, want the one application", host.Name, onHost)
 	}
 
-	for _, v := range []map[string]any{
-		{"scope": "organization", "name": "LOG_LEVEL", "value": "info"},
-		{"scope": "organization", "name": "API_URL", "value": "https://api.e2e.test"},
-		{"scope": "application", "scope_id": createdApp.ID, "name": "LOG_LEVEL", "value": "debug"},
-		{"scope": "application", "scope_id": createdApp.ID, "name": "TOKEN", "value": "e2e-s3cret", "secret": true},
-	} {
-		variableBody, err := json.Marshal(v)
-		if err != nil {
-			t.Fatalf("marshal variable body: %v", err)
-		}
-		status, body = doRequest(t, http.MethodPut, server.URL+"/api/variables", actToken, variableBody)
-		if status != http.StatusOK {
-			t.Fatalf("set variable %v status = %d, body = %s", v["name"], status, body)
-		}
-	}
-
-	status, body = doRequest(t, http.MethodGet,
-		server.URL+appsPath+"/storefront/variables/resolved", actToken, nil)
-	if status != http.StatusOK {
-		t.Fatalf("resolved variables status = %d, body = %s", status, body)
-	}
-	if strings.Contains(string(body), "e2e-s3cret") {
-		t.Fatalf("the resolved endpoint returned a secret's value: %s", body)
-	}
-	var resolved []model.ResolvedVariable
-	if err := json.Unmarshal(body, &resolved); err != nil {
-		t.Fatalf("decode resolved variables: %v", err)
-	}
-	resolvedValues := map[string]string{}
-	for _, r := range resolved {
-		resolvedValues[r.Name] = r.Value
-	}
-	if resolvedValues["LOG_LEVEL"] != "debug" {
-		t.Errorf("LOG_LEVEL = %q, want debug: the application scope overrides the organization's", resolvedValues["LOG_LEVEL"])
-	}
-	if resolvedValues["API_URL"] != "https://api.e2e.test" {
-		t.Errorf("API_URL = %q, want the organization's value inherited", resolvedValues["API_URL"])
-	}
-	if resolvedValues["TOKEN"] != model.Redacted {
-		t.Errorf("TOKEN = %q, want %q", resolvedValues["TOKEN"], model.Redacted)
-	}
-
-	// The dashboard shows the same hierarchy and the same redaction.
+	// The dashboard shows the same hierarchy.
 	projectsPage := getWithSession(t, server.URL+"/projects", session)
 	for _, want := range []string{"e2e-shop", "production", "storefront", host.Name} {
 		if !strings.Contains(projectsPage, want) {
 			t.Errorf("the projects page does not mention %q", want)
 		}
 	}
-	if strings.Contains(projectsPage, "e2e-s3cret") {
-		t.Error("the projects page shows a secret's value")
+
+	// 14. The application is removed over the API, which reaches nothing: the host's containers are as they were.
+	status, body = doRequest(t, http.MethodDelete,
+		server.URL+"/api/projects/e2e-shop/environments/production/applications/storefront", actToken, nil)
+	if status != http.StatusNoContent {
+		t.Errorf("remove the application = %d %s, want 204", status, body)
 	}
 
-	// 14. A deploy is refused, and so is a push that says it is signed.
-	for _, path := range []string{appsPath + "/storefront/deploy", "/api/hooks/" + createdApp.ID, "/api/hooks/00000000"} {
-		status, body = doRequest(t, http.MethodPost, server.URL+path, actToken, nil)
-		if status != http.StatusForbidden || !strings.Contains(string(body), "refused: machinator only monitors") {
-			t.Errorf("POST %s = %d %s, want 403 and the refusal", path, status, body)
-		}
-	}
-
-	// 14a. Neither a server can be deleted nor a host detached, so a credential goes while one still names it.
-	cloudCred, err := org.AddCloudCredential(ctx, model.Hetzner, "e2e-cloud", "e2e-cloud-t0ken")
-	if err != nil {
-		t.Fatalf("AddCloudCredential: %v", err)
-	}
-	cloudServer, err := org.AddCloudServer(ctx, model.CloudServer{
-		CredentialID: cloudCred.ID, Provider: cloudCred.Provider, Name: "e2e-rented",
-		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
-	})
-	if err != nil {
-		t.Fatalf("AddCloudServer: %v", err)
-	}
-	if err := org.SetCloudServerStatus(ctx, cloudServer.ID, model.CloudServerRunning, "203.0.113.50"); err != nil {
-		t.Fatalf("SetCloudServerStatus: %v", err)
-	}
-	tunnelCred, err := org.AddTunnelCredential(ctx, model.CloudflareTunnel, "e2e-tunnel",
-		model.TunnelCredentialConfig{AccountID: "acct", ZoneID: "zone", APIToken: "e2e-tunnel-t0ken"}, "", "")
-	if err != nil {
-		t.Fatalf("AddTunnelCredential: %v", err)
-	}
-	if err := org.SetHostTunnel(ctx, host.ID, tunnelCred.ID, "web.e2e.test", "e2e-provider-id"); err != nil {
-		t.Fatalf("SetHostTunnel: %v", err)
-	}
-	for _, path := range []string{"/api/cloud/credentials/" + cloudCred.ID, "/api/tunnel-credentials/" + tunnelCred.ID} {
-		status, body = doRequest(t, http.MethodDelete, server.URL+path, actToken, nil)
-		if status != http.StatusNoContent {
-			t.Errorf("DELETE %s while in use = %d %s, want 204", path, status, body)
-		}
-	}
-	for _, path := range []string{"/api/cloud/credentials", "/api/tunnel-credentials"} {
-		status, body = doRequest(t, http.MethodGet, server.URL+path, actToken, nil)
-		if status != http.StatusOK || strings.TrimSpace(string(body)) != "[]" {
-			t.Errorf("GET %s = %d %s, want no credential left", path, status, body)
-		}
-	}
-	var keptServer model.CloudServer
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/cloud/servers/"+cloudServer.ID, actToken, nil)
-	if err := json.Unmarshal(body, &keptServer); status != http.StatusOK || err != nil {
-		t.Fatalf("read the server whose credential is gone = %d %s, %v", status, body, err)
-	}
-	if keptServer.Status != model.CloudServerRunning || keptServer.CredentialID != "" {
-		t.Errorf("server = %+v, want it running and naming no credential", keptServer)
-	}
-	var tunnel model.TunnelState
-	status, body = doRequest(t, http.MethodGet, server.URL+"/api/hosts/"+host.Name+"/tunnel", actToken, nil)
-	if err := json.Unmarshal(body, &tunnel); status != http.StatusOK || err != nil {
-		t.Fatalf("read the tunnel whose credential is gone = %d %s, %v", status, body, err)
-	}
-	if tunnel.Attached || tunnel.CredentialID != "" || tunnel.Hostname != "" {
-		t.Errorf("tunnel = %+v, want the host attached to none", tunnel)
+	// 14a. The Cloud page is gone.
+	if status, _ := statusWithSession(t, server.URL+"/cloud", session); status != http.StatusNotFound {
+		t.Errorf("GET /cloud = %d, want 404", status)
 	}
 
 	// 14b. Resources over MCP, against the real agent: the fleet document reads, and a subscription to the host is
@@ -1781,11 +1478,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Errorf("ssh host units = %+v, want the fixture's two", sshUnits)
 	}
 
-	// 22. A restart on the SSH host is refused as it is on the agent's.
-	status, body = doRequest(t, http.MethodPost,
-		server.URL+"/api/hosts/"+sshRecord.Name+"/units/nginx.service/restart", actToken, nil)
-	if status != http.StatusForbidden || len(sshHost.Restarted(t)) != 0 {
-		t.Errorf("restart = %d %s, restarted %v; want 403 and nothing", status, body, sshHost.Restarted(t))
+	// 22. Nothing on the SSH host was changed.
+	if verbs, posts := sshHost.UnitVerbs(t), sshHost.DockerPosts(); len(sshHost.Restarted(t))+len(verbs)+len(posts) != 0 {
+		t.Errorf("the SSH host was changed: restarted %v, %v, %v", sshHost.Restarted(t), verbs, posts)
 	}
 
 	// 23. MCP sees the same mode the API did in step 20: get_host on the
@@ -1878,13 +1573,5 @@ func TestEndToEnd(t *testing.T) {
 	streamResp.Body.Close()
 	if got := fakeS.tailRequests(); len(got) == 0 || got[0].lines != 5 {
 		t.Errorf("the agent's tail was asked for %+v, want one call with 5 lines", got)
-	}
-
-	// 25. Nothing above reached the host but reads.
-	if restarts, verbs := fakeS.restarts(), fakeS.verbs(); len(restarts)+len(verbs) != 0 {
-		t.Errorf("the host was asked to restart %v and to %v", restarts, verbs)
-	}
-	if deploys, rollbacks := fakeD.sent(); len(deploys)+len(rollbacks) != 0 {
-		t.Errorf("the host was asked to deploy %v, %v", deploys, rollbacks)
 	}
 }

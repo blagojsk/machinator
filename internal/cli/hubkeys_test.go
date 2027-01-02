@@ -285,6 +285,19 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
+	// factor is the second factor as it is stored and as it opens.
+	factor := func(st *store.Store) (sealed []byte, secret string) {
+		t.Helper()
+		err := conn.QueryRow(ctx, `SELECT totp_secret_ciphertext FROM users WHERE id = $1`, user.ID).Scan(&sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if secret, err = st.TOTPSecret(ctx, user.ID); err != nil {
+			t.Fatalf("open the second factor: %v", err)
+		}
+		return sealed, secret
+	}
+	sealedBefore, secretBefore := factor(st)
 	count := func(query string) int {
 		var n int
 		if err := conn.QueryRow(ctx, query).Scan(&n); err != nil {
@@ -308,6 +321,13 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 	}
 
 	later := openWrapped(t, dsn, fileKey)
+	sealedAfter, secretAfter := factor(later)
+	if bytes.Equal(sealedAfter, sealedBefore) {
+		t.Error("the rotation left the second factor sealed as it was")
+	}
+	if secretAfter != secretBefore {
+		t.Error("the second factor opens to another secret after the rotation")
+	}
 	if ok, err := later.UseRecoveryCode(ctx, user.ID, recoveryCode, time.Now()); err != nil || !ok {
 		t.Errorf("a recovery code made before the rotation = %v, %v", ok, err)
 	}

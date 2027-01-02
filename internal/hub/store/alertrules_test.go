@@ -243,10 +243,10 @@ func TestAlertRuleState(t *testing.T) {
 	}
 }
 
-// TestAlertRuleEngineMetrics covers 032's replacement of alert_rules' metric check: a rule naming an engine metric
-// is stored and read back, a counter and an unknown name are refused in Go with their own sentence, and the same
-// two are refused by the constraint when a raw insert skips Go. The check is also replaced once, not stacked: the
-// four host metrics still store, and running the file again leaves one constraint.
+// TestAlertRuleEngineMetrics: a new rule takes a host metric alone, and one on an engine metric, which an earlier
+// release could make, is refused as an unknown metric is. One that is stored stays listed and can be deleted. The
+// constraint of 032 still takes what that release wrote, and refuses what it refused: it was replaced once, not
+// stacked, and running the file again leaves one.
 func TestAlertRuleEngineMetrics(t *testing.T) {
 	s, org := newStore(t)
 	ctx := context.Background()
@@ -266,30 +266,42 @@ func TestAlertRuleEngineMetrics(t *testing.T) {
 		})
 	}
 
-	refusals := []struct {
-		metric, sentence string
-	}{
-		{"postgresql.xact_commit", "a counter only rises"},
-		{"nginx.requests", "a counter only rises"},
-		{"postgres.connections_used", "unknown metric"},
-	}
-	for _, tt := range refusals {
-		t.Run("refuses "+tt.metric+" in Go", func(t *testing.T) {
+	for _, metric := range []string{
+		"postgresql.connections_used_percent", "nginx.active_connections", "postgresql.xact_commit", "load_average",
+	} {
+		t.Run("refuses "+metric, func(t *testing.T) {
 			r := rule("refused")
-			r.Metric = tt.metric
+			r.Metric = metric
 			_, err := org.AddAlertRule(ctx, r)
-			if !errors.Is(err, model.ErrInvalidRuleMetric) || !strings.Contains(err.Error(), tt.sentence) {
-				t.Errorf("AddAlertRule(%q) = %v, want ErrInvalidRuleMetric saying %q", tt.metric, err, tt.sentence)
-			}
-		})
-		t.Run("refuses "+tt.metric+" in the constraint", func(t *testing.T) {
-			err := s.Exec(ctx, `INSERT INTO alert_rules (id, org_id, name, metric, op, threshold, severity, created_at)
-				VALUES ('raw00001', $1, 'raw', $2, 'gt', 1, 'info', now())`, org.OrgID(), tt.metric)
-			if err == nil || !strings.Contains(err.Error(), "alert_rules_metric_check") {
-				t.Errorf("raw insert of %q = %v, want alert_rules_metric_check to refuse it", tt.metric, err)
+			if !errors.Is(err, model.ErrInvalidRuleMetric) || !strings.Contains(err.Error(), "unknown metric") {
+				t.Errorf("AddAlertRule(%q) = %v, want ErrInvalidRuleMetric saying the metric is unknown", metric, err)
 			}
 		})
 	}
+	for _, metric := range []string{"postgresql.xact_commit", "nginx.requests", "postgres.connections_used"} {
+		t.Run("refuses "+metric+" in the constraint", func(t *testing.T) {
+			err := s.Exec(ctx, `INSERT INTO alert_rules (id, org_id, name, metric, op, threshold, severity, created_at)
+				VALUES ('raw00001', $1, 'raw', $2, 'gt', 1, 'info', now())`, org.OrgID(), metric)
+			if err == nil || !strings.Contains(err.Error(), "alert_rules_metric_check") {
+				t.Errorf("raw insert of %q = %v, want alert_rules_metric_check to refuse it", metric, err)
+			}
+		})
+	}
+
+	t.Run("one an earlier release stored is listed and deleted", func(t *testing.T) {
+		_, _, org, rows := earlierStore(t)
+		rules, err := org.ListAlertRules(ctx)
+		if err != nil || len(rules) != 1 || rules[0].ID != rows.EngineRule ||
+			rules[0].Metric != "postgresql.connections_used_percent" {
+			t.Fatalf("ListAlertRules = %+v, %v, want the stored rule", rules, err)
+		}
+		if err := org.DeleteAlertRule(ctx, rows.EngineRule); err != nil {
+			t.Errorf("DeleteAlertRule: %v", err)
+		}
+		if rules, err := org.ListAlertRules(ctx); err != nil || len(rules) != 0 {
+			t.Errorf("ListAlertRules after the delete = %+v, %v", rules, err)
+		}
+	})
 
 	t.Run("a second run leaves one check", func(t *testing.T) {
 		body, err := store.MigrationBody("032_engine_metrics.sql")

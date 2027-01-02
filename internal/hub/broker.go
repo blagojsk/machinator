@@ -130,10 +130,6 @@ func (s *Service) drain(hostID string) []model.Command {
 // is waiting for is not an error: the caller may have given up on it seconds
 // ago, and the agent posts its one result regardless.
 func (s *Service) CompleteCommand(ctx context.Context, hostID string, res model.CommandResult) error {
-	// A terminal is the one command whose refusal nobody is waiting for and
-	// somebody is watching: it ends the session here, before the ordinary
-	// delivery below, which finds nothing for it either way.
-	s.endRefusedTerminal(ctx, res)
 	s.mu.Lock()
 	var ch chan model.CommandResult
 	if q := s.hosts[hostID]; q != nil {
@@ -274,28 +270,6 @@ func (s *Service) newCommand(kind model.CommandKind, target string, lines int, s
 		Lines:    lines,
 		Since:    since,
 		Match:    match,
-		IssuedAt: s.now(),
-	}, nil
-}
-
-// newSelfUpdateCommand validates version and stamps a self_update command. A
-// version that fails model.ValidVersion is rejected here, before anything is
-// queued, the same way newCommand rejects an invalid unit or container name
-// -- an agent has no way to answer a request it cannot even parse -- but
-// against model.ValidVersion rather than model.ValidName, since a version
-// like "v0.3.1" is not a unit or a container name and a caller reading the
-// error should not have to guess which check refused it.
-func (s *Service) newSelfUpdateCommand(version string) (model.Command, error) {
-	if err := refuseAct(); err != nil {
-		return model.Command{}, err
-	}
-	if !model.ValidVersion(version) {
-		return model.Command{}, fmt.Errorf("%w: %q", model.ErrInvalidVersion, version)
-	}
-	return model.Command{
-		ID:       commandID(),
-		Kind:     model.SelfUpdate,
-		Target:   version,
 		IssuedAt: s.now(),
 	}, nil
 }

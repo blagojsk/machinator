@@ -49,8 +49,7 @@ func newRemoteTestHub(t *testing.T) *remoteTestHub {
 	st, _, org := storetest.OrgFixture(t)
 
 	svc := hub.New(st, hub.Config{
-		CommandTimeout: 300 * time.Millisecond,
-		LogsTimeout:    300 * time.Millisecond,
+		LogsTimeout: 300 * time.Millisecond,
 	}, nil)
 
 	ctx := context.Background()

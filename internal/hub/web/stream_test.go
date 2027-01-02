@@ -211,24 +211,14 @@ func TestStreamPerUserLimit(t *testing.T) {
 	}
 }
 
-// TestStreamIgnoresWorkNotices covers the one kind of update the page has no
-// frame for: a work notice is for the MCP endpoint's progress, and nothing
-// about it is written to the connection.
-func TestStreamIgnoresWorkNotices(t *testing.T) {
-	kinds := []string{
-		hub.WorkDeployment, hub.WorkBackup, hub.WorkRestore, hub.WorkDatabase, hub.WorkCloudServer, hub.WorkRunbookRun,
+// TestStreamSkipsAnUpdateWithNoFrame: an update the page has no frame for writes nothing and ends nothing.
+func TestStreamSkipsAnUpdateWithNoFrame(t *testing.T) {
+	var buf bytes.Buffer
+	if !writeUpdate(&buf, "", hub.Update{}) {
+		t.Error("writeUpdate ended the stream")
 	}
-	for _, kind := range kinds {
-		t.Run(kind, func(t *testing.T) {
-			var buf bytes.Buffer
-			ok := writeUpdate(&buf, "", hub.Update{Work: &hub.WorkNotice{Kind: kind, ID: "abc", State: "running"}})
-			if !ok {
-				t.Error("writeUpdate ended the stream on a work notice")
-			}
-			if buf.Len() != 0 {
-				t.Errorf("a work notice wrote %q to the stream", buf.String())
-			}
-		})
+	if buf.Len() != 0 {
+		t.Errorf("it wrote %q to the stream", buf.String())
 	}
 }
 

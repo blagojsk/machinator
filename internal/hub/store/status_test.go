@@ -170,48 +170,28 @@ func TestPrune(t *testing.T) {
 	})
 }
 
+// TestPruneEngineSamples: nothing writes the samples an earlier release took of its databases and proxies, and they
+// leave by age all the same.
 func TestPruneEngineSamples(t *testing.T) {
-	f := newDatabaseFixture(t)
-	ctx := context.Background()
-	pg, _, _ := f.org.SetEngineTarget(ctx, store.EngineTargetInput{
-		HostID: f.hostID, Kind: model.EngineKindPostgreSQL, Name: "primary", URL: pgURL})
-	ng, _, _ := f.org.SetEngineTarget(ctx, store.EngineTargetInput{
-		HostID: f.hostID, Kind: model.EngineKindNginx, Name: "web"})
-	rawCut, fiveCut, hourCut := base, base.Add(-time.Hour), base.Add(-2*time.Hour)
-	for _, at := range []time.Time{rawCut.Add(-time.Minute), rawCut.Add(time.Minute)} {
-		if _, err := f.org.AddEngineSamples(ctx, f.hostID, []model.EngineSample{
-			pgSample(pg.ID, at, 1), nginxSample(ng.ID, at, 1)}); err != nil {
+	st, _, _, _ := earlierStore(t)
+	at := func(clock string) time.Time {
+		t.Helper()
+		v, err := time.Parse(time.DateTime, "2026-01-01 "+clock)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return v
 	}
-	rollups := []struct {
-		table  string
-		target string
-		cut    time.Time
-	}{
-		{"postgresql_samples_5m", pg.ID, fiveCut}, {"nginx_samples_5m", ng.ID, fiveCut},
-		{"postgresql_samples_1h", pg.ID, hourCut}, {"nginx_samples_1h", ng.ID, hourCut},
-	}
-	for _, r := range rollups {
-		for _, at := range []time.Time{r.cut.Add(-time.Minute), r.cut.Add(time.Minute)} {
-			err := f.st.Exec(ctx, `INSERT INTO `+r.table+` (org_id, host_id, target_id, at) VALUES ($1, $2, $3, $4)`,
-				f.orgID, f.hostID, r.target, at)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	deleted, err := f.st.Across().PruneAcrossOrganizations(ctx, rawCut, fiveCut, hourCut)
-	if err != nil {
+	if _, err := st.Across().PruneAcrossOrganizations(context.Background(), at("11:00:00"), at("10:20:00"),
+		at("10:30:00")); err != nil {
 		t.Fatal(err)
 	}
-	if deleted != 6 {
-		t.Errorf("PruneAcrossOrganizations deleted %d rows, want 6", deleted)
-	}
-	for _, table := range []string{"postgresql_samples", "nginx_samples", "postgresql_samples_5m",
-		"nginx_samples_5m", "postgresql_samples_1h", "nginx_samples_1h"} {
-		if n := count(t, f.st, `SELECT COUNT(*) FROM `+table); n != 1 {
-			t.Errorf("%s holds %d rows after the prune, want the one newer than its window", table, n)
+	for table, want := range map[string]int{
+		"postgresql_samples": 1, "nginx_samples": 1, "postgresql_samples_5m": 2, "nginx_samples_5m": 2,
+		"postgresql_samples_1h": 1, "nginx_samples_1h": 1,
+	} {
+		if n := count(t, st, `SELECT COUNT(*) FROM `+table); n != want {
+			t.Errorf("%s holds %d rows after the prune, want the %d newer than its window", table, n, want)
 		}
 	}
 }
