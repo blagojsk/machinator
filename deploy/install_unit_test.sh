@@ -272,8 +272,9 @@ if [ "$(id -u)" -ne 0 ]; then
 			fail "$good: exit $status: $(head -n 1 "$work/err")"
 	done
 	# The flags of earlier versions stop nothing, whatever their value and with or without --user.
-	run_script --relay --act-units 'shop*.service'
-	[ "$(sed -n 1,2p "$work/err")" = "--act-units is ignored: machinator only monitors
+	run_script --relay --act-units 'shop*.service' --with-pack
+	[ "$(sed -n 1,3p "$work/err")" = "--with-pack is ignored: machinator only monitors
+--act-units is ignored: machinator only monitors
 --relay is ignored: machinator only monitors" ] && tail -n 1 "$work/err" | grep -qx 'install.sh: must be run as root' ||
 		fail "the ignored flags: exit $status: $(cat "$work/err")"
 fi

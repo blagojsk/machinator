@@ -2,10 +2,9 @@
 
 ## Purpose
 
-This capability defines the hierarchy inside an organization: the project that groups work, the environment
-that is one deployment target inside it, the application that is one deployable thing in one environment, and
-the tag that cuts across all of them. It states the tables, the naming and resolution rules, and what an
-application record carries for a deploy to read.
+This capability defines the hierarchy inside an organization: the project that groups work, the environment inside it,
+the application in one environment, and the tag that cuts across all of them. It states the tables and the naming and
+resolution rules. An earlier release made these records; they are read and removed, and none can be made or changed.
 
 ## Requirements
 

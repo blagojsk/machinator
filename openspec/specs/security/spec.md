@@ -1,9 +1,10 @@
 # security Specification
 
 ## Purpose
-Security says where the secrets key is read from, how the hub keeps the data keys it seals with, how it rotates
-them itself, and how the key the operator places is replaced. Sealing itself is the `variables` and `store`
-specs'; IP allowlists, token expiry and audit log export are the `organizations`, `store` and `api` specs'.
+Security says where the secrets key is read from, how the hub keeps the data keys it seals with, how it rotates them
+itself, how an organization's values are sealed, and how the key the operator places is replaced. Sealing a second
+factor is the `store` spec's; IP allowlists, token expiry and audit log export are the `organizations`, `store` and
+`api` specs'.
 
 ## Requirements
 

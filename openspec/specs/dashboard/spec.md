@@ -2,9 +2,8 @@
 
 ## Purpose
 
-A server-rendered dashboard, signed in behind a session, is where a person reads the fleet, and, on a growing
-surface of pages, does the writes an AI operator either cannot do at all (approving a runbook run, opening a
-terminal) or that the API and MCP already do (deploys, domains, databases).
+A server-rendered dashboard, signed in behind a session, is where a person reads the fleet, and where they change what
+the hub itself keeps: status pages, members and their access, tokens, billing, and the closing of an alert.
 
 ## Requirements
 

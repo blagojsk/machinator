@@ -59,18 +59,14 @@ in [openspec/changes](openspec/changes); the rules for changing either are in [C
   instance, is closed by hand, and the hub refuses while the problem is still there. A container without a restart
   policy that is gone was a one-off and opens none.
 - **API, MCP, dashboard**: thin views over the same service. AI agents get a mirror of the API's routes as tools. A
-  tool that changes the hub's own records (a check, a channel, an alert rule, a project) needs a token with the `act`
-  scope and is an event naming the token. One that would change a host, or something at a provider, is still listed and
-  answers `refused: machinator only monitors`. The `mcp` spec lists each tool, its scope and the route it mirrors. The
-  endpoint also serves three resources a client can subscribe to (`machinator://fleet`, `machinator://events` and
-  `machinator://hosts/{host}`).
+  tool that changes the hub's own records (a check, a channel, an alert rule, a tag) needs a token with the `act`
+  scope and is an event naming the token. None changes a host. The `mcp` spec lists each tool, its scope and the route
+  it mirrors. The endpoint also serves three resources a client can subscribe to (`machinator://fleet`,
+  `machinator://events` and `machinator://hosts/{host}`).
 - **Organizations**: every host, token and check belongs to one, and a token sees only its own. People sign in to
   the dashboard with an email and a password and can belong to several.
-- **Projects, environments and applications**: inside an organization, work is grouped by project; every project
-  starts with a `production` and a `staging` environment; an application belongs to one environment and names the
-  hosts it runs on. Tags cut across all of it.
-- **Variables and secrets**: environment variables at organization, project, environment or application scope,
-  the narrower one winning. Every value is encrypted at rest; a secret's value is never shown again.
+- **Projects, environments and applications**: those an earlier release made are still listed and can be removed, and
+  decide what a member or a restricted token reaches. None can be made or changed. Tags still can, on them and on hosts.
 
 ## Requirements
 
@@ -328,8 +324,8 @@ machinator token create --name claude --org <org> --scopes read,act   # omit act
 machinator token create --name ci --project shop --scopes read,act    # restricted to one project
 ```
 
-A token with `--project` reaches that project and nothing else, and every
-organization-wide write (hosts, variables at organization scope, git sources, registries) is refused.
+A token with `--project` reaches that project and nothing else, and every organization-wide write (checks, channels,
+routes, alert rules, snoozes, status pages) is refused.
 
 | Client | Configuration |
 |---|---|
@@ -348,7 +344,7 @@ the public URL the paths answer 404 and static tokens work as before.
 ## Updating
 
 An agent is updated on its host: run `install.sh agent` again with the flags it was first given. The hub updates no
-agent, and `host update` and `fleet update` are refused.
+agent.
 
 ```bash
 machinator hub update --version v0.3.1
@@ -375,22 +371,59 @@ again if it fails that way. It goes on from the migration that failed. When the 
 "applied" line is printed and the error names the migration: the table `schema_migrations` says whether it was applied,
 and another run applies it only if it was not.
 
+### Upgrading to 2.0.0
+
+1.0.0 refused every act. 2.0.0 removes the features behind the refusals. Coming from a release before 1.0.0, do what
+the next section asks for first; 2.0.0 may then be installed directly.
+
+**Before upgrading**, while the older release still has the commands, remove the cloud and tunnel credentials, git
+sources, registries, storage targets and variables you have, or revoke them at the provider. 2.0.0 has no command for
+it, and a later release will. What you leave stays in the database, encrypted, and the hub still needs its secrets key.
+
+**What is gone**, from the dashboard, the API, MCP and the command line:
+
+- starting, stopping and restarting units, containers and stacks, cleanups, terminals, and updating an agent from the
+  hub;
+- deploys, rollbacks, builds, deploy webhooks, previews, domains, proxies, wildcard domains, tunnels, runtime settings,
+  variables, git sources and registries;
+- managed databases, their backups and storage targets, scheduled tasks, runbooks and cloud servers;
+- engine metrics (PostgreSQL, nginx) and new alert rules on one. A stored rule on one is listed, never fires and can be
+  removed;
+- making or changing a project, an environment or an application. Those you have are listed and can be removed, also
+  one that had a preview.
+
+A removed route answers 404, or 405 where another method of its path stays; a removed tool is unknown; a removed command
+exits 2. An AI client keeps the tools it listed before: reconnect it, or have it list them again.
+
+**Ignored settings.** The agent's `--monitor-only`, `--act-units`, `--deploy-root` and `--backup-root` and the hub's
+`--installer-url`, with their environment variables, are still accepted, do nothing, and are each named once in the log.
+`install.sh` ignores `--with-pack` with a warning.
+
+**Order, and going back.** Upgrade the hub or the agents first: either works with the other on 1.0.0. Going back to
+1.0.0 needs nothing but installing it, since no table changed.
+
+**On the hosts nothing is touched**: containers, the proxy and tunnels keep running, and the files below the old deploy
+root (`/var/lib/machinator/apps`) and backup root (`/var/lib/machinator/backups`) stay. Look in the backup root on each
+host that backed up a database: a backup that was killed may have left an `env-*` directory, which holds a database
+password, or a `run-*` directory, which holds a dump. 1.0.0's agent deleted an `env-*` directory when it started and
+2.0.0's does not, so delete them by hand. `/var/lib/machinator/apps/tunnel` may hold an `env-*` directory too, with a
+tunnel's connector token.
+
 ### Upgrading from a release that could act
 
 Earlier releases also deployed applications, restarted units and containers, ran proxies, tunnels, databases and their
-backups, tasks, runbooks and terminals, and created servers. This one does none of it. Before upgrading:
+backups, tasks, runbooks and terminals, and created servers. From 1.0.0 on, none of it is done. Before upgrading:
 
 1. Move what you still need elsewhere. **Managed database backups stop**, and so do scheduled tasks, cleanups and
    deploys from a push. Engine metrics (PostgreSQL, nginx) stop too, and an alert rule on one no longer fires.
 2. Turn previews off on every application (`machinator app preview settings PROJECT ENV APP --disable`) and wait until
-   `machinator app preview list PROJECT` is empty: afterwards nothing removes them, and an application that has one
-   cannot be removed.
+   `machinator app preview list PROJECT` is empty: afterwards nothing removes them from the host.
 3. Clear `/admin/stacks` if it lists anything: each row is a container that still has a secret on its command line, and
-   Re-apply is refused afterwards. Do it before the next step: removing a tunnel's credential takes its row off that
+   cannot be re-applied afterwards. Do it before the next step: removing a tunnel's credential takes its row off that
    page, and leaves the container as it is.
 4. Delete the cloud servers and detach the tunnels you no longer want, and wait until no server is `creating` or
    `deleting`: one that still is will be marked failed, and may go on existing, and costing, at its provider. Then
-   remove the cloud and tunnel credentials. They can be removed afterwards too, but that only takes them off the hub.
+   remove the cloud and tunnel credentials. 1.0.0 can still take them off the hub afterwards; 2.0.0 cannot.
 5. Update the agents first, while the older hub can still do it, with `machinator fleet update --version <v> --hub
    <url> --token <token>`. Then update the hub. An agent left behind is asked for nothing but logs by the new hub, and
    would still obey another.
@@ -401,10 +434,10 @@ relay ends when that agent restarts; the `machinator-relay` user, its home and i
 to remove, and so is `/var/lib/machinator/apps/tunnel/relay.json` on the other host, which holds that tunnel's private
 key. `install.sh agent` removes the polkit rule an earlier `--act-units` wrote.
 
-**Going back.** An older hub runs on this database as it is, but every schedule that came due meanwhile then runs at
-once. An agent goes back with the older release's own `install.sh`, run without `--monitor-only` if it is to act again:
-swapping the binary alone leaves `MACHINATOR_AGENT_MONITOR_ONLY=true` in `agent.env`, a unit that cannot write its own
-binary and no polkit rule.
+**Going back to a release before 1.0.0.** That hub runs on this database as it is, but every schedule that came due
+meanwhile then runs at once. An agent goes back with the older release's own `install.sh`, run without `--monitor-only`
+if it is to act again: swapping the binary alone leaves `MACHINATOR_AGENT_MONITOR_ONLY=true` in `agent.env`, a unit that
+cannot write its own binary and no polkit rule.
 
 Beyond the per-host tools, `fleet_overview`, `incident_summary` and `anomalies` answer fleet-wide questions in one
 call each, and threshold alert rules — `list_alert_rules`, `create_alert_rule`, `delete_alert_rule` — turn a
@@ -494,35 +527,32 @@ openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/machinator/hub-
   -in hub-20261214T033007Z-v1.9.0.dump.enc | pg_restore -d machinator
 ```
 
-A database restored without its secrets file leaves a hub that refuses to start while the database holds variables
-and `MACHINATOR_SECRETS_KEY` is not set.
+A database restored without its secrets file leaves a hub that refuses to start while the database holds anything
+encrypted under the secrets key.
 
-## Projects, applications and variables
+## Projects and applications
 
-Group what runs on the fleet, and keep its variables. These commands open the database directly, like
-`host add`, so they work whether or not the hub is running.
+What an earlier release grouped and deployed. These commands open the database directly, like `host add`, so they work
+whether or not the hub is running. Removing one removes records only, never anything on a host.
 
 ```bash
-machinator project add shop --description "the storefront"   # creates production and staging with it
-machinator app add storefront --project shop --env production \
-  --kind compose --source-url https://github.com/acme/shop.git --hosts web-1,web-2   # a record: nothing is deployed
-machinator app list --host web-1                             # what runs on a machine
+machinator project list
+machinator app list --host web-1                             # what an earlier release deployed to a machine
+machinator app remove storefront --project shop --env production
 machinator tag add payments --kind application --target <application id>
+```
 
+## The secrets key
+
+Second factors are encrypted with AES-256-GCM under keys derived from the hub's secrets key, and so is every credential
+and variable an earlier release stored.
+
+```bash
 (umask 077; openssl rand -base64 32 > /etc/machinator/secrets.key)   # keep a copy off the host
 export MACHINATOR_SECRETS_KEY_FILE=/etc/machinator/secrets.key
-machinator var set DATABASE_URL=postgres://... --scope application --id <application id> --secret
-machinator var import --scope organization --file .env
-machinator var list                                          # a secret reads <secret>
 machinator secrets status                                    # the mode, the key's source, every key and its state
 machinator secrets rotate                                    # a hub in wrapped mode: rotate the data key
 ```
-
-A variable set at a wider scope is inherited and a narrower one overrides it: organization, then project, then
-environment, then application. Every value is encrypted with AES-256-GCM under a key derived per organization from
-the hub's secrets key.
-
-### The secrets key
 
 The key is base64 of 32 bytes in a file (`MACHINATOR_SECRETS_KEY_FILE`, or `--secrets-key-file` on any command that
 needs it). **Keep a copy of the key file's key off the host, for as long as any backup wrapped under it is kept:** a
@@ -534,12 +564,11 @@ restored dump opens nothing without it, and there is no other copy. A hub has on
   works, and the hub warns while it is set; a command line never carries a key.
 - **Wrapped**: the hub keeps its data keys in its database, wrapped under the key file's key. A hub given a key file
   moves to this mode the first time it starts, without re-encrypting a row. From then on a hub or a command needs the
-  key file, and the environment variable alone no longer opens anything. `machinator source list` and other commands
+  key file, and the environment variable alone no longer opens anything. `machinator host list` and other commands
   that open no sealed value work without a key.
 
-A rotation re-encrypts every sealed value (variables, deploy hook secrets, cloud, git, registry, tunnel, database,
-storage and engine credentials, and second factors) under a new data key, resumably, while the hub serves. It has two
-forms, one for each mode, and each is refused in the other:
+A rotation re-encrypts every sealed value, those an earlier release stored included, under a new data key, resumably,
+while the hub serves. It has two forms, one for each mode, and each is refused in the other:
 
 ```bash
 machinator secrets rotate                    # wrapped: start, continue or finish the data key's rotation
@@ -608,10 +637,10 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 | `MACHINATOR_HUB_OFFLINE_AFTER` | `60s` | silence that marks a host offline |
 | `MACHINATOR_HUB_DISK_THRESHOLD` | `90` | percent full, on any mount, that raises an alert |
 | `MACHINATOR_HUB_SSH_INTERVAL` | `10s` | how often the hub collects a report from each SSH host |
-| `MACHINATOR_HUB_STREAM_MAX` | `30m` | how long one live log or build stream may last |
+| `MACHINATOR_HUB_STREAM_MAX` | `30m` | how long one live log stream may last |
 | `MACHINATOR_GITHUB_TOKEN` | unset (placeholder) | needed only for a private repository or to lift GitHub's anonymous rate limit; also read by `hub update` |
 | `MACHINATOR_RELEASES_REPO` | `blagojsk/machinator` (placeholder) | repository releases are read from |
-| `MACHINATOR_SECRETS_KEY` | unset | direct mode only: base64 of 32 bytes (`openssl rand -base64 32`); the hub warns while it is set, and `MACHINATOR_SECRETS_KEY_FILE` is the way; variables, deploy hook secrets, cloud credentials and git sources are encrypted under it. Required once any variable, cloud credential or git source exists — the hub refuses to start without it |
+| `MACHINATOR_SECRETS_KEY` | unset | direct mode only: base64 of 32 bytes (`openssl rand -base64 32`); the hub warns while it is set, and `MACHINATOR_SECRETS_KEY_FILE` is the way; second factors, and every credential and variable an earlier release stored, are encrypted under it. Required once the database holds one — the hub refuses to start without it |
 | `MACHINATOR_SECRETS_KEY_FILE` | unset | a file holding base64 of 32 bytes: the key itself in direct mode, the key that wraps the hub's data keys in wrapped mode; the hub moves to wrapped mode when it starts with one. Also `--secrets-key-file` on every command that opens a sealed value |
 | `MACHINATOR_SECRETS_KEY_NEXT_FILE` | unset | a second key file the hub re-wraps its data keys under, to replace the first; only on a wrapped hub |
 | `MACHINATOR_HUB_SECRETS_ROTATE_EVERY` | unset | how old the active data key may get before the hub rotates it, a positive duration such as `2160h`; needs a key file, and unset starts no rotation |
@@ -620,6 +649,7 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 | `MACHINATOR_HUB_TRUSTED_PROXIES` | empty | CIDRs (comma-separated) of reverse proxies trusted to set `X-Forwarded-For` |
 | `MACHINATOR_HUB_PUBLIC_URL` | unset | this hub's own externally reachable URL; required for sign-in by OAuth and single sign-on, and to open a checkout (the payment provider's webhook callback) |
 | `MACHINATOR_HUB_APP_UNITS` | unset | the systemd services listed as applications, by name or glob, e.g. `shop-api.service,billing.service` |
+| `MACHINATOR_HUB_INSTALLER_URL` | | accepted and ignored |
 | `MACHINATOR_HUB_ALLOW_BYPASSRLS` | unset | `1` to start as a superuser or `BYPASSRLS` role anyway; development only |
 | `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` | unset | `1` makes a second factor (TOTP) mandatory for every dashboard sign-in, the platform operator included, except a [single sign-on](#single-sign-on) one; needs `MACHINATOR_SECRETS_KEY`, and the hub refuses to start without it. API tokens and MCP are not affected. Only `1`, `0` or empty are accepted; any other value (`true`, `yes`) stops the hub at start. A locked-out person is let back in with `machinator user reset-two-factor --email <e>`, run on the hub's host |
 | `MACHINATOR_HUB_OIDC_ISSUER` | unset | the OpenID Connect issuer people may sign in through; unset leaves [single sign-on](#single-sign-on) off. Flag `--oidc-issuer` |
@@ -662,7 +692,7 @@ Every setting is a flag with an environment variable of the same meaning; the fl
 | `MACHINATOR_AGENT_PROC_ROOT` | `/proc` | procfs root; the agent image sets it to `/host/proc` |
 | `MACHINATOR_AGENT_ETC_ROOT` | `/etc` | root for `os-release`; the agent image sets it to `/host/etc` |
 | `MACHINATOR_AGENT_ROOT` | `/` | filesystem root, for disk usage; the agent image sets it to `/host` |
-| `MACHINATOR_AGENT_MONITOR_ONLY`, `MACHINATOR_AGENT_ACT_UNITS` | | accepted and ignored: every agent only monitors |
+| `MACHINATOR_AGENT_MONITOR_ONLY`, `MACHINATOR_AGENT_ACT_UNITS`, `MACHINATOR_AGENT_DEPLOY_ROOT`, `MACHINATOR_AGENT_BACKUP_ROOT` | | accepted and ignored: every agent only monitors |
 | `MACHINATOR_AGENT_DOCKER_READ_ONLY` | `false` | use the Docker socket only when it answers as `machinator docker-proxy` |
 | `MACHINATOR_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 
@@ -740,27 +770,23 @@ account, so every plan ships with a placeholder payment link and no hub can take
 
 ## API
 
-Bearer tokens throughout. Read scope: `GET /api/status`, `/api/releases`, `/api/hosts`, `/api/hosts/{host}`,
-`/api/hosts/{host}/metrics`, `/units`, `/units/{unit}/logs`, `/containers`, `/stacks`, `/stacks/{stack}`,
-`/containers/{container}/logs`,
-`/containers/{container}/metrics`, `/mounts`, `/mounts/metrics?path=`, `POST .../units/{unit}/tail`, `POST
-.../containers/{container}/tail`, `GET /api/streams/{id}`, `/api/events`, `/api/checks`, `/api/checks/{id}/results`,
-`/api/channels`, `/api/routes`, `/api/status-pages`, `/api/projects`, `/api/projects/{project}/environments`,
-`/api/projects/{project}/environments/{env}/applications`, `/api/applications?host=`, `/api/tags?tag=`,
-`/api/variables?scope=&id=`, `.../applications/{app}/deployments`, `/api/deployments/{id}`, `/api/releases`,
-`.../applications/{app}/domains`, `/api/previews`, `.../applications/{app}/previews/settings`,
-`/api/hosts/{host}/proxy`, `/api/hosts/{host}/wildcard`, `/api/git-sources`,
-`/api/git-sources/{id}`, `.../environments/{env}/databases`, `.../databases/{db}`, `.../databases/{db}/backups`,
-`.../databases/{db}/schedule`, `/api/storage-targets`, `/api/cloud/credentials`,
-`/api/cloud/credentials/{id}/options`, `/api/cloud/servers`, `/api/runbooks`, `/api/runbooks/{id}`,
-`/api/runbook-runs`, `/api/runbook-runs/{id}`. Act scope, for the hub's own records: `POST /api/checks`,
-`DELETE /api/checks/{id}`, `POST /api/channels`, `DELETE /api/channels/{id}`, `POST /api/channels/{id}/test`, `POST
-/api/routes`, `DELETE /api/routes/{id}`, `POST /api/status-pages`, `PUT /api/status-pages/{id}`, `DELETE
-/api/status-pages/{id}`, the writes of projects, environments and applications, tags and variables. Every route that
-would change a host, or something at a provider, answers 403 with `refused: machinator only monitors` once the token and
-its scope are accepted; the two deploy webhooks (`POST /api/hooks/...`) answer it to everyone. `{host}`, `{project}`,
-`{env}`, `{app}` and `{db}` each accept an id or a name; a secret's value reads `<secret>` everywhere. The
-full table with every parameter is in [openspec/specs/api/spec.md](openspec/specs/api/spec.md).
+Bearer tokens throughout. Read scope: `GET /api/status`, `/api/organization`, `/api/releases`, `/api/overview`,
+`/api/incidents/summary`, `/api/anomalies`, `/api/openapi.json`, `/api/hosts`, `/api/hosts/{host}` and under it
+`/metrics`, `/units`, `/units/{unit}/logs`, `/containers`, `/containers/{container}/logs`,
+`/containers/{container}/metrics`, `/discovered`, `/stacks`, `/stacks/{stack}`, `/mounts`, `/mounts/metrics?path=`,
+`/processes` and `/listeners`, `POST .../units/{unit}/tail`, `POST .../containers/{container}/tail`,
+`GET /api/streams/{id}`, `/api/events`, `/api/events/export`, `/api/checks`, `/api/checks/{id}/results`, `/api/alerts`,
+`/api/alert-rules`, `/api/alert-rules/{id}`, `/api/snoozes`, `/api/channels`, `/api/routes`, `/api/status-pages`,
+`/api/projects`, `/api/projects/{project}`, `.../environments`, `.../environments/{env}`,
+`.../environments/{env}/applications`, `.../applications/{app}`, `/api/applications?host=`, `/api/project-members` and
+`/api/tags?tag=`.
+
+Act scope, for the hub's own records: making and deleting a check, a channel, a route, a snooze, an alert rule and a
+status page, changing a status page, testing a channel, closing an alert, granting and revoking project access, setting
+and removing a tag, and deleting a project, an environment or an application. No route changes a host.
+
+`{host}`, `{project}`, `{env}` and `{app}` each accept an id or a name. The full table with every parameter is in
+[openspec/specs/api/spec.md](openspec/specs/api/spec.md).
 
 ## Driving a hub remotely
 
@@ -772,9 +798,8 @@ mach remote stacks web-1 --hub https://hub.example.com --token <token>
 ```
 
 `--hub`/`MACHINATOR_HUB_URL` and `--token`/`MACHINATOR_API_TOKEN` name the hub and the token every subcommand
-but `remote openapi` needs; `--json` prints the raw response instead of a table. `GET /api/openapi.json` is the
-OpenAPI 3.1 document the API is described by, unauthenticated like `/version` so a client generator can fetch
-it before it holds a token — no generated client ships with machinator itself.
+needs; `--json` prints the raw response instead of a table. `GET /api/openapi.json` is the OpenAPI 3.1 document the API
+is described by, for a token with the read scope; no generated client ships with machinator itself.
 
 ## Development
 

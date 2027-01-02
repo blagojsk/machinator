@@ -2,9 +2,9 @@
 
 ## Purpose
 
-The hub is the one process every agent reports to and every API, MCP and dashboard request reaches the store
-through. It ingests reports, turns every state change into an event, brokers commands and live output back to
-hosts, runs checks and alerting, and is the only thing that ever deletes history.
+The hub is the one process every agent reports to and every API, MCP and dashboard request reaches the store through.
+It ingests reports, turns every state change into an event, asks hosts for their logs, runs checks and alerting, and
+is the only thing that ever deletes history.
 
 ## Requirements
 

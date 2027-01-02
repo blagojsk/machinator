@@ -3,11 +3,9 @@
 ## Purpose
 
 `machinator` — also invoked as `mach`, a symlink `make install` and the installer create, with usage and messages
-following whichever name was invoked — is the operator's and the tenant's tool for the fleet's configuration. Most
-subcommands open the database directly, so they work whether or not a hub is running; a smaller set drives a
-running hub's command channel over `--hub`/`--token` exactly as the API and MCP do, because the work they queue —
-a deploy, a cleanup run, a proxy or tunnel change — has no direct-to-database shortcut. It is also the self-update
-mechanism for both the hub and its agents.
+following whichever name was invoked — is the operator's and the tenant's tool for what the hub keeps. Most
+subcommands open the database directly, so they work whether or not a hub is running; `remote` talks to a running
+hub over `--hub`/`--token` exactly as the API and MCP do. It is also the self-update mechanism for the hub.
 
 ## Requirements
 

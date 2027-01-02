@@ -96,7 +96,7 @@ nothing in the hub, the API, the dashboard or a tool learns a second name for th
 be `false` on every darwin host; it SHALL NOT be repurposed to mean "some unit system answered", because a key
 in a contract agents parse is added, never redefined. The hub SHALL ingest `Report.Units` whenever
 `UnitSystem` is non-empty rather than whenever `Systemd` is true, and SHALL record a host's unit system so a
-reader knows which verbs apply to its units.
+reader knows where its units come from.
 
 #### Scenario: A darwin report carries units with `Systemd` false
 - **WHEN** a macOS host reports units collected from launchd
@@ -106,31 +106,6 @@ reader knows which verbs apply to its units.
 #### Scenario: A host with neither unit system names none
 - **WHEN** a host has neither systemd nor launchd
 - **THEN** `Report.UnitSystem` is `""` and `Report.Units` is empty, never null
-
-### Requirement: The unit command kinds map onto launchctl on a darwin host
-
-On a darwin host `restart_unit` SHALL run `launchctl kickstart -k system/<label>` — `-k` because kickstart
-without it starts a job that is not running and does nothing to one that is, which is not a restart.
-
-The lifecycle verbs being added by the change that defines them — `start_unit`, `stop_unit`, `enable_unit` and
-`disable_unit` — SHALL map onto `launchctl kickstart system/<label>`, `launchctl kill SIGTERM system/<label>`,
-`launchctl enable system/<label>` and `launchctl disable system/<label>`, with `launchctl bootstrap system
-<plist>` and `launchctl bootout system/<label>` where a job has to be loaded or unloaded rather than only
-marked. This requirement states the mapping; it does not define those kinds, and adding them is that change's
-work.
-
-The label SHALL pass `model.ValidName` before it is used, rejected and never sanitised, exactly as a unit name
-is on Linux — a launchd label is dots and hyphens, which `model.ValidName` already accepts. No new
-`model.CommandKind` is added by this change.
-
-#### Scenario: A restart on a Mac kickstarts the job
-- **WHEN** `restart_unit` runs on a darwin host for a label that passes `model.ValidName`
-- **THEN** the agent runs `launchctl kickstart -k system/<label>`
-- **AND** the result carries that command's combined stdout and stderr
-
-#### Scenario: An invalid label is refused before launchctl is reached
-- **WHEN** `restart_unit` names a target `model.ValidName` refuses
-- **THEN** the agent answers a result whose `ok` is `false` and runs nothing
 
 ### Requirement: A darwin host's unit logs come from the unified log
 
@@ -150,27 +125,6 @@ ordinary kind, answering with what it has and saying so rather than running past
 - **THEN** the predicate names only the validated label
 - **AND** the `match` filtering happens in Go, case-insensitively
 
-### Requirement: Self-update names the operating system it is asking for
-
-`GET /api/agent/release/{version}/{arch}` SHALL take an optional `os` query parameter, `linux` when it is
-absent, and SHALL serve the release asset for that operating system and architecture. The hub names the
-operating system itself today, so a darwin agent asking for `arm64` would be handed a Linux binary, write it
-over itself and fail to restart — the marker file would restore `machinator.prev`, but the agent would have
-downloaded, verified and installed a binary that cannot run on it first.
-
-A darwin agent SHALL send `os=darwin`. Everything else about `self_update` SHALL be unchanged: the SHA-256 in
-`X-Machinator-Sha256`, `machinator.new` beside the running binary, the rename to `machinator.prev`, the
-`update.pending` marker, the two minutes to report, and the restore on failure. On darwin the restart after
-the agent exits SHALL come from the LaunchDaemon's `KeepAlive`, which is `Restart=always`'s counterpart.
-
-#### Scenario: A darwin agent is served a darwin binary
-- **WHEN** an agent on macOS runs `self_update` and requests `os=darwin`
-- **THEN** the hub serves the darwin release asset for that version and architecture
-
-#### Scenario: A request with no os parameter is still served a Linux binary
-- **WHEN** `GET /api/agent/release/{version}/{arch}` is requested with no `os` parameter
-- **THEN** the hub serves the linux asset, as it does today
-
 ### Requirement: The agent installs on darwin as a LaunchDaemon running as root
 
 `deploy/install.sh agent` SHALL install on darwin as well as on Linux, refusing neither: it SHALL place the
@@ -180,43 +134,30 @@ the host token in `EnvironmentVariables`, and the plist at mode 0600 owned by ro
 token is readable by whoever can read the file. It SHALL load it with `launchctl bootstrap system` and restart
 it with `launchctl kickstart -k` when it is already loaded. `deploy/install.sh hub` SHALL stay Linux-only.
 
-The plist SHALL run the agent **as root**, for the reason `deploy/machinator-agent.service` does: the agent
-restarts units and reads the Docker socket, and launchd's system domain — where every LaunchDaemon on the
-machine lives — is root's. An agent that cannot act on it could report a failed unit and do nothing about it,
-which is the opposite of what this system is for.
+The plist SHALL run the agent **as root**, for the reason `deploy/machinator-agent.service` does: to read the unit
+system and the Docker socket.
 
-The writable set SHALL be as narrow as the systemd unit's and SHALL be the same three things it names: the
-Docker socket, `/usr/local/bin` (where a self-update writes and swaps in the new binary), and
-`/var/lib/machinator` (the deploy root and the backup root, `StateDirectory=machinator`'s counterpart). There
-is no systemd bus socket to add, because launchd is reached through `launchctl` rather than through a socket.
-A Mac that deploys SHALL need `git` and `docker compose` installed, exactly as a Linux host does.
+The writable set SHALL be as narrow as the systemd unit's: the Docker socket and `/var/lib/machinator`
+(`StateDirectory=machinator`'s counterpart). There is no systemd bus socket to add, because launchd is reached through
+`launchctl` rather than through a socket.
 
 How narrow that set is enforced SHALL be stated rather than implied. launchd has no `ProtectSystem=strict` and
 no `ReadWritePaths`: the systemd unit's writable set is enforced by the kernel, and the plist's is a statement
 about what the agent writes, not a sandbox that stops it writing elsewhere. That is a weaker guarantee than
 the Linux unit's, and this requirement is where it is said so rather than a footnote in a script.
 
-`--user _machinator` SHALL be the documented opt-out for a read-only Mac: the installer SHALL then create a
-dedicated `_machinator` user and group, give it ownership of `/usr/local/bin` and `/var/lib/machinator`, and
-write the plist with `UserName` set to it. Its one consequence SHALL be stated where the option is offered:
-the system domain is root's, so `launchctl kickstart`, `kill`, `enable`, `disable`, `bootstrap` and `bootout`
-against a `system/<label>` are refused for a non-root caller, and such a Mac reports fully and acts on nothing
-in the system domain. `restart_unit` and the lifecycle verbs SHALL then answer a result carrying launchd's own
-refusal, exactly as a host with no `script` answers `open_terminal`.
+`--user _machinator` SHALL run the agent without root: the installer SHALL then create a
+dedicated `_machinator` user and group, give it ownership of `/var/lib/machinator`, and
+write the plist with `UserName` set to it.
 
 #### Scenario: The installer sets up a Mac
 - **WHEN** `deploy/install.sh agent --hub <url> --token <token>` is run as root on macOS
 - **THEN** it installs the binary, writes the LaunchDaemon plist at mode 0600 running as root, and bootstraps
   it into the system domain
 
-#### Scenario: A root agent restarts a system daemon
-- **WHEN** `restart_unit` runs on a Mac installed with the default plist and names a `system/` label
-- **THEN** `launchctl kickstart -k system/<label>` runs and the result carries its combined output
-
-#### Scenario: A read-only Mac is refused the system domain
-- **WHEN** `restart_unit` runs on a Mac installed with `--user _machinator` and names a `system/` label
-- **THEN** the agent answers a result whose `ok` is `false`, carrying launchd's own refusal
-- **AND** nothing on the host is changed
+#### Scenario: An agent without root
+- **WHEN** `deploy/install.sh agent` is run on macOS with `--user _machinator`
+- **THEN** the plist's `UserName` is `_machinator`, which owns `/var/lib/machinator`
 
 ## MODIFIED Requirements
 

@@ -2,11 +2,9 @@
 
 ## Purpose
 Secrets off the command line keeps a secret out of every argument machinator builds, on the hub's and the agent's
-side alike: a database's password, a tunnel's token, a git source's token, a registry's password and a build-time
-variable's value reach the tool that needs them through an environment, an env-file, a configuration file or
-standard input, where `ps` and `/proc/<pid>/cmdline` do not show them. This capability defines the rule, how each
-tool is handed its secret, the names a build refuses, and how a stack that was started the old way is found and
-started again.
+side alike, and in the installer: it reaches the tool that needs it through a configuration file or standard input,
+where `ps` and `/proc/<pid>/cmdline` do not show it. This capability defines the rule and how each tool is handed its
+secret.
 
 ## Requirements
 

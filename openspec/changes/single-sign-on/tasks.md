@@ -144,7 +144,7 @@ two `go test` runs in one tree. `design.md` holds the decisions these tasks lean
       missing file and an `http://` issuer are refused; `clear` empties it; the `action` event names the
       operator.
 - [ ] 6.3 `machinator hub` refuses to start when a client secret is stored and `MACHINATOR_SECRETS_KEY` is
-      unset, with the message the variables' refusal gives. Verified through `Run` in `internal/cli`.
+      unset, with the message the start-up refusal gives. Verified through `Run` in `internal/cli`.
 - [ ] 6.4 Drive it in a browser, on a scratch database, against a real OpenID Connect issuer run locally in a
       container, the hub started with `--public-url` and a secrets key: an owner configures the issuer at
       `/settings/sso` and the page shows no secret afterwards; a member signs in through the login page's
@@ -176,7 +176,7 @@ two `go test` runs in one tree. `design.md` holds the decisions these tasks lean
       what 4.3 decided for a single sign-on session and lists `/login/oidc/{organization}` and
       `/login/oidc/callback` among the routes a person with no second factor may reach; its "A visitor signs
       in with an email and password" names the second way in; the `store` spec's migration list gains
-      `035_single_sign_on.sql`; the `variables` spec's rotation requirement names the client secret among the
+      `035_single_sign_on.sql`; the `security` spec's rotation requirement names the client secret among the
       kinds it re-encrypts and the start-up refusal counts it; the `dashboard` spec's "Account and platform
       pages" names `/settings/sso`, and its "have no equivalent anywhere else" gains the single sign-on
       settings; the `mcp` spec gains the sentence that no tool and no route sets an organization's issuer; the
@@ -194,7 +194,7 @@ two `go test` runs in one tree. `design.md` holds the decisions these tasks lean
 - [ ] 10.1 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`,
       `openspec validate --all --strict --no-interactive`, through
       `mkdir -p logs && make check > logs/check.log 2>&1`, its exit code read. No tool was added: the count
-      stays 146, the number `project-access` left, and `grep -c 'mcp.AddTool' internal/hub/mcp/mcpserver.go`
+      stays 62, and `grep -c 'mcp.AddTool' internal/hub/mcp/mcpserver.go`
       agrees. `go.mod` and `go.sum` are unchanged (`git diff --stat master -- go.mod go.sum` prints nothing).
       The line itself is merged on its quick part (`make quick`) and the tests of the packages it changed;
       the full gate, the four browser drives and the review run once on `batch/people`.

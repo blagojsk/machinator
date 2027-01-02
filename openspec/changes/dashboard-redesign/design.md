@@ -5,6 +5,10 @@ is `internal/hub/web`: 29 templates, one stylesheet of 14 kB, HTMX 2.0.10 and uP
 `static/`. `parseTemplates` pairs each page with `layout.html` and `partials.html`; `routeMux` records every
 pattern so a test can walk them. Nothing here was run against a host; the audit is from the templates and handlers.
 
+The audit stands as it was read. Since then 2.0.0 removed the terminal, deployment, runbook, cloud and re-apply pages,
+every form on the projects page, and the proxy, tunnel, cleanup and engine sections of the host page; the decisions
+below are cut to what is left. Task 0.2 reads it again before anything is built.
+
 ## Audit
 
 ### Pages and routes
@@ -70,19 +74,8 @@ preview, preview settings, remove preview, runtime settings, run task, back up, 
 |---|---|---|
 | add a host | none; the CLI opens the store | yes, decision 3 |
 | create an API token | none for a member; `CreateTokenAs` is the CLI's | no, decision 5 |
-| create, rename, delete a project | `AddProject`, `UpdateProject`, `DeleteProject` | yes |
-| add, rename, delete an environment | `AddEnvironment`, `UpdateEnvironment`, `DeleteEnvironment` | yes |
-| add, change, delete an application | `AddApplication`, `UpdateApplication`, `DeleteApplication` | yes |
-| set, delete a variable | `SetVariable`, `DeleteVariable` | yes |
-| start, stop, restart a unit or container | `StartUnit` … `RestartContainer` | yes |
 | add, delete a check | `AddCheck`, `DeleteCheck` | yes |
-| channels, routes, alert rules, snoozes | `AddChannel`, `AddRoute`, `CreateAlertRule`, `AddSnooze` | no |
-| git sources, registries, storage targets | `CreateDeployKeySource`, `CreateRegistry`, `AddStorageTarget` | no |
-| create a database, a backup schedule, a task | `CreateDatabase`, `SetBackupSchedule`, `AddApplicationTask` | no |
-| cloud and tunnel credentials | `AddCloudCredential`, `AddTunnelCredential` | no |
-| runbook definitions, tags, hook secrets | `CreateRunbook`, `SetTag`, `CreateHookSecret` | no |
-| proxy, wildcard, tunnel, cleanup, enable a unit | `SetHostWildcard`, `AddCleanupSchedule`, … | no |
-| start, stop, restart a stack; update an agent | `RestartStack` and its two siblings, `UpdateAgent` | no |
+| channels, routes, alert rules, snoozes, tags | `AddChannel`, `AddRoute`, `CreateAlertRule`, `AddSnooze`, `SetTag` | no |
 
 ## Directions
 
@@ -92,7 +85,7 @@ accessibility and gates. The delta and the tasks are written for A. B and C also
 | Choice | Requirements restated | Tasks rewritten |
 |---|---|---|
 | A | none | none |
-| B | the shell's grouping; "A project has a page…": the project page carries each application's domains and newest deployments, the application page the rest | 1.1 values, 2.1, 3.1 (cards), 4.1, 4.2 |
+| B | the shell's grouping; "A project has a page…": the project page carries each application's containers, the application page the rest | 1.1 values, 2.1, 3.1 (cards), 4.1, 4.2 |
 | C | the shell's grouping; "A project has a page…": every environment is listed at once and `env` goes; the fleet and host pages keep the host list beside the host | 1.1 values, 2.1, 3.1, 4.1, 5.1 |
 
 | | A · Console | B · Overview | C · Workbench |
@@ -109,18 +102,17 @@ accessibility and gates. The delta and the tasks are written for A. B and C also
 ### Recommendation
 
 **A, with B's 15 px body text on prose and forms.** machinator is an operations tool looked at many times a day
-and during incidents, where scanning thirty rows beats reading six cards; and the navigation already holds twelve
-destinations with more planned (`service-catalog`, `preview-deployments`), which only a grouped sidebar absorbs.
-B's status sentence and its empty state are taken into A whichever is chosen. C is the cheapest, and it keeps the
-problem the owner named: it still looks like today.
+and during incidents, where scanning thirty rows beats reading six cards; and a grouped sidebar absorbs a new
+destination. B's status sentence and its empty state are taken into A whichever is chosen. C is the cheapest, and it
+keeps the problem the owner named: it still looks like today.
 
 ## Decisions
 
 ### One route map, whichever shell
 
-`/projects`, `/projects/{project}?env=`, `/applications/{id}?tab=`, `/hosts/{host}?tab=`. Every view has an
+`/projects`, `/projects/{project}?env=`, `/applications/{id}`, `/hosts/{host}?tab=`. Every view has an
 address, as the `dashboard` spec already asks of a tail ("A tail is a page"). A section is a query
-parameter and not a path, because the existing writes already own `/applications/{id}/…` and
+parameter and not a path, because a tail already owns
 `/hosts/{host}/…`, and because a live region's `hx-get` can carry the same query the page was asked with.
 Rejected: HTMX-swapped tabs with no URL; a tab one cannot link to or reload is the present problem again.
 
@@ -141,14 +133,13 @@ request, so it cannot be used to show a visitor a sentence of an attacker's choo
 
 Each handler calls the `Service` method the API calls; the guard and the `action` event are inside it (CLAUDE.md,
 "Never perform an action … without the `act` scope", whose equivalent for a session is the role `Service` reads
-from the principal). Where `Service` checks a role (projects, variables, hosts), the dashboard's gate
-(`requireOperator`, owner-or-admin) only hides what `Service` would refuse. For the unit, container and check
-forms it is not so:
-`StartUnit` to `RestartContainer`, `AddCheck` and `DeleteCheck` call only `refuseRestrictedToken`, so for a
-session `requireOperator` is the only guard, and each of those eight routes is tested for a viewer's 403.
-`Service.AddHost` is the one new method: it wraps `OrgStore.AddHost`, which `cloudservers.go` already
-calls from inside `Service`, behind `requireOwnerOrAdmin` and a refusal of every token, and writes the event the
-CLI path lacks. Names go through `model.ValidName` before use, rejected and never sanitised.
+from the principal). Where `Service` checks a role (hosts), the dashboard's gate
+(owner-or-admin) only hides what `Service` would refuse. For the check form it is not so:
+`AddCheck` and `DeleteCheck` call only `refuseRestrictedToken`, so for a
+session `requireOperator` is the only guard, and both routes are tested for a viewer's 403.
+`Service.AddHost` is the one new method: it wraps `OrgStore.AddHost`, behind `requireOwnerOrAdmin` and a refusal of
+every token, and writes the event the CLI path lacks. Names go through `model.ValidName` before use, rejected and never
+sanitised.
 
 ### Every refusal a form can hit
 
@@ -164,56 +155,19 @@ sentence unchanged; anything not in the table is a logged 500 and never shows it
 
 | # | Refusal | Where (`origin/batch/platform`) | Today | Class |
 |---|---|---|---|---|
-| 1 | An empty host, project, environment, application or tag name | `store/store.go:362` (`requiredName`; `hosts.go:41,86`, `projects.go:75,201,263,359,433,613`) | untyped | 400 invalid |
+| 1 | An empty host name | `store/store.go:362` (`requiredName`; `hosts.go:41,86`) | untyped | 400 invalid |
 | 2 | A host name taken | `store/hosts.go:65,107` | untyped | 400 taken |
-| 3 | A project name taken, at create | `store/projects.go:96` | untyped | 400 taken |
-| 4 | A project renamed to a taken name | `store/projects.go:201` (no read; unique violation, `013_projects.sql:23`) | raw constraint error | 400 taken: `project %q already exists` |
-| 5 | An environment name taken, at create | `store/projects.go:279` | untyped | 400 taken |
-| 6 | An environment renamed to a taken name | `store/projects.go:359` (`013_projects.sql:32`) | raw constraint error | 400 taken: `environment %q already exists in this project` |
-| 7 | An application name taken, at create | `store/projects.go:498` | `store.ErrNameTaken` | 400 taken |
-| 8 | An application renamed to a taken name | `store/projects.go:612` (`013_projects.sql:58`) | raw constraint error | 400 taken: `application %q already exists in this environment` |
-| 9 | A check name taken | `store/checks.go:56` | untyped | 400 taken |
-| 10 | A check with no name | `store/checks.go:35` | untyped | 400 invalid |
-| 11 | A check with no url | `store/checks.go:37` | untyped | 400 invalid |
-| 12 | A check interval under the minimum | `store/checks.go:39` | untyped | 400 invalid |
-| 13 | A check timeout under the minimum | `store/checks.go:41` | untyped | 400 invalid |
-| 14 | A check timeout not under its interval | `store/checks.go:43` | untyped | 400 invalid |
-| 15 | An application kind that is not one | `store/projects.go:439,619` | untyped | 400 invalid |
-| 16 | An application source that cannot be encoded | `store/projects.go:763` | untyped | 400 invalid |
-| 17 | Application settings that do not validate | `store/projects.go:446`; `model/runtime.go:135` | `model.ErrInvalidSettings` | 400 invalid |
-| 18 | A variable scope that is not one (store) | `store/variables.go:24` | untyped | 400 invalid |
-| 19 | A variable scope with no scope id | `store/variables.go:29` | untyped | 400 invalid |
-| 20 | A variable name that is not valid | `store/variables.go:32` | untyped | 400 invalid |
-| 21 | A variable scope that is not one (hub) | `hub/variables.go:209` | untyped | 400 invalid |
-| 22 | An application base directory outside the repository | `hub/projects.go:385` | untyped | 400 invalid |
-| 23 | A watch path outside the repository | `hub/projects.go:393` | untyped | 400 invalid |
-| 24 | A dockerfile, build context or build directory outside the repository | `hub/projects.go:430` | untyped | 400 invalid |
-| 25 | A builder that is not an image reference | `hub/projects.go:434` | untyped | 400 invalid |
-| 26 | A build host with no registry | `hub/projects.go:415` | `hub.ErrBuildHostNeedsRegistry` (mapped by MCP only) | 400 invalid |
-| 27 | A build host that is also a target | `hub/projects.go:420` | `hub.ErrBuildHostIsTarget` (mapped by MCP only) | 400 invalid |
-| 28 | A project or environment with a live preview renamed or deleted | `store/projects.go:217,255,374,411,678` | `store.ErrHasPreviews` | 409 preview conflict |
-| 29 | A preview's application edited or deleted | `store/projects.go:476` (`refusePreviewApplication`; `637,660,796`) | `store.ErrIsPreview` | 409 preview conflict |
-| 30 | A check bound to another organization's application | `hub/reads.go:371` | `store.ErrNotFound` | 404 |
-| 31 | A project, environment or application out of reach | `hub/projects.go:41,132,236` | `store.ErrNotFound` | 404 |
-| 32 | A role below operator, or a token, on a write | `hub/reach.go:16,18`; `refuseRestrictedToken` | `hub.ErrForbidden` | 403 |
-| 33 | A hosted organization at its host limit | `store/hosts.go` (`withinPlanLimit`) | `*model.PlanLimitError` | 402 |
-| 34 | A unit, container or stack name that is not valid | `hub/commands.go:63-112,158` | `model.ErrInvalidName` | 400 invalid |
-| 35 | An engine kind, database or url refused | `hub/engines.go:75-111`; `model/engines.go:151-164` | `model.ErrInvalidEngine` | 400 invalid |
-| 36 | An engine name that is not valid | `hub/engines.go:84` | `model.ErrInvalidName` | 400 invalid |
-| 37 | An engine with no secrets key to seal its url | `store.ErrNoSecretsKey` | `store.ErrNoSecretsKey` | logged 500 (as the API's `respond.go:177-182`) |
-| 38 | An engine whose kind would change | `store/engines.go:21` | `store.ErrEngineKindChange` | 400 invalid (it also matches `ErrInvalidEngine`; the case order makes it 400 either way) |
-| 39 | A domain that is not a hostname, or a service name or port that is not valid | `hub/proxy.go:138,175,179` | `model.ErrInvalidName`, `hub.ErrInvalidPort` | 400 invalid |
-| 40 | A domain on a host the application does not run on | `hub/proxy.go:146` | `hub.ErrHostNotInApplication` | 400 invalid |
-| 41 | A domain that redirects to itself or loops | `hub/proxy.go:154,159` | untyped | 400 invalid |
-| 42 | A ref that is not a branch, tag or commit | `hub/deploys.go:73` | `hub.ErrInvalidRef` | 400 invalid |
-| 43 | An application with no hosts, or nothing to roll back to | `hub/deploys.go:31,34,119,129` | `hub.ErrNoHosts`, `hub.ErrNothingToRollBackTo` | 400 invalid |
-| 44 | A task with no online host | `hub/tasks.go:186` | `hub.ErrNoOnlineHost` | 503 |
-| 45 | A backup with nothing to restore, or no storage target | `hub/databases.go:30,33` | `hub.ErrNotRestorable`, `hub.ErrNoStorageTarget` | 400 invalid |
-| 46 | A restore in flight, or a database being removed | `hub/databases.go:36,39` | `hub.ErrRestoreInFlight`, `hub.ErrDatabaseRemoving` | 409 conflict |
-| 47 | A preview request refused for what was asked | `hub/previews.go:23-59` | `hub.IsPreviewInvalid` | 400 invalid |
-| 48 | A preview conflict (the host holds previews, previews disabled, the limit, the label taken) | `hub/previews.go:31,39,41,55` | `hub.IsPreviewConflict` (`ErrHostHasPreviews`, `ErrPreviewsDisabled`, `ErrPreviewLimit`, `ErrPreviewLabelTaken`) | 409 preview conflict |
-| 49 | A preview deploy that could not be queued | `hub/previews.go:57` | `hub.ErrPreviewDeploy` | 503 |
-| 50 | An organization whose subscription has lapsed | `hub/hub.go:58` | `hub.ErrOrganizationDisabled` | 402 |
+| 3 | A check name taken | `store/checks.go:56` | untyped | 400 taken |
+| 4 | A check with no name | `store/checks.go:35` | untyped | 400 invalid |
+| 5 | A check with no url | `store/checks.go:37` | untyped | 400 invalid |
+| 6 | A check interval under the minimum | `store/checks.go:39` | untyped | 400 invalid |
+| 7 | A check timeout under the minimum | `store/checks.go:41` | untyped | 400 invalid |
+| 8 | A check timeout not under its interval | `store/checks.go:43` | untyped | 400 invalid |
+| 9 | A check bound to another organization's application | `hub/reads.go:371` | `store.ErrNotFound` | 404 |
+| 10 | A project, environment or application out of reach | `hub/projects.go:41,132,236` | `store.ErrNotFound` | 404 |
+| 11 | A role below operator, or a token, on a write | `hub/reach.go:16,18`; `refuseRestrictedToken` | `hub.ErrForbidden` | 403 |
+| 12 | A hosted organization at its host limit | `store/hosts.go` (`withinPlanLimit`) | `*model.PlanLimitError` | 402 |
+| 13 | An organization whose subscription has lapsed | `hub/hub.go:58` | `hub.ErrOrganizationDisabled` | 402 |
 
 ### The design system
 
@@ -259,7 +213,7 @@ gate, which it names and which fail the test when a new pattern is in neither li
 skip link, `aria-current` on one link, a label for every input and `scope` on every `<th>`; one
 asserts that no form with a typed input, a `<select>` or a `<textarea>` is inside an element with `hx-trigger`,
 and that every button inside one has an `id`. HTMX restores the focus after a swap to the element with the same
-`id`, which is how a focused Deploy or Restart button survives a refresh; 4.6 drives it. Keyboard order, reflow
+`id`, which is how a focused Delete button survives a refresh; 4.6 drives it. Keyboard order, reflow
 at 320 px and focus are driven in a
 browser at each section's milestone (`CLAUDE.md`, "A change that reaches a screen is driven in a
 browser").
@@ -272,7 +226,7 @@ browser").
 2. **Shell**: `layout.html` changes, so every page gets the new navigation the same day, with its old content
    inside it. This is the one unavoidable all-pages step, and it is markup around `{{template "content" .}}` only.
 3. **Fleet**, then **projects and applications**, then **the host page**: one page family per section.
-4. **Forms** for projects, variables, units and containers, checks, a host: one group per section.
+4. **Forms** for checks and a host: one group per section.
 5. **The remaining pages**, then the old rules are deleted from `app.css`.
 
 Each section is a branch from master with its own milestone, or lines of one batch branch if the owner wants one
@@ -281,15 +235,14 @@ because a page moves whole.
 
 ## Risks
 
-- **Scope.** Twenty-nine templates and about twenty routes. The sections are the control: stopping after any of them
+- **Scope.** Every template moves. The sections are the control: stopping after any of them
   leaves a working dashboard.
 - **Query counts.** Splitting `/projects` must not turn bulk reads into per-row ones; the restated requirement and
   the existing SQL-count test style (`sqlcount_test.go`) hold it.
 - **Tests tied to markup.** `web_test.go` (1500 lines) asserts strings; each section pays for the pages it moves.
 - **`AddHost` on a hosted hub** spends a plan slot; it is owner-or-admin, refused to tokens, and answers the
   existing `ErrPlanLimit`.
-- **Overlap.** `change-password` edits `security.html`; `preview-deployments` and `service-catalog` add to the
-  application page and should target its tabs once section 4 lands.
+- **Overlap.** `change-password` edits `security.html`.
 - **A planned Content-Security-Policy** (none exists today beyond `frame-ancestors` on the consent page) would
-  forbid the inline scripts `layout.html`, `host.html`, `tail.html` and `terminal.html` already carry. This change
+  forbid the inline scripts `layout.html`, `host.html` and `tail.html` already carry. This change
   adds five lines to one of them and no new inline script or style attribute.

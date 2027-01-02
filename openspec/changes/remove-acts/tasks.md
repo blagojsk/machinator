@@ -42,7 +42,7 @@
       `internal/hub/store`.
 - [ ] 4.5 A stored rule on an engine metric fires nothing and stops nothing. Verified by an evaluation beside a
       rule that fires.
-- [ ] 4.6 Retention deletes engine samples and old deploy history as before. Verified with seeded rows.
+- [ ] 4.6 Retention deletes engine samples as before. Verified with seeded rows.
 - [ ] 4.7 `internal/model` holds nothing unused, and decodes a report and a command of 1.0.0. Verified with both
       captured from the released 1.0.0.
 
@@ -52,8 +52,8 @@
       `openspec validate --all --strict --no-interactive` and by reading each merged spec once.
 - [ ] 5.2 README, `SECURITY.md`, the examples in `deploy/`, the context in `openspec/config.yaml`, and the upgrade
       notes, which ask for credentials to be removed first. Verified by `make check`.
-- [ ] 5.3 The dependency table says that `golang.org/x/oauth2` is used by tests (#33, F56). Verified by `go mod tidy
-      -diff` and by reading it.
+- [ ] 5.3 The dependency table says that `golang.org/x/oauth2` is imported by tests alone (#33, F56). Verified by
+      `go mod tidy -diff` and by reading it.
 - [ ] 5.4 The changes in progress that touched a removed requirement are corrected: `change-password`,
       `dashboard-redesign`, `macos-agent`, `sha256sums-asset`. Those that plan acts are deleted, as the proposal names
       them. Verified by `openspec validate --all --strict`.

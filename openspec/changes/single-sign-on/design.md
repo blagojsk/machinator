@@ -27,7 +27,7 @@ What the code has today:
 | five columns on `organizations` | and two on `sessions`: `sso_org_id`, `sso_second_factor` | the binding above, and the open question below |
 | a member who signs in this way "SHALL NOT be asked for this hub's second factor" | the delta says nothing until the owner answers | it is the open question, and as written it contradicts `two-factor` on a hub that requires one |
 | `require_sso` refuses a password sign-in to a member below owner | per organization: a person is refused only when every membership is refused; otherwise the session leaves those organizations out | a session is per person, and a person may own one organization and operate another |
-| nothing about rotation or start-up | the client secret is rotated and guarded as every sealed column is | a kind left out of a rotation is undecryptable the moment the new key is in use (`variables` spec) |
+| nothing about rotation or start-up | the client secret is rotated and guarded as every sealed column is | a kind left out of a rotation is undecryptable the moment the new key is in use (`security` spec) |
 | `oidc_default_role` is any role | `admin`, `operator` or `viewer` | an issuer must not be able to mint an owner |
 | "the next unused migration at build time" | `035_single_sign_on.sql` | 033 and 034 are the batch's first and third lines |
 
@@ -120,8 +120,8 @@ session must not be enough to point an organization's sign-in somewhere else. `m
 NAME --issuer URL --client-id ID --client-secret-file PATH [--default-role R] [--require]`, `show` and `clear`
 are the platform operator's, opening the database as `machinator org add` does; the secret is read from a file
 so it is in no shell history. No route under `/api/` and no tool: `Service.SetSingleSignOn` refuses a token
-principal, and the `mcp` spec's reasoning for the second factor applies word for word. The tool count stays
-146.
+principal, and the `mcp` spec's reasoning for the second factor applies word for word. The tool count
+stays as it is.
 
 Every write records an `action` event naming the owner, or the operating-system user for the command:
 `single sign-on configured: issuer <url>`, `single sign-on required`, `single sign-on no longer required`,
@@ -130,7 +130,7 @@ Every write records an `action` event naming the owner, or the operating-system 
 ### The client secret is sealed as a variable is
 
 `oidc_client_secret_ciphertext` is sealed with the organization's key and the organization id as additional
-data, the functions `variables` already uses (`sealValue`, `openValue`). `RotateSecretsKey` gains the column,
+data, the functions every sealed column uses (`sealValue`, `openValue`). `RotateSecretsKey` gains the column,
 in a transaction of its own as the users' TOTP secrets have, since `organizations` is not reached through an
 organization-scoped handle; a row that opens under the new key is skipped, so a run can be repeated. The
 start-up check that refuses a hub with sealed rows and no key counts this column. Saving without a key is
