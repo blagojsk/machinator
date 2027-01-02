@@ -338,6 +338,9 @@ func runAppTaskAdd(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if len(rest) < 2 {
 		return usagef(fs.Usage, "app task add takes a task name and, after --, the command to run")
 	}

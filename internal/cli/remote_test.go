@@ -150,25 +150,6 @@ func TestRemoteEvents(t *testing.T) {
 	}
 }
 
-func TestRemoteRestart(t *testing.T) {
-	h := newRemoteTestHub(t)
-	reportOnline(t, h.server.URL, h.hostSecret)
-
-	seen := answerOneCommand(t, h.server.URL, h.hostSecret, model.CommandResult{OK: true, Output: "restarted nginx"})
-	code, stdout, stderr := runCLI(t, "remote", "restart", "web-1", "nginx.service",
-		"--hub", h.server.URL, "--token", h.actToken)
-	if code != exitOK {
-		t.Fatalf("remote restart: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "restarted nginx") {
-		t.Errorf("remote restart printed:\n%s", stdout)
-	}
-	cmd := <-seen
-	if cmd.Kind != model.RestartUnit || cmd.Target != "nginx.service" {
-		t.Errorf("the agent was handed %+v, want a restart_unit of nginx.service", cmd)
-	}
-}
-
 // TestRemoteLogsPicksContainerByDefault checks that a target with no
 // systemd-style suffix is read as a container, the default targetPath and
 // looksLikeUnit apply without --unit.
@@ -212,12 +193,12 @@ func TestRemoteLogsUnitFlag(t *testing.T) {
 	}
 }
 
-// TestRemoteDeployAndDeployments sets up a project, environment and
+// TestRemoteDeployments sets up a project, environment and
 // application directly on the store -- the CLI's own management commands
 // would work here too, but the store is already in hand -- and drives the
 // deploy and its history entirely over --hub and --token, the way an
 // operator without a database connection would.
-func TestRemoteDeployAndDeployments(t *testing.T) {
+func TestRemoteDeployments(t *testing.T) {
 	h := newRemoteTestHub(t)
 	ctx := context.Background()
 
@@ -238,16 +219,11 @@ func TestRemoteDeployAndDeployments(t *testing.T) {
 		t.Fatalf("AddApplication: %v", err)
 	}
 
-	code, stdout, stderr := runCLI(t, "remote", "deploy", "web",
-		"--project", project.Name, "--env", envs[0].Name, "--hub", h.server.URL, "--token", h.actToken)
-	if code != exitOK {
-		t.Fatalf("remote deploy: exit %d, stderr: %s", code, stderr)
+	if _, err := h.org.AddDeployments(ctx,
+		model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "operator"}, app.Hosts); err != nil {
+		t.Fatalf("AddDeployments: %v", err)
 	}
-	if !strings.Contains(stdout, "web-1") || !strings.Contains(stdout, "queued") {
-		t.Errorf("remote deploy printed:\n%s", stdout)
-	}
-
-	code, stdout, stderr = runCLI(t, "remote", "deployments", app.Name,
+	code, stdout, stderr := runCLI(t, "remote", "deployments", app.Name,
 		"--project", project.Name, "--env", envs[0].Name, "--hub", h.server.URL, "--token", h.readToken)
 	if code != exitOK {
 		t.Fatalf("remote deployments: exit %d, stderr: %s", code, stderr)
@@ -280,21 +256,11 @@ func TestRemoteOpenAPI(t *testing.T) {
 // the process when the hub answers 200 with a CommandResult whose OK is
 // false: the JSON is printed either way, but a caller scripting on the exit
 // code must see the same failure the table output already reports.
-func TestRemoteRestartJSONFailsOnFailedCommand(t *testing.T) {
+func TestRemoteRestartPrintsTheRefusal(t *testing.T) {
 	h := newRemoteTestHub(t)
-	reportOnline(t, h.server.URL, h.hostSecret)
-
-	answerOneCommand(t, h.server.URL, h.hostSecret, model.CommandResult{OK: false, Error: "no such unit"})
-	code, stdout, stderr := runCLI(t, "remote", "restart", "web-1", "nginx.service",
-		"--hub", h.server.URL, "--token", h.actToken, "--json")
-	if code == exitOK {
-		t.Fatalf("remote restart --json on a failed command: exit %d, want non-zero; stdout: %s", code, stdout)
-	}
-	if !strings.Contains(stdout, `"ok": false`) {
-		t.Errorf("remote restart --json printed:\n%s, want the JSON body even though it failed", stdout)
-	}
-	if !strings.Contains(stderr, "no such unit") {
-		t.Errorf("remote restart --json stderr = %q, want it to name the failure", stderr)
+	code, _, stderr := runCLI(t, "remote", "restart", "web-1", "nginx.service", "--hub", h.server.URL, "--token", h.actToken)
+	if code != exitError || !strings.Contains(stderr, "refused: machinator only monitors") {
+		t.Errorf("remote restart: exit %d, stderr %q, want %d and the hub's refusal", code, stderr, exitError)
 	}
 }
 

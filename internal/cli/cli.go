@@ -364,6 +364,7 @@ func newLogger(w io.Writer, level string) (*slog.Logger, error) {
 
 func printUsage(w io.Writer) {
 	fmt.Fprintf(w, "%s: application monitoring for a VPS fleet\n", Program)
+	fmt.Fprintln(w, "It only monitors: a command that would change a host or a provider is refused.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintf(w, "  %s hub [flags]                  serve the API, MCP endpoint and dashboard\n", Program)

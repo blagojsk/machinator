@@ -48,7 +48,7 @@ func runAppPreview(ctx context.Context, e env, args []string) error {
 // previewService is the Service over the CLI's store and the principal every preview command acts as: a token named
 // for the operator, with both scopes and every project.
 func (w *orgWork) previewService() (*hub.Service, model.Principal) {
-	svc := hub.New(w.st, hub.Config{QueueOnly: true}, nil)
+	svc := hub.New(w.st, hub.Config{}, nil)
 	return svc, model.Principal{
 		OrgID: w.org.OrgID(),
 		Token: &model.Token{Name: operatorActor(), Scopes: []model.Scope{model.ScopeRead, model.ScopeAct}},

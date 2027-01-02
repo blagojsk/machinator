@@ -71,87 +71,18 @@ func hookSecretOf(t *testing.T, stdout string) string {
 	return ""
 }
 
-// TestAppDeployCommand covers `app deploy`: it prints the queued row, the
-// database holds it with actor cli, and the request is recorded as an
-// action event naming cli.
-func TestAppDeployCommand(t *testing.T) {
-	dsn := storetest.DSN(t)
-	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-
-	code, stdout, stderr := runCLI(t, "app", "deploy", "storefront",
-		"--project", "shop", "--env", "production", "--database-url", dsn)
-	if code != exitOK {
-		t.Fatalf("app deploy: exit %d, stderr: %s", code, stderr)
-	}
-	for _, want := range []string{"1", "web-1", "queued"} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("app deploy did not mention %q:\n%s", want, stdout)
-		}
-	}
-	if !strings.Contains(stdout, "the hub picks it up") {
-		t.Errorf("app deploy did not print the note about the hub picking it up:\n%s", stdout)
-	}
-
-	ctx := context.Background()
-	_, org := openOrgStore(t, dsn, "default")
-	app := oneApplication(t, org)
-
-	rows, err := org.ListDeployments(ctx, app.ID, 0)
-	if err != nil {
-		t.Fatalf("ListDeployments: %v", err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("deployments = %+v, want 1", rows)
-	}
-	if rows[0].Status != model.DeploymentQueued {
-		t.Errorf("status = %q, want %q", rows[0].Status, model.DeploymentQueued)
-	}
-	if rows[0].Actor != cliActor {
-		t.Errorf("actor = %q, want %q", rows[0].Actor, cliActor)
-	}
-
-	events, err := org.Events(ctx, store.EventFilter{Kind: model.EventAction})
-	if err != nil {
-		t.Fatalf("Events: %v", err)
-	}
-	if len(events) != 1 || events[0].Actor != cliActor {
-		t.Errorf("action events = %+v, want one naming %q", events, cliActor)
-	}
-}
-
-// TestAppDeployNoHosts covers an application with no hosts to deploy to:
-// the failure names --hosts, the flag that fixes it.
-func TestAppDeployNoHosts(t *testing.T) {
-	dsn := storetest.DSN(t)
-	if code, _, stderr := runCLI(t, "project", "add", "shop", "--database-url", dsn); code != exitOK {
-		t.Fatalf("project add: exit %d, stderr: %s", code, stderr)
-	}
-	if code, _, stderr := runCLI(t, "app", "add", "storefront",
-		"--project", "shop", "--env", "production", "--kind", "compose",
-		"--source-ref", "github.com/acme/shop", "--database-url", dsn); code != exitOK {
-		t.Fatalf("app add: exit %d, stderr: %s", code, stderr)
-	}
-
-	code, _, stderr := runCLI(t, "app", "deploy", "storefront",
-		"--project", "shop", "--env", "production", "--database-url", dsn)
-	if code != exitError {
-		t.Fatalf("app deploy with no hosts: exit %d, want %d; stderr: %s", code, exitError, stderr)
-	}
-	if !strings.Contains(stderr, "--hosts") {
-		t.Errorf("stderr does not name --hosts:\n%s", stderr)
-	}
-}
-
 // TestAppDeploymentsCommand covers `app deployments`: two deploys of the
 // same application list newest number first.
 func TestAppDeploymentsCommand(t *testing.T) {
 	dsn := storetest.DSN(t)
 	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
 
-	for i := 0; i < 2; i++ {
-		if code, _, stderr := runCLI(t, "app", "deploy", "storefront",
-			"--project", "shop", "--env", "production", "--database-url", dsn); code != exitOK {
-			t.Fatalf("app deploy #%d: exit %d, stderr: %s", i+1, code, stderr)
+	_, org := openOrgStore(t, dsn, "default")
+	app := oneApplication(t, org)
+	for range 2 {
+		if _, err := org.AddDeployments(context.Background(),
+			model.Deployment{ApplicationID: app.ID, Kind: model.DeployKind, Actor: "operator"}, app.Hosts); err != nil {
+			t.Fatalf("AddDeployments: %v", err)
 		}
 	}
 
@@ -168,80 +99,6 @@ func TestAppDeploymentsCommand(t *testing.T) {
 	second := strings.Fields(lines[2])
 	if first[0] != "2" || second[0] != "1" {
 		t.Errorf("app deployments is not newest first:\n%s", stdout)
-	}
-}
-
-// TestAppRollbackCommand covers `app rollback`: nothing to roll back to
-// fails with a message saying so, and once an earlier deployment has
-// succeeded, a rollback queues a row pinned to its image set.
-func TestAppRollbackCommand(t *testing.T) {
-	dsn := storetest.DSN(t)
-	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-
-	code, _, stderr := runCLI(t, "app", "rollback", "storefront",
-		"--project", "shop", "--env", "production", "--database-url", dsn)
-	if code != exitError {
-		t.Fatalf("app rollback with nothing to roll back to: exit %d, want %d; stderr: %s", code, exitError, stderr)
-	}
-	if !strings.Contains(stderr, "no earlier succeeded deployment") {
-		t.Errorf("stderr does not say there is no earlier succeeded deployment:\n%s", stderr)
-	}
-
-	// Arrange two succeeded deployments the way a hub's dispatcher would have
-	// left them, through the store handle this test already has: the CLI is
-	// itself a store client, so writing the rows and finishing them here is
-	// the state a hub would have produced, not a shortcut around it. Two, not
-	// one: "the previous succeeded deployment" means the one before whatever
-	// is running now, so a single succeeded deployment is still nothing to
-	// roll back to -- exactly the refusal just above.
-	ctx := context.Background()
-	_, org := openOrgStore(t, dsn, "default")
-	app := oneApplication(t, org)
-
-	first, err := org.AddDeployments(ctx, model.Deployment{
-		ApplicationID: app.ID, Kind: model.DeployKind, Actor: cliActor,
-	}, app.Hosts)
-	if err != nil {
-		t.Fatalf("AddDeployments (first): %v", err)
-	}
-	earlier, err := org.FinishDeployment(ctx, first[0].ID, model.DeploymentSucceeded, "ok\n", "abcdef1",
-		map[string]string{"web": "nginx@sha256:aa"})
-	if err != nil {
-		t.Fatalf("FinishDeployment (first): %v", err)
-	}
-	second, err := org.AddDeployments(ctx, model.Deployment{
-		ApplicationID: app.ID, Kind: model.DeployKind, Actor: cliActor,
-	}, app.Hosts)
-	if err != nil {
-		t.Fatalf("AddDeployments (second): %v", err)
-	}
-	if _, err := org.FinishDeployment(ctx, second[0].ID, model.DeploymentSucceeded, "ok\n", "2222222",
-		map[string]string{"web": "nginx@sha256:bb"}); err != nil {
-		t.Fatalf("FinishDeployment (second): %v", err)
-	}
-
-	code, stdout, stderr := runCLI(t, "app", "rollback", "storefront",
-		"--project", "shop", "--env", "production", "--database-url", dsn)
-	if code != exitOK {
-		t.Fatalf("app rollback: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "rolling storefront back to deployment 1") {
-		t.Errorf("app rollback printed:\n%s", stdout)
-	}
-
-	rows, err := org.ListDeployments(ctx, app.ID, 0)
-	if err != nil {
-		t.Fatalf("ListDeployments: %v", err)
-	}
-	rollback := rows[0] // newest first: the row the rollback above just queued
-	if rollback.Kind != model.RollbackKind {
-		t.Fatalf("kind = %q, want %q", rollback.Kind, model.RollbackKind)
-	}
-	if rollback.RollbackOf != earlier.ID {
-		t.Errorf("rollback_of = %q, want %q", rollback.RollbackOf, earlier.ID)
-	}
-	if rollback.ImageSet["web"] != earlier.ImageSet["web"] {
-		t.Errorf("image_set = %v, want %v", rollback.ImageSet, earlier.ImageSet)
 	}
 }
 
@@ -303,10 +160,6 @@ func TestDeployCommandsRequireProjectAndEnv(t *testing.T) {
 		name string
 		args []string
 	}{
-		{"deploy without project", []string{"app", "deploy", "x", "--env", "production"}},
-		{"deploy without env", []string{"app", "deploy", "x", "--project", "shop"}},
-		{"rollback without project", []string{"app", "rollback", "x", "--env", "production"}},
-		{"rollback without env", []string{"app", "rollback", "x", "--project", "shop"}},
 		{"deployments without project", []string{"app", "deployments", "x", "--env", "production"}},
 		{"deployments without env", []string{"app", "deployments", "x", "--project", "shop"}},
 		{"hook without project", []string{"app", "hook", "x", "--env", "production"}},

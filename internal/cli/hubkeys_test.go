@@ -3,10 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"io"
 	"net/http"
 	"strings"
@@ -348,19 +345,12 @@ func TestHubRotatesItsOwnDataKey(t *testing.T) {
 	if !strings.Contains(body, "https://x.example") {
 		t.Errorf("the variable over the API after the rotation: %s", body)
 	}
-	hookBody := []byte(`{"ref":"refs/heads/release"}`)
-	mac := hmac.New(sha256.New, []byte(hookSecret))
-	mac.Write(hookBody)
-	if status := postHook(t, "http://"+addr+"/api/hooks/"+app.ID, "sha256="+hex.EncodeToString(mac.Sum(nil)),
-		hookBody); status == http.StatusNotFound {
-		t.Errorf("a hook signed with its secret answered 404 after the rotation")
-	}
-	if status := postHook(t, "http://"+addr+"/api/hooks/"+app.ID, "sha256=00", hookBody); status != http.StatusNotFound {
-		t.Errorf("a hook with a wrong signature = %d, want 404", status)
-	}
 	later := openWrapped(t, dsn, fileKey)
 	if ok, err := later.UseRecoveryCode(ctx, user.ID, recoveryCode, time.Now()); err != nil || !ok {
 		t.Errorf("a recovery code made before the rotation = %v, %v", ok, err)
+	}
+	if got, err := later.Org(store.DefaultOrgID).HookSecret(ctx, app.ID); err != nil || got != hookSecret {
+		t.Errorf("the hook secret after the rotation differs from the one before it (error %v)", err)
 	}
 	if strings.Contains(errb.String(), base64.StdEncoding.EncodeToString(fileKey)) {
 		t.Error("the hub's log holds the key file's key")
@@ -387,22 +377,6 @@ func readBody(t *testing.T, resp *http.Response) string {
 		t.Fatal(err)
 	}
 	return string(body)
-}
-
-func postHook(t *testing.T, url, signature string, body []byte) int {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Hub-Signature-256", signature)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = readBody(t, resp)
-	return resp.StatusCode
 }
 
 func openWrapped(t *testing.T, dsn string, fileKey []byte) *store.Store {

@@ -89,6 +89,9 @@ func runRunbookAdd(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if len(rest) > 0 {
 		return usagef(fs.Usage, "unexpected argument %q", rest[0])
 	}
@@ -216,6 +219,9 @@ func runRunbookRun(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if len(rest) != 1 {
 		return usagef(fs.Usage, "runbook run takes exactly one runbook id or name")
 	}
@@ -333,6 +339,11 @@ func runRunbookApproval(ctx context.Context, e env, args []string, approve bool)
 	rest, err := parseArgs(fs, args)
 	if err != nil {
 		return err
+	}
+	if approve {
+		if err := refuseAct(); err != nil {
+			return err
+		}
 	}
 	if len(rest) != 1 {
 		return usagef(fs.Usage, "runbook %s takes exactly one run id", verb)

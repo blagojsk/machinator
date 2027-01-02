@@ -30,9 +30,28 @@ func previewDSN(t *testing.T) (dsn, key string, org *store.OrgStore) {
 	return dsn, key, org
 }
 
+// addPreview stores a branch preview of the one application.
+func addPreview(t *testing.T, org *store.OrgStore) model.Preview {
+	t.Helper()
+	ctx := context.Background()
+	app := oneApplication(t, org)
+	env, err := org.AddEnvironment(ctx, app.ProjectID, "preview")
+	if err != nil {
+		t.Fatalf("AddEnvironment: %v", err)
+	}
+	pv, _, err := org.CreatePreview(ctx, store.NewPreview{
+		Application: model.Application{ProjectID: app.ProjectID, EnvironmentID: env.ID, Name: app.Name + "-feature",
+			Kind: app.Kind, Source: app.Source, Hosts: app.Hosts},
+		BaseApplicationID: app.ID, Kind: model.PreviewBranch, Label: "feature", Ref: "feature", MaxCount: 5,
+	})
+	if err != nil {
+		t.Fatalf("CreatePreview: %v", err)
+	}
+	return pv
+}
+
 func TestAppPreviewCommands(t *testing.T) {
 	dsn, key, org := previewDSN(t)
-	ctx := context.Background()
 	base := []string{"--secrets-key", key, "--database-url", dsn}
 	run := func(args ...string) (int, string, string) {
 		flags := base
@@ -62,41 +81,7 @@ func TestAppPreviewCommands(t *testing.T) {
 			}
 		}
 	})
-	t.Run("enable writes the settings and the event names the operator", func(t *testing.T) {
-		code, out, errOut := run("settings", "shop", "production", "storefront", "--enable", "--host", "web-1", "--max", "1")
-		if code != exitOK || !strings.Contains(out, "enabled true") || !strings.Contains(out, "web-1") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
-		}
-		events, err := org.Events(ctx, store.EventFilter{Kind: model.EventAction})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var named int
-		for _, e := range events {
-			if strings.Contains(e.Message, "preview settings of storefront") && e.Actor == operatorActor() {
-				named++
-			}
-		}
-		if named != 1 {
-			t.Errorf("%d settings events name the operator, want 1: %+v", named, events)
-		}
-	})
-	var id string
-	t.Run("add a branch leaves a queued deployment", func(t *testing.T) {
-		code, out, errOut := run("add", "shop", "production", "storefront", "--branch", "feature", "--label", "feature")
-		if code != exitOK || !strings.Contains(out, "storefront-feature") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
-		}
-		rows, err := org.Previews(ctx, store.PreviewFilter{})
-		if err != nil || len(rows) != 1 {
-			t.Fatalf("previews = %+v, %v", rows, err)
-		}
-		id = rows[0].ID
-		deployments, err := org.ListDeployments(ctx, rows[0].ApplicationID, 0)
-		if err != nil || len(deployments) != 1 || deployments[0].Status != model.DeploymentQueued {
-			t.Errorf("deployments = %+v, %v, want one queued", deployments, err)
-		}
-	})
+	addPreview(t, org)
 	t.Run("list prints one line per preview with its status", func(t *testing.T) {
 		code, out, errOut := run("list", "shop")
 		lines := strings.Split(strings.TrimSpace(out), "\n")
@@ -104,36 +89,14 @@ func TestAppPreviewCommands(t *testing.T) {
 			t.Errorf("exit %d, stdout %q, stderr %q", code, out, errOut)
 		}
 	})
-	t.Run("remove leaves the row removing", func(t *testing.T) {
-		code, out, errOut := run("remove", id)
-		if code != exitOK || !strings.Contains(out, "removing") {
-			t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
-		}
-		got, err := org.PreviewByID(ctx, id)
-		if err != nil || got.Status != model.PreviewRemoving {
-			t.Errorf("preview = %+v, %v", got, err)
-		}
-	})
 }
 
 // TestManagementCommandsRefuseAroundAPreview drives the six commands that would change or take away a preview's
 // application or what is above it, each answering exactly one sentence and leaving the rows as they were.
 func TestManagementCommandsRefuseAroundAPreview(t *testing.T) {
-	dsn, key, org := previewDSN(t)
+	dsn, _, org := previewDSN(t)
 	ctx := context.Background()
-	if code, _, errOut := runCLI(t, "app", "preview", "settings", "shop", "production", "storefront",
-		"--enable", "--host", "web-1", "--secrets-key", key, "--database-url", dsn); code != exitOK {
-		t.Fatalf("enable: %d %s", code, errOut)
-	}
-	if code, _, errOut := runCLI(t, "app", "preview", "add", "shop", "production", "storefront",
-		"--branch", "feature", "--label", "feature", "--secrets-key", key, "--database-url", dsn); code != exitOK {
-		t.Fatalf("add: %d %s", code, errOut)
-	}
-	previews, err := org.Previews(ctx, store.PreviewFilter{})
-	if err != nil || len(previews) != 1 {
-		t.Fatalf("previews = %+v, %v", previews, err)
-	}
-	pv := previews[0]
+	pv := addPreview(t, org)
 	eventsBefore, _ := org.Events(ctx, store.EventFilter{})
 	db := []string{"--database-url", dsn}
 	cat := func(parts ...[]string) []string {

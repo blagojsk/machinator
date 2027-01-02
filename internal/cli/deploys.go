@@ -32,6 +32,9 @@ func runAppDeploy(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseAct(); err != nil {
+		return err
+	}
 	if len(rest) != 1 {
 		return usagef(fs.Usage, "app deploy takes exactly one application id or name")
 	}
@@ -63,6 +66,9 @@ func runAppRollback(ctx context.Context, e env, args []string) error {
 	to := fs.String("to", "", "the deployment id to put back; omit for the previous succeeded one")
 	rest, err := parseArgs(fs, args)
 	if err != nil {
+		return err
+	}
+	if err := refuseAct(); err != nil {
 		return err
 	}
 	if len(rest) != 1 {
