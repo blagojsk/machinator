@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 // streamResponse is what starting a tail answers with: where to watch it.

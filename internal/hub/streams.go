@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // A stream is one live channel from a host to whoever is watching it: a unit

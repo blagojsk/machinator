@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/blagojsk/machinator/internal/collect"
-	"github.com/blagojsk/machinator/internal/dockerproxy"
+	"github.com/blagojsk/machinator/v2/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/dockerproxy"
 )
 
 // systemdSocket is the first descriptor systemd passes; a variable so a test never touches its own descriptor 3.

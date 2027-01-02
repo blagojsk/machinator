@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Defaults for a check whose creator left a field out. AddCheck itself only

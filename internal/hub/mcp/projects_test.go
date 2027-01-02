@@ -4,8 +4,8 @@ import (
 	"slices"
 	"testing"
 
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/model"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // TestListProjectsTool checks that list_projects reports a project together

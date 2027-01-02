@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // statusPageDays is how many trailing days a public status page's bar

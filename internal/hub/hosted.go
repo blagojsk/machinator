@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/billing"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/hub/billing"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // The hosted mode's half of the service: sign-up, the billing page's read, the

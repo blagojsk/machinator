@@ -3,7 +3,7 @@ package mcpserver
 import (
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 // Clock is the time this package reads: the 5-second coalescing takes it as a

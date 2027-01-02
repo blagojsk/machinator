@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Host reads host-level facts and metrics from procfs, /etc and the root

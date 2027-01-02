@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // runEvents routes `machinator events`. See runHost for how it answers -h,

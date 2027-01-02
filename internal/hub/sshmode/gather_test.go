@@ -11,8 +11,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/sshmode/sshtest"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // The fixture's own numbers, so an assertion says what it is checking rather

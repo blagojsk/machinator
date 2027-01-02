@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/alert"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/alert"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // raise opens an alert as its event would, and returns its row.

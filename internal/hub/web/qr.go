@@ -3,7 +3,7 @@ package web
 import (
 	"html/template"
 
-	"github.com/blagojsk/machinator/internal/qr"
+	"github.com/blagojsk/machinator/v2/internal/qr"
 )
 
 // drawQR draws text as an inline SVG QR code, and reports false when it cannot:

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // defaultLogLines is what a caller who asked for no particular number gets. The

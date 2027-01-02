@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/totp"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/totp"
 )
 
 func (f *fixture) invite(t *testing.T, email string) string {

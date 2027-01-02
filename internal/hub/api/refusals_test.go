@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // made posts payload, requires it to be accepted and returns the new row's id.

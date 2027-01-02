@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/agent"
-	"github.com/blagojsk/machinator/internal/collect"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/agent"
+	"github.com/blagojsk/machinator/v2/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 type syncBuffer struct {

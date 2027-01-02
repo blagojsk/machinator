@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // ErrNoProvider is what every call that needs a gateway answers when the hub

@@ -6,9 +6,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // TestProjectEnvironmentAndApplicationTools drives the tools that read and

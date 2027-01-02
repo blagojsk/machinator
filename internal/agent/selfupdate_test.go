@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/update"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/update"
 )
 
 // TestRun_UpdateMarkerRollback drives the startup side of self-update: a

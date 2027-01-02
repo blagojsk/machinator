@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // DefaultTimerMaxAge is how old a listed timer's last run may be when its entry names no age.

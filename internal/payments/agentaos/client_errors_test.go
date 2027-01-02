@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 const linkURI = "/api/v1/gateway/payment-links/pl_9d3"

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // diffTimers raises timers_unknown for a host whose reports have named unknown units for a restart quiet window, and

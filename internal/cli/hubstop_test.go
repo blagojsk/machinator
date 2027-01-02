@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // TestHubStopsWithAParkedPoll stops a hub while an agent's poll is parked: the poll is answered, not cut, and the hub

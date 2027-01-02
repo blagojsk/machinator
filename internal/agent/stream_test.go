@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // tailingSystemd is a SystemdCollector whose Tail writes canned lines and

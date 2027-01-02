@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // catchAllSMTP accepts plain SMTP on a loopback port and keeps every message it is given.

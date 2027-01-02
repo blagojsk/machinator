@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // fakeRunner is a Runner driven by canned responses keyed on the exact

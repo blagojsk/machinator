@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
 )
 
 // TestSDKSendsResourceUpdates is the in-memory check of the notification the

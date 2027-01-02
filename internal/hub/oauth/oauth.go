@@ -14,9 +14,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/netaccess"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/hub/netaccess"
 )
 
 // The paths this package serves, which the hub mounts, and the consent page's, which the dashboard mounts and the

@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/netaccess"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/netaccess"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // The two cookies the dashboard sets. The session is the credential; the

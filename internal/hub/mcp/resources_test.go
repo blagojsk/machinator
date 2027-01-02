@@ -11,8 +11,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/model"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // readDocument reads a resource and returns its one text content decoded.

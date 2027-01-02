@@ -11,8 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/oidc/oidctest"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/oidc/oidctest"
 )
 
 // ssoIssuer is a test issuer on the fixture's clock.

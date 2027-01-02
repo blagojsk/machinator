@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 const (

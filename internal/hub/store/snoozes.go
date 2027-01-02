@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 const snoozeColumns = `id, level, host_id, subject, mode, until, reason, min_severity, created_by, created_at`

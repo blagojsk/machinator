@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/backup"
+	"github.com/blagojsk/machinator/v2/internal/backup"
 )
 
 const stampLayout = "20060102T150405Z"

@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // subscriberBuffer is how many updates a subscriber may fall behind on

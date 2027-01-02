@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // ProjectMembers lists the organization's grants, or one project's when project is not empty. Managing access is for

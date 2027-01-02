@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
+	"github.com/blagojsk/machinator/v2/internal/hub/sshmode/sshtest"
 )
 
 func TestShellQuote(t *testing.T) {

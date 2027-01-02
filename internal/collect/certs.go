@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // DefaultCertAddr is where a certificate entry without an address is dialled: the proxy on this host.

@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // countingSystemd is a SystemdCollector that is also a RestartCounter: its Nth Restarts call answers counts[N-1]

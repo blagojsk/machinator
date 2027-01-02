@@ -27,9 +27,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/netaccess"
-	"github.com/blagojsk/machinator/internal/hub/oauth"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/netaccess"
+	"github.com/blagojsk/machinator/v2/internal/hub/oauth"
 )
 
 // loginRateLimit and loginRateWindow are the sign-in form's own brute-force

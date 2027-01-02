@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // hangingCerts is a CertificateCollector whose lookups never finish, as a dead origin's would.

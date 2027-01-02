@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 const restrictedMessage = "forbidden: token is restricted to a project"

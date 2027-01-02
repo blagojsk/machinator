@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // newTestDocker serves handler over a TCP httptest server and wraps it in a

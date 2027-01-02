@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // signedAt is the moment every webhook in this file was signed at, and therefore every event's

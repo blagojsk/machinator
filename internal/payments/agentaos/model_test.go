@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // modeltestWantMoney asserts an optional amount is exactly this one, digits and scale included.

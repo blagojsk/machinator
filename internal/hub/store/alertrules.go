@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 const alertRuleColumns = `id, org_id, name, host_id, metric, op, threshold, for_seconds, severity, enabled, created_at`

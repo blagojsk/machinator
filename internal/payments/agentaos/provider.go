@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // ProviderID is the id every event, error and log line from this adapter carries.

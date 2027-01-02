@@ -7,7 +7,7 @@ import (
 
 func TestBuildVersion(t *testing.T) {
 	info := func(v string) *debug.BuildInfo {
-		return &debug.BuildInfo{Main: debug.Module{Path: "github.com/blagojsk/machinator", Version: v}}
+		return &debug.BuildInfo{Main: debug.Module{Path: "github.com/blagojsk/machinator/v2", Version: v}}
 	}
 	tests := []struct {
 		name string

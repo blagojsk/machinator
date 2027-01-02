@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/update"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/update"
 )
 
 // Config is everything the agent needs to run.

@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/blagojsk/machinator/internal/oidc/oidctest"
+	"github.com/blagojsk/machinator/v2/internal/oidc/oidctest"
 )
 
 func main() {

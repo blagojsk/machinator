@@ -1,6 +1,6 @@
 ## Status
 
-In progress since 2027-01-02. The line in `go.mod` waits for the owner's yes.
+Done on 2027-01-02. The owner approved the line in `go.mod`.
 
 ## Why
 

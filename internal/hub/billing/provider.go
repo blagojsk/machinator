@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/payments"
-	"github.com/blagojsk/machinator/internal/payments/agentaos"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments/agentaos"
 )
 
 // ProviderAgentaOS is the one value MACHINATOR_HUB_PAYMENTS_PROVIDER takes.

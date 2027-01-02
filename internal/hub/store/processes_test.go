@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 func process(pid int, cpuPercent float64, rss uint64) model.Process {

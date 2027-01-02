@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // hostKey names one host of one organization.

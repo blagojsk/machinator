@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 // api is the receiver every handler and middleware hangs off. mux does the

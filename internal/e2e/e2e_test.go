@@ -22,18 +22,18 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/blagojsk/machinator/internal/agent"
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/alert"
-	"github.com/blagojsk/machinator/internal/hub/api"
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/sshmode"
-	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/hub/uptime"
-	"github.com/blagojsk/machinator/internal/hub/web"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/agent"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/alert"
+	"github.com/blagojsk/machinator/v2/internal/hub/api"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/hub/sshmode"
+	"github.com/blagojsk/machinator/v2/internal/hub/sshmode/sshtest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/uptime"
+	"github.com/blagojsk/machinator/v2/internal/hub/web"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // TestMain makes a PostgreSQL server available before any test runs.

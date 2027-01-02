@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // fakeHost is a HostCollector with fixed answers, standing in for

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/backup"
+	"github.com/blagojsk/machinator/v2/internal/backup"
 )
 
 const (

@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // ProxyHeader and ProxyHeaderValue are what machinator docker-proxy puts on its answer to a ping, and Docker's own

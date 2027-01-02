@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/backup"
-	"github.com/blagojsk/machinator/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/backup"
+	"github.com/blagojsk/machinator/v2/internal/collect"
 )
 
 // docker runs one docker command, feeding stdin, and returns its standard output.

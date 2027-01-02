@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // The readers below take the /proc or /etc filesystem rather than a path to

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // observedAt is the moment the stub gateway "answered", pinned so two snapshots are comparable.

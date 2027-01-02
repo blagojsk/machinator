@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/backup"
+	"github.com/blagojsk/machinator/v2/internal/backup"
 )
 
 var testClock = time.Date(2026, 12, 14, 3, 30, 7, 0, time.UTC)

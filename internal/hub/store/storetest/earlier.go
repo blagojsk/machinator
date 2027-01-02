@@ -16,7 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
 )
 
 //go:embed testdata/earlier_release.sql

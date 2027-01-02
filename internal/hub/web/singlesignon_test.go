@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/oidc/oidctest"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/oidc/oidctest"
 )
 
 const signOnLink = `<a href="/login/oidc">Sign in with single sign-on</a>`

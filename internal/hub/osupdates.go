@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // diffOSUpdates opens updates_pending and reboot_pending once the agent's first-seen times are older than their

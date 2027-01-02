@@ -4,8 +4,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // ErrMonitorOnly refuses every act: the hub reads hosts and changes nothing on one or at a provider.

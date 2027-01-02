@@ -5,7 +5,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // stackReport posts a report whose containers are the given ones, as the test host's agent.

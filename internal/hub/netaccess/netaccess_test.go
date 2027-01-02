@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/netaccess"
+	"github.com/blagojsk/machinator/v2/internal/hub/netaccess"
 )
 
 func TestParseCIDRList(t *testing.T) {

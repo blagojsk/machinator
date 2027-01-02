@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/collect"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // readOnlyDocker narrows the real collector's two log methods as internal/cli does.

@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 func TestMigration037CloudServerPlacement(t *testing.T) {
