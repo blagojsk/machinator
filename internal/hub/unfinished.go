@@ -18,8 +18,8 @@ const unfinishedText = "machinator only monitors: this was not carried out, or n
 const maxUnfinishedSweeps = 50
 
 // failUnfinishedWork fails every cloud server that is being created or deleted, every deployment that is queued or
-// running and every runbook run that is approved or running. Nothing carries them out any more, and a row left as it is would show as under way for ever, or start when
-// an older release is put back.
+// running and every runbook run that is approved or running. Nothing carries them out any more, and a row left as it
+// is would show as under way for ever, or start when an older release is put back.
 func (s *Service) failUnfinishedWork(ctx context.Context) {
 	across := s.st.Across()
 	servers, err := across.CloudServersInFlightAcrossOrganizations(ctx)

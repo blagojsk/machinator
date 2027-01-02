@@ -227,8 +227,8 @@ func TestTunnelCredentialValidation(t *testing.T) {
 	}
 }
 
-// TestDeleteTunnelCredentialInUse checks that a credential a host is still reached through can be removed: detaching the
-// host is refused, so its token could never leave the hub otherwise.
+// TestDeleteTunnelCredentialInUse checks that a credential a host is still reached through can be removed: detaching
+// the host is refused, so its token could never leave the hub otherwise.
 func TestDeleteTunnelCredentialInUse(t *testing.T) {
 	h := newTunnelsTestHub(t)
 	cred := decode[model.TunnelCredential](t,
@@ -240,7 +240,8 @@ func TestDeleteTunnelCredentialInUse(t *testing.T) {
 
 	freed := h.do("DELETE", "/api/tunnel-credentials/"+cred.ID, h.actToken, nil)
 	if freed.StatusCode != http.StatusNoContent {
-		t.Fatalf("delete while in use: status = %d, want %d, body = %s", freed.StatusCode, http.StatusNoContent, body(t, freed))
+		t.Fatalf("delete while in use: status = %d, want %d, body = %s",
+			freed.StatusCode, http.StatusNoContent, body(t, freed))
 	}
 	freed.Body.Close()
 }

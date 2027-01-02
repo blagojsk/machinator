@@ -158,8 +158,8 @@ func (o *OrgStore) CloudCredentialToken(ctx context.Context, id string) (model.C
 	return c, token, nil
 }
 
-// DeleteCloudCredential removes one credential by id. A server it provisioned keeps its own row, whose credential_id the
-// foreign key sets NULL, so removing a credential never erases the history of what it created.
+// DeleteCloudCredential removes one credential by id. A server it provisioned keeps its own row, whose credential_id
+// the foreign key sets NULL, so removing a credential never erases the history of what it created.
 func (o *OrgStore) DeleteCloudCredential(ctx context.Context, id string) error {
 	subject := fmt.Sprintf("store: delete cloud credential %q", id)
 	return o.affecting(ctx, subject, func(tx pgx.Tx) (int64, error) {

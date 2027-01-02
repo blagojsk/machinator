@@ -33,8 +33,8 @@ func (s *Service) Releases(ctx context.Context) ([]model.Release, error) {
 	return out, nil
 }
 
-// releaseWait is how long an agent's request waits for a download. It is shorter than the agent's own 40 seconds, so the
-// agent hears why it has no binary yet.
+// releaseWait is how long an agent's request waits for a download. It is shorter than the agent's own 40 seconds, so
+// the agent hears why it has no binary yet.
 const releaseWait = 30 * time.Second
 
 // AgentBinary returns one release's agent binary for arch and its own

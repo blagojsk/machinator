@@ -28,7 +28,8 @@ func (s *Service) Engines(ctx context.Context, p model.Principal, hostID string)
 }
 
 // SetEngine creates the target named in.Name on host, or replaces how an existing target of the same kind is
-// reached, and reports whether it created one. It writes one action event naming the actor. A URL is sealed by the store and appears in no event, log or result.
+// reached, and reports whether it created one. It writes one action event naming the actor. A URL is sealed by the
+// store and appears in no event, log or result.
 func (s *Service) SetEngine(ctx context.Context, p model.Principal, host model.Host, in EngineInput) (model.EngineTarget, bool, error) {
 	if err := refuseRestrictedToken(p); err != nil {
 		return model.EngineTarget{}, false, err
