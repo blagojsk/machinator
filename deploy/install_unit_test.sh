@@ -229,11 +229,12 @@ grep -qx 'systemctl enable --now machinator-agent' "$calls" || fail "an inactive
 # run_script runs the real script into directories of its own, with a source that does not exist, so that a missing
 # refusal can install nothing anywhere.
 runs=0
+script="$here/install.sh"
 run_script() {
 	runs=$((runs + 1))
 	into="$work/run-$runs"
 	status=0
-	sh "$here/install.sh" agent --hub https://hub.example.com --token t --version v0 --source "$work/no-release" \
+	sh "$script" agent --hub https://hub.example.com --token t --version v0 --source "$work/no-release" \
 		--bin-dir "$into/bin" --config-dir "$into/conf" "$@" >"$work/out" 2>"$work/err" || status=$?
 }
 refuse() {
@@ -271,12 +272,25 @@ if [ "$(id -u)" -ne 0 ]; then
 		[ "$status" -eq 1 ] && grep -qx 'install.sh: must be run as root' "$work/err" ||
 			fail "$good: exit $status: $(head -n 1 "$work/err")"
 	done
-	# The flags of earlier versions stop nothing, whatever their value and with or without --user.
+	# The flags of earlier versions stop nothing, whatever their value and with or without --user. The script is a copy
+	# that looks for pack in $work, so the test reads and writes nothing in /usr/local/bin.
+	script="$work/install.sh"
+	sed "s#/usr/local/bin/pack#$work/pack#g" "$here/install.sh" >"$script"
 	run_script --relay --act-units 'shop*.service' --with-pack
 	[ "$(sed -n 1,3p "$work/err")" = "--with-pack is ignored: machinator only monitors
 --act-units is ignored: machinator only monitors
 --relay is ignored: machinator only monitors" ] && tail -n 1 "$work/err" | grep -qx 'install.sh: must be run as root' ||
 		fail "the ignored flags: exit $status: $(cat "$work/err")"
+	grep -q "pack is an earlier" "$work/err" && fail "a pack that is not there was named"
+	: >"$work/pack"
+	run_script --with-pack
+	[ "$(sed -n 1,2p "$work/err")" = "--with-pack is ignored: machinator only monitors
+$work/pack is an earlier install's; remove it by hand" ] || fail "an earlier install's pack: $(cat "$work/err")"
+	[ -e "$work/pack" ] || fail "an earlier install's pack was removed"
+	rm "$work/pack"
+	run_script
+	! grep -q pack "$work/err" || fail "pack was named without --with-pack: $(cat "$work/err")"
+	script="$here/install.sh"
 fi
 
 # ------------------------------------------- the host's refusals, with 1 --

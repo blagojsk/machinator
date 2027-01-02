@@ -68,8 +68,9 @@
 - [x] 6.1 An agent of 1.0.0 with this hub, this agent with a hub of 1.0.0, and the hub put back to 1.0.0 on the same
       database. Verified by hand, with 1.0.0 built from its tag: both agents reported and answered a
       log read on both hubs, with an earlier release's rows in the database, there and back.
-- [ ] 6.2 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`, `openspec validate --all
+- [x] 6.2 `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./...`, `make install-check`, `openspec validate --all
       --strict --no-interactive`: `make check`.
+      Verified by the whole gate recorded on pull request 34, without which it does not merge.
 - [x] 6.3 Coverage of every file that stays is not lower than in 1.4, or the reason is written here. In all it rose from
       75.2 to 82.2 %. Where a file's share fell, covered lines went and no more are uncovered than before, but for one
       or two lines in `backup/s3.go`, `hub/health.go`, `hub/api/openapi.go` and `hub/sshmode/poll.go`.

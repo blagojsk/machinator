@@ -720,6 +720,7 @@ cmd_agent() {
 			;;
 		--with-pack)
 			echo "--with-pack is ignored: machinator only monitors" >&2
+			[ ! -e /usr/local/bin/pack ] || echo "/usr/local/bin/pack is an earlier install's; remove it by hand" >&2
 			shift
 			;;
 		--relay)

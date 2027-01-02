@@ -110,14 +110,24 @@ a preview, and the environment it is in, SHALL be removable like any other, and 
 ### Requirement: The hub only monitors, and settles at its start what an older release left
 
 Every ticker of the hub SHALL monitor, notify, or delete the hub's own history by age. When it starts, the hub SHALL
-mark `failed` every deployment that is `queued` or `running`, every runbook run that is waiting for an approval,
-approved or `running`, and every cloud server left `creating` or `deleting`, so that none starts if an older release is
-put back. It SHALL resolve the alert of a run that waited, and SHALL write one event for a cloud server, which says that
-it may still exist at its provider.
+mark `failed` every deployment that is `queued` or `running`, every backup that is `running`, every runbook run that is
+waiting for an approval, approved or `running`, and every cloud server left `creating` or `deleting`, so that none
+starts if an older release is put back. It SHALL resolve the alert of a run that waited. It SHALL write one warning
+event for each of them, once: `deploy_failed`, `backup_failed`, `runbook_failed` or `server_failed`, with the
+application, database, runbook or server as its subject and with its host where there is a single one the hub knows. A
+deployment for several hosts is one event. The event of a deployment that was `running` SHALL say that its host may be
+half done, and a server's that it may still exist at its provider. None of these events SHALL open an alert, since
+nothing would resolve it.
 
 #### Scenario: A hub older than 1.0.0 is upgraded straight to this release
 - **WHEN** it starts with a deployment `queued`, a run that waits for an approval and a server `creating`
-- **THEN** all three are `failed`, the run's alert is resolved, no command is queued, and a second start writes nothing
+- **THEN** all three are `failed` with one warning event each, the run's alert is resolved, no command is queued, and a
+  second start writes nothing
+
+#### Scenario: A deployment was under way on two hosts
+- **WHEN** the hub starts with a deployment `running` on one host and `queued` on another
+- **THEN** one `deploy_failed` event names the application and no host, says that its 2 hosts may be half done, and
+  opens no alert
 
 ## REMOVED Requirements
 

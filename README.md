@@ -405,7 +405,8 @@ once in the log, `--monitor-only` only where it is set to `false`. `compose.yml`
 1.0.0 needs nothing but installing it, since no table changed.
 
 **On the hosts nothing is touched**: containers, the proxy and tunnels keep running, and the files below the old deploy
-root (`/var/lib/machinator/apps`) and backup root (`/var/lib/machinator/backups`) stay. Look in the backup root on each
+root (`/var/lib/machinator/apps`) and backup root (`/var/lib/machinator/backups`) stay, and so does
+`/usr/local/bin/pack`, which an earlier `--with-pack` installed and is yours to remove. Look in the backup root on each
 host that backed up a database: a backup that was killed may have left an `env-*` directory, which holds a database
 password, or a `run-*` directory, which holds a dump. 1.0.0's agent deleted an `env-*` directory when it started and
 2.0.0's does not, so delete them by hand. `/var/lib/machinator/apps/tunnel` may hold an `env-*` directory too, with a
