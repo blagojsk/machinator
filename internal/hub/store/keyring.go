@@ -57,6 +57,9 @@ type keyRing struct {
 	reloads atomic.Int64
 }
 
+// wrapped reports whether the ring's keys come from secrets_keys.
+func (r *keyRing) wrapped() bool { return r != nil && r.st != nil }
+
 // keySet is what a read of secrets_keys yields.
 type keySet struct {
 	active, previous, recovery []byte
@@ -428,7 +431,7 @@ func (s *Store) probeSealed(ctx context.Context, key []byte) (failed string, hol
 			if c.perUser {
 				owner = "id"
 			}
-			q := fmt.Sprintf(`SELECT %s, %s FROM %s WHERE %s IS NOT NULL LIMIT 1`, owner, c.column, c.table, c.column)
+			q := fmt.Sprintf(`SELECT %s, %s FROM %s WHERE %s LIMIT 1`, owner, c.column, c.table, c.holds())
 			var id string
 			var sealed []byte
 			switch err := tx.QueryRow(ctx, q).Scan(&id, &sealed); {

@@ -13,8 +13,7 @@ import (
 	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
-// runSecrets routes `machinator secrets`, which today is rotation and
-// nothing else. See runHost for how it answers -h, --help, help and a bare `secrets`.
+// runSecrets routes `machinator secrets`. See runHost for how it answers -h, --help, help and a bare `secrets`.
 func runSecrets(ctx context.Context, e env, args []string) error {
 	if len(args) == 0 {
 		printSecretsUsage(e.stderr)
@@ -28,16 +27,19 @@ func runSecrets(ctx context.Context, e env, args []string) error {
 		return runSecretsRotate(ctx, e, args[1:])
 	case "status":
 		return runSecretsStatus(ctx, e, args[1:])
+	case "retire":
+		return runSecretsRetire(ctx, e, args[1:])
 	}
 	return usagef(func() { printSecretsUsage(e.stderr) }, "%q is not a secrets subcommand", args[0])
 }
 
 func printSecretsUsage(w io.Writer) {
-	fmt.Fprintf(w, "Usage: %s secrets <rotate|status> ...\n", Program)
+	fmt.Fprintf(w, "Usage: %s secrets <rotate|status|retire> ...\n", Program)
 	fmt.Fprintf(w, "  %s secrets rotate                   a hub that keeps its data keys in the database: start,\n", Program)
 	fmt.Fprintf(w, "                                      continue or finish the data key's rotation\n")
 	fmt.Fprintf(w, "  %s secrets rotate --new-key K       a hub in direct mode: re-encrypt every sealed value under K\n", Program)
 	fmt.Fprintf(w, "  %s secrets status                   the mode, the key's source and every row of secrets_keys\n", Program)
+	fmt.Fprintf(w, "  %s secrets retire [--discard]       count what the key still seals, or discard it for good\n", Program)
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "In direct mode put the new key in MACHINATOR_SECRETS_KEY (or the key file) before the hub starts")
 	fmt.Fprintln(w, "again, or it will not open the values. In wrapped mode the key file is not touched; replace it")
@@ -95,6 +97,64 @@ func runSecretsRotate(ctx context.Context, e env, args []string) error {
 		fmt.Fprintln(e.stdout, "set MACHINATOR_SECRETS_KEY to the new key before the hub starts again")
 		return nil
 	})
+}
+
+// runSecretsRetire counts what the secrets key seals, and with --discard empties it, so that the hub starts without
+// one.
+func runSecretsRetire(ctx context.Context, e env, args []string) error {
+	fs := newFlagSet(e.stderr, "secrets retire", "[--discard]")
+	dsn := databaseFlag(fs)
+	discard := fs.Bool("discard", false, "discard every value the key seals, and the data keys; only a backup brings "+
+		"them back. Stop the hub first")
+	rest, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) > 0 {
+		return usagef(fs.Usage, "unexpected argument %q", rest[0])
+	}
+	return withStoreFor(ctx, *dsn, rotateLimit, fs.Usage, func(ctx context.Context, st *store.Store) error {
+		var use store.KeyUse
+		if *discard {
+			use, err = st.RetireSecretsKey(ctx, operatorActor())
+		} else {
+			use, err = st.KeyUse(ctx)
+		}
+		if err != nil {
+			return err
+		}
+		printKeyUse(e.stdout, use)
+		switch {
+		case *discard && use.Empty():
+			fmt.Fprintln(e.stdout, "there was nothing to discard")
+		case *discard:
+			fmt.Fprintln(e.stdout, "all of it is discarded")
+		default:
+			fmt.Fprintln(e.stdout, "nothing was changed; --discard discards all of it")
+		}
+		fmt.Fprintf(e.stdout, "before the hub starts without a key, take these out of its settings: %s\n",
+			strings.Join(keySettings, ", "))
+		return nil
+	})
+}
+
+// keySettings is what makes a hub read a key, or refuse to start without one.
+var keySettings = []string{
+	"MACHINATOR_SECRETS_KEY", "MACHINATOR_SECRETS_KEY_FILE", "MACHINATOR_SECRETS_KEY_NEXT_FILE",
+	"MACHINATOR_HUB_SECRETS_ROTATE_EVERY", "MACHINATOR_HUB_REQUIRE_TWO_FACTOR",
+}
+
+// printKeyUse prints one line for each kind of thing the key seals.
+func printKeyUse(w io.Writer, use store.KeyUse) {
+	for _, c := range use.Values {
+		fmt.Fprintf(w, "%d %s\n", c.Count, c.Kind)
+	}
+	fmt.Fprintf(w, "%d unconfirmed second factors\n%d recovery codes\n%d data keys\n", use.Unconfirmed,
+		use.RecoveryCodes, use.DataKeys)
+	if len(use.SecondFactors) > 0 {
+		fmt.Fprintf(w, "second factors that are on, and have to be switched off first: %s\n",
+			strings.Join(use.SecondFactors, ", "))
+	}
 }
 
 // rotateLimit is how long `secrets rotate` may run: a pass re-encrypts every sealed row of the hub.

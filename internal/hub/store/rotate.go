@@ -77,6 +77,10 @@ type sealedColumn struct {
 	perUser, nullable bool
 }
 
+// holds is the condition of a row whose column holds a sealed value. One of zero bytes was discarded with the secrets
+// key: a sealed value is its nonce, its text and its tag, and so never that short.
+func (c sealedColumn) holds() string { return "octet_length(" + c.column + ") > 0" }
+
 // sealedColumns is the rotation inventory: every sealed column, and the only
 // ones. The schema test fails on a BYTEA column that is not listed here.
 var sealedColumns = []sealedColumn{
@@ -183,8 +187,7 @@ func (s *Store) reencrypt(ctx context.Context, old, next []byte, deleteCodes boo
 // already opens under next is skipped.
 func (o *OrgStore) rotateSealed(ctx context.Context, c sealedColumn, old, next []byte) (rotated, skipped int,
 	err error) {
-	selectRows := fmt.Sprintf(`SELECT id, %s FROM %s WHERE org_id = $1 AND %s IS NOT NULL`,
-		c.column, c.table, c.column)
+	selectRows := fmt.Sprintf(`SELECT id, %s FROM %s WHERE org_id = $1 AND %s`, c.column, c.table, c.holds())
 	update := fmt.Sprintf(`UPDATE %s SET %s = $3 WHERE org_id = $1 AND id = $2 AND %s = $4`,
 		c.table, c.column, c.column)
 	err = o.within(ctx, func(tx pgx.Tx) error {
@@ -339,7 +342,7 @@ func (a *AcrossStore) CountSealedAcrossOrganizations(ctx context.Context) ([]Sea
 		out = out[:0]
 		for _, c := range orgSealedColumns() {
 			var n int
-			q := fmt.Sprintf(`SELECT COUNT(%s) FROM %s`, c.column, c.table)
+			q := fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE %s`, c.table, c.holds())
 			if err := tx.QueryRow(ctx, q).Scan(&n); err != nil {
 				return err
 			}

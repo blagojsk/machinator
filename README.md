@@ -378,7 +378,8 @@ the next section asks for first; 2.0.1 may then be installed directly. 2.0.0 was
 
 **Before upgrading**, while the older release still has the commands, remove the cloud and tunnel credentials, git
 sources, registries, storage targets and variables you have, or revoke them at the provider. 2.0 has no command for
-it, and a later release will. What you leave stays in the database, encrypted, and the hub still needs its secrets key.
+it. What you leave stays in the database, encrypted, and the hub needs its secrets key until `machinator secrets
+retire`, since 2.1, [discards it](#retiring-the-key).
 
 **What is gone**, from the dashboard, the API, MCP and the command line:
 
@@ -472,7 +473,8 @@ lifecycle rule that expires noncurrent versions is what removes it once its rete
 **What is backed up, and what is not.** The database, and every file listed in `MACHINATOR_HUB_BACKUP_FILES`, each
 under the dump's own stamp as `...file-<base name>.enc`. List the file that holds `MACHINATOR_SECRETS_KEY`: the
 installer lists the install's `.env`, and a hub whose secrets key is in a file of its own lists that file too. Without
-it a restored database holds values nothing can open. Run a backup after the key or its file is replaced. **The
+it a restored database holds values nothing can open. A hub whose key was [retired](#retiring-the-key) lists no key
+file. Run a backup after the key or its file is replaced. **The
 passphrase is not backed up**: copy `/etc/machinator/hub-backup.key` off the host the day you install it, because every
 dump is unreadable without it.
 
@@ -600,6 +602,48 @@ A wrong next file is removed, with its pair in the drop-in, before the hub resta
 only way forward is steps 3 to 5, since the data keys are by then wrapped under it.
 
 A Compose install stays in direct mode until its operator mounts a key file and sets `MACHINATOR_SECRETS_KEY_FILE`.
+
+### Retiring the key
+
+A hub needs a key only for second factors and for what a release before 2.0 stored. `machinator secrets retire` counts
+what the key still seals in the whole hub, and changes nothing. With `--discard` it discards all of that for good, and
+the hub then starts without a key:
+
+- **The values**: variables, hook secrets, and the credentials of clouds, git sources, registries, tunnels, databases,
+  storage and engine targets. Their rows stay, with an empty value. Revoke a credential at its provider first if it
+  still works there.
+- **Second factors that were begun and never confirmed**, every recovery code, and the hub's own data keys.
+
+It refuses while anyone has a second factor on, and names them: each switches it off at `/settings/security`, or you
+run `machinator user reset-two-factor`. Without a key nobody can turn one on again. Every organization gets an event
+that names who ran it.
+
+**There is no way back but a backup from before, with its key.** A release before 2.1 takes an emptied value for a
+sealed one: going back to it, the hub starts only with a key in `MACHINATOR_SECRETS_KEY`, any key, refuses a key file,
+and cannot rotate.
+
+1. Make a backup, and keep a copy of the key off the host for as long as that backup.
+2. Stop the hub. One that runs on still holds the key in memory.
+3. `machinator secrets retire`, read the counts, then `machinator secrets retire --discard`. It needs the database
+   alone, and no key. With the Compose install, steps 2 and 3 are:
+
+   ```bash
+   docker compose -f /opt/machinator/compose.yml stop hub
+   docker compose -f /opt/machinator/compose.yml run --rm hub secrets retire
+   docker compose -f /opt/machinator/compose.yml run --rm hub secrets retire --discard
+   ```
+
+4. Take these five out of the hub's settings, wherever they are set, a systemd drop-in included:
+   `MACHINATOR_SECRETS_KEY`, `MACHINATOR_SECRETS_KEY_FILE`, `MACHINATOR_SECRETS_KEY_NEXT_FILE`,
+   `MACHINATOR_HUB_SECRETS_ROTATE_EVERY` and `MACHINATOR_HUB_REQUIRE_TWO_FACTOR`. A key file that is still named is
+   taken up again at the next start, and the hub does not start with one of the last two and no key.
+   - **The key is in a file of its own**: take the file out of `MACHINATOR_HUB_BACKUP_FILES` too, or every backup fails
+     once it is gone, and remove its `LoadCredential=` line from the drop-in.
+   - **The key is in the `.env` of a Compose install**: empty or delete that one line. The file holds the database
+     passwords, so it stays, and stays in the backup. `install.sh hub` makes no new key for it.
+5. Start the hub, with `docker compose -f /opt/machinator/compose.yml up -d` in the Compose install, since `start` would
+   keep the old settings. `machinator secrets status` says `mode: direct` and `key source: none`.
+6. Remove the key file last, once a backup has passed without it.
 
 ## Live logs
 

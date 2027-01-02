@@ -103,6 +103,7 @@ write_env
 for name in POSTGRES_PASSWORD POSTGRES_HUB_PASSWORD; do
 	value "$name" | grep -qxE '[0-9a-f]{32}' || fail "a fresh .env has no $name of 32 hex characters"
 done
+[ "$(value MACHINATOR_SECRETS_KEY | wc -c | tr -d ' ')" = 45 ] || fail "a fresh .env has no secrets key of 32 bytes"
 [ "$(value MACHINATOR_VERSION)" = 1.2.3 ] || fail "MACHINATOR_VERSION is not the image's tag, which has no v"
 grep -qF 'name_template: "ghcr.io/blagojsk/machinator:{{ .Version }}"' "$here/../.goreleaser.yaml" ||
 	fail "the hub's image is no longer tagged with the version without its v, which write_hub_env relies on"
@@ -122,6 +123,18 @@ before=$(cat "$env")
 write_env
 value POSTGRES_HUB_PASSWORD | grep -qxE '[0-9a-f]{32}' || fail "an old .env did not gain POSTGRES_HUB_PASSWORD"
 [ "$(grep -v '^POSTGRES_HUB_PASSWORD=' "$env")" = "$before" ] || fail "adding the hub password changed another value"
+
+# A hub whose key was retired gets no new one, whether its line was emptied or deleted.
+sed 's/^\(MACHINATOR_SECRETS_KEY=\).*/\1/' "$env" >"$env.old"
+mv "$env.old" "$env"
+before=$(cat "$env")
+write_env 2>"$work/said"
+grep -q 'has no MACHINATOR_SECRETS_KEY' "$work/said" || fail "a re-run without a secrets key does not say so"
+[ "$(cat "$env")" = "$before" ] || fail "a re-run filled in an emptied secrets key or changed another value"
+grep -v '^MACHINATOR_SECRETS_KEY=' "$env" >"$env.old"
+mv "$env.old" "$env"
+write_env 2>/dev/null
+[ "$(cat "$env")" = "$before" ] || fail "a re-run made a secrets key for an .env without the line"
 
 calls=$(grep -c '^	write_hub_env "\$dir" "\$version" "\$listen"$' "$here/install.sh")
 [ "$calls" -eq 1 ] || fail "cmd_hub must write its .env with write_hub_env"
