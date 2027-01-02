@@ -5,8 +5,8 @@
 
 ## 2. The path
 
-- [x] 2.1 `go.mod` and every import carry `/v2`. Verified by the build, `go mod tidy -diff` and a search for the old path:
-      no document names it as an import.
+- [x] 2.1 `go.mod` and every import carry `/v2`. Verified by the build, `go mod tidy -diff` and a search for the old
+      path: no document names it as an import.
 - [x] 2.2 A scratch clone tagged v2.0.1 builds the whole release. Verified by `goreleaser release --skip=publish` there:
       its three archives passed `check-build-info.sh`, and the binary answers 2.0.1.
 

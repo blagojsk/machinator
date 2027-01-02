@@ -5,8 +5,8 @@ Done on 2027-01-02. The owner approved the line in `go.mod`.
 ## Why
 
 The merge of the removal of every act called for v2.0.0. Go stamps a `v2` tag only on a module whose path ends in
-`/v2`, so the release's own check refused the build: the binary answered `1.0.1-0.…`. The tag v2.0.0 exists and has no release.
-Nothing looked at the path before the merge.
+`/v2`, so the release's own check refused the build: the binary answered `1.0.1-0.…`. The tag v2.0.0 exists and has no
+release. Nothing looked at the path before the merge.
 
 ## What Changes
 
