@@ -1,5 +1,19 @@
 ## ADDED Requirements
 
+### Requirement: A sealed value is AES-256-GCM under a key derived per organization
+
+`MACHINATOR_SECRETS_KEY` SHALL be base64 of 32 bytes. From it, HKDF-SHA256 SHALL derive a key per organization —
+salt `machinator/variables/v1`, info `organization <id>` — and the value SHALL be sealed with AES-256-GCM under
+that key, with a fresh random 12-byte nonce per write stored in front of the ciphertext and the organization id
+as the additional data. A ciphertext moved into another organization's row SHALL therefore fail to open twice
+over: under the wrong key, and against the wrong additional data. A wrong key, a wrong organization and a
+tampered ciphertext SHALL be one error — `store.ErrDecrypt` — because GCM cannot tell them apart and nothing
+above it should.
+
+#### Scenario: A ciphertext moved to another organization's row fails to decrypt
+- **WHEN** a ciphertext is read under an organization id other than the one it was sealed with
+- **THEN** decryption fails with `store.ErrDecrypt`
+
 ### Requirement: A hub refuses to start when the database holds variables and no key is configured
 
 The system SHALL refuse to start when the database holds a value in any sealed column of the rotation inventory

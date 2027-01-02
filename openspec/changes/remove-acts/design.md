@@ -17,9 +17,9 @@ that text. The `CommandKind` constants stay as the list the gate's test walks, a
 **What reads stored deploy rows for monitoring stays.** Three readers depend on rows that nothing writes any more:
 
 - `containerProjects` decides which project a container belongs to. Without it, a restricted token or a member narrowed
-  to one project would read every container's logs.
-- `discoverOnHosts` and `Stacks` leave out machinator's own applications and managed databases. Without it, each old
-  deploy would appear a second time as a discovered application.
+  to one project would lose the logs of their own containers; with a wrong answer, they would read another's.
+- `discoverOnHosts` leaves out machinator's own applications and managed databases, and `Stacks` names them as the
+  owner. Without it, each old deploy would appear as a discovered application and its stack as nobody's.
 - A check may be bound to an application, and health reads the binding.
 
 They read `projects`, `environments`, `applications` and `databases` until those tables go. CLAUDE.md, tenancy: another
@@ -31,11 +31,21 @@ can add. An application with live previews is removed like any other, since noth
 more; its container stays, and the CLI says so. Rejected: removing the hierarchy now, which would take away the
 narrowing of people and tokens on a hub that relies on it.
 
+**A limit that follows.** An application names its hosts by id. When such a host is removed and added again, its id is
+new, so its old deploys are then listed as discovered, and only a person who reaches every project reads their logs. An
+owner or an admin does. Rejected: a
+door that changes an application's hosts alone, for a case that ends with these tables.
+
+**A kept answer keeps every key.** The columns of a host that a removed feature wrote are still read and still in its
+JSON. They go with the tables.
+
 **Sealed rows are left alone, and the inventory stays whole.** `sealedColumns` keeps its ten entries: rotation, the
 probe at start and `secrets status` are raw SQL over that list and need none of the removed types, and a shorter list
 would strand rows under an old key. A hub starts with its key exactly as today. Rejected: keeping a list and a remove
 command for each of nine kinds of credential, only so that a later command finds nothing. The change that retires the
-key discards what belongs to removed features in one confirmed step. Second factors are sealed under the same key and
+key (#5, its fourth step) discards what belongs to removed features in one confirmed step. Until it ships, a provider's
+token cannot leave this release's database by any command, so the upgrade notes ask for it to be removed on 1.0.0 first,
+or revoked at the provider. Second factors are sealed under the same key and
 are in use, so that change has to say what happens to them.
 
 **Engines go whole.** They read, and do not act. But a target could be added only by an act, none can be added since
@@ -65,8 +75,8 @@ alone, as the backstop for a kind that is not a log kind.
 
 ## Risks
 
-- **Access widens.** Tests written first, on rows seeded with SQL: a restricted token and a narrowed member cannot read
-  or follow the logs of another project's container, and see it nowhere.
+- **Access widens, or is lost.** Tests written first, on rows seeded with SQL: a restricted token and a narrowed member
+  read and follow the logs of their own project's container and not another's.
 - **Old deploys come back as discovered applications.** A test with seeded rows, written first.
 - **An older agent or hub stops working with this one.** A decode test of 1.0.0's report and of a command with every old
   field, and both pairs run by hand against the released 1.0.0 binary, then the hub put back to 1.0.0 on the same

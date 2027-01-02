@@ -23,8 +23,8 @@ targets and engine series. Creating or changing a project, an environment or an 
 
 #### Scenario: What monitors is still there
 - **WHEN** the routes, the tools, the commands and the pages are compared with those of 1.0.0
-- **THEN** every one that is not named above is present with the same name, input and answer, except keys that described
-  a removed feature
+- **THEN** every one that is not named above is present with the same name, input and answer, a host's `proxy_enabled`,
+  `tunnel_id` and `wildcard_domain` included
 
 ### Requirement: What an earlier release stored is kept and harms nothing
 
@@ -40,11 +40,17 @@ restricted token reach, and which containers are machinator's own.
 #### Scenario: A restricted token reads another project's container
 - **WHEN** a hub holds two projects with an application each, deployed by an earlier release, and a token restricted to
   the first asks for the logs of the second's container, or follows them
-- **THEN** it gets 404, and the container is in no list it reads
+- **THEN** it gets the 403 it got in 1.0.0, a stream's id of that container answers 404, and the host's containers are
+  listed as before
+
+#### Scenario: A narrowed member reads the container of their own project
+- **WHEN** the same token, or a member with a grant on the first project alone, asks for the logs of the first's
+  container, or follows them
+- **THEN** both work
 
 #### Scenario: An old deploy is not discovered
 - **WHEN** a host runs containers that an earlier release deployed
-- **THEN** they are not listed as a discovered application, nor as a stack of no owner
+- **THEN** they are not listed as a discovered application, and their stack names its owner
 
 #### Scenario: The release before is put back
 - **WHEN** 1.0.0 runs again on a database this release has used
@@ -90,7 +96,8 @@ backup` writes to its bucket are the two exceptions.
 Removing a project, an environment or an application SHALL remove the hub's rows alone, those that hang under it
 included, and SHALL send nothing to a host and nothing to a provider. What a removed row named, a container, a DNS
 record or a tunnel among them, SHALL stay as it is, and the CLI SHALL say so. Live previews of an application SHALL NOT
-keep it from being removed: their rows go with it.
+keep it from being removed: their rows go with it, and so do the applications that held them. The application that holds
+a preview, and the environment it is in, SHALL be removable like any other, and the preview's row goes with it.
 
 #### Scenario: A project whose domain is served through a tunnel is removed
 - **WHEN** a project is removed that has a domain on a host behind a Cloudflare tunnel

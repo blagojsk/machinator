@@ -1,11 +1,12 @@
 ## 1. Before anything goes
 
-- [ ] 1.1 Tests on rows seeded with SQL: a restricted token and a narrowed member reach no container of another project,
-      in a list, a log or a tail. Verified by seeing each fail with `containerProjects` emptied.
-- [ ] 1.2 A test on seeded rows: an old deploy and an old managed database are not listed as discovered, nor as a stack
-      of no owner. Verified by seeing it fail with the exclusion emptied.
+- [ ] 1.1 Tests on rows seeded with SQL: a restricted token and a narrowed member read and follow the logs of their own
+      project's containers, and not of another's. Verified by seeing the first fail with `containerProjects` emptied and
+      the second with it naming the wrong project.
+- [ ] 1.2 A test on seeded rows: an old deploy and an old managed database are not listed as discovered, and their
+      stacks name them. Verified by seeing it fail with the exclusion emptied.
 - [ ] 1.3 The routes, tools, commands and pages that stay are pinned by name. Verified by removing one.
-- [ ] 1.4 `go test -cover` per package is kept, to compare the files that stay with 6.3.
+- [ ] 1.4 A coverage profile of every package at the branch's start is kept, for 6.3. Verified by its totals per file.
 
 ## 2. The agent
 
@@ -34,7 +35,9 @@
 - [ ] 4.2 The pass at start fails what was under way, a waiting run included, once. Verified with seeded rows and two
       starts.
 - [ ] 4.3 A project, an environment and an application with rows of every removed feature under them can be removed.
-      Verified with seeded rows in every table that points at one.
+      So can a preview's base, the
+      application that holds a preview, and its environment. Verified with seeded rows in every table that points at
+      one.
 - [ ] 4.4 The store keeps `sealedColumns` whole, and rotation re-encrypts seeded rows of each. Verified in
       `internal/hub/store`.
 - [ ] 4.5 A stored rule on an engine metric fires nothing and stops nothing. Verified by an evaluation beside a
@@ -47,14 +50,20 @@
 
 - [ ] 5.1 The delta of every other modified capability, written with the code it describes. Verified by
       `openspec validate --all --strict --no-interactive` and by reading each merged spec once.
-- [ ] 5.2 README, `SECURITY.md`, the examples in `deploy/` and the upgrade notes. Verified by `make check`.
+- [ ] 5.2 README, `SECURITY.md`, the examples in `deploy/`, the context in `openspec/config.yaml`, and the upgrade
+      notes, which ask for credentials to be removed first. Verified by `make check`.
 - [ ] 5.3 The dependency table says that `golang.org/x/oauth2` is used by tests (#33, F56). Verified by `go mod tidy
       -diff` and by reading it.
 - [ ] 5.4 The changes in progress that touched a removed requirement are corrected: `change-password`,
-      `dashboard-redesign`, `macos-agent`, `sha256sums-asset`. Verified by `openspec validate --all --strict`.
+      `dashboard-redesign`, `macos-agent`, `sha256sums-asset`. Those that plan acts are deleted, as the proposal names
+      them. Verified by `openspec validate --all --strict`.
 - [ ] 5.5 The emptied specs are deleted when this change is archived. Verified by `openspec list --specs`.
 
+- [ ] 5.6 The lines of `CLAUDE.md` that this change makes untrue are put to the owner. Verified by their answer.
+
 ## 6. The whole
+
+- [ ] 6.0 `internal/e2e` drives what stays, and a removed route, tool and page. Verified by running it.
 
 - [ ] 6.1 An agent of 1.0.0 with this hub, this agent with a hub of 1.0.0, and the hub put back to 1.0.0 on the same
       database. Verified by hand against the released binary.

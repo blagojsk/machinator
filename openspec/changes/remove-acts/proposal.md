@@ -53,4 +53,9 @@ None.
   with this hub and the other way round.
 - A client that calls a removed route or tool gets 404, or an unknown tool, where 1.0.0 answered a refusal.
 - Going back to 1.0.0 needs nothing, on the hub or an agent.
-- A hub older than 1.0.0 may take this release directly. What its upgrade notes ask for stays as they say.
+- **Remove cloud credentials, tunnel credentials, git sources, registries, storage targets and variables on 1.0.0 before
+  the upgrade**, or revoke them at the provider. 1.0.0 promised that the first two could be removed at any time; this
+  release has no command for it until the change that retires the secrets key (#5).
+- A hub older than 1.0.0 may take this release directly, once what 1.0.0's upgrade notes ask for first is done.
+- The proposals that plan acts are dropped with this change: `contabo-provider`, `import-from-an-incumbent`,
+  `service-catalog`, `verify-cloud-providers`, `verify-cloudflare-tunnel`.

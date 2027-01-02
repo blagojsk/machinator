@@ -20,9 +20,9 @@
 
 ### Requirement: A variable's value is sealed with AES-256-GCM under a key derived per organization
 
-**Reason**: a variable is read by deploys alone, and deploys are gone.
+**Reason**: it moves to the `security` spec unchanged in meaning.
 
-**Migration**: none in machinator. The stored rows stay until a later release drops their tables.
+**Migration**: none.
 
 ### Requirement: A hub refuses to start when the database holds variables and no key is configured
 
