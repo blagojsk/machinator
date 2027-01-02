@@ -17,10 +17,7 @@ import (
 func TestProjectAccessTools(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	project, err := f.svc.AddProject(ctx, f.principal("setup", model.ScopeAct), "shop", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := f.earlier(t, f.seed(t)).One.Project
 	user, _, err := f.st.CreateUser(ctx, store.NewUser{Email: "pat@example.test"})
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +27,7 @@ func TestProjectAccessTools(t *testing.T) {
 	}
 	actor := connect(t, mcpserver.NewServer(f.svc, f.principal("actor", model.ScopeRead, model.ScopeAct), "v-test", nil))
 	reader := connect(t, mcpserver.NewServer(f.svc, f.principal("reader", model.ScopeRead), "v-test", nil))
-	_, secret, err := f.org.CreateToken(ctx, "r", []model.Scope{model.ScopeRead, model.ScopeAct}, time.Time{}, project.ID)
+	_, secret, err := f.org.CreateToken(ctx, "r", []model.Scope{model.ScopeRead, model.ScopeAct}, time.Time{}, project)
 	if err != nil {
 		t.Fatal(err)
 	}

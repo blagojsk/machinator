@@ -174,19 +174,6 @@ func TestApplicationHealthReads(t *testing.T) {
 			}
 		})
 	}
-
-	t.Run("a health sent in a PUT is ignored", func(t *testing.T) {
-		resp := h.do("PUT", applicationPath(shop), h.actToken, map[string]any{
-			"name": "web", "kind": "compose", "source": map[string]string{"kind": "compose", "ref": "github.com/x/y"},
-			"hosts": []string{"web-1"}, "health": "healthy",
-		})
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("status = %d, body = %s", resp.StatusCode, body(t, resp))
-		}
-		if got := decode[model.Application](t, resp).Health; got != model.ApplicationDegraded {
-			t.Errorf("health = %q, want degraded", got)
-		}
-	})
 }
 
 func TestIncidentSummaryApplicationsOverAPI(t *testing.T) {

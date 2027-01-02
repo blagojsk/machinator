@@ -9,12 +9,10 @@ import (
 	"github.com/blagojsk/machinator/internal/model"
 )
 
-// TestStatusPageAndCleanupTools drives the tools that manage status pages and
-// cleanup schedules.
-func TestStatusPageAndCleanupTools(t *testing.T) {
+// TestStatusPageTools drives the tools that manage status pages.
+func TestStatusPageTools(t *testing.T) {
 	f := newFixture(t)
-	host := f.seed(t)
-	otherHost, _ := f.seedOther(t)
+	f.seed(t)
 	neighbour := f.otherOrgPrincipal(t)
 	ctx := context.Background()
 	otherPage, err := f.svc.AddStatusPage(ctx, neighbour, model.StatusPage{
@@ -23,24 +21,12 @@ func TestStatusPageAndCleanupTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AddStatusPage (other org): %v", err)
 	}
-	otherSched, err := f.st.Org(neighbour.OrgID).AddCleanupSchedule(ctx, model.CleanupSchedule{
-		HostID: otherHost.ID, Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 24, Enabled: true,
-	})
-	if err != nil {
-		t.Fatalf("AddCleanupSchedule (other org): %v", err)
-	}
 	checks, err := f.svc.Checks(ctx, f.principal("actor", model.ScopeRead))
 	if err != nil || len(checks) != 1 {
 		t.Fatalf("Checks = %+v, %v, want the seeded one", checks, err)
 	}
 	cs := f.actorServer(t)
 
-	sched, err := f.org.AddCleanupSchedule(ctx, model.CleanupSchedule{
-		HostID: host.ID, Kinds: []model.PruneKind{model.PruneImages}, EveryHours: 24, Enabled: true,
-	})
-	if err != nil {
-		t.Fatalf("AddCleanupSchedule: %v", err)
-	}
 	var pageID any
 	f.runToolCases(t, cs, "actor", []toolCase{
 		{
@@ -107,21 +93,6 @@ func TestStatusPageAndCleanupTools(t *testing.T) {
 		{
 			name: "delete_status_page", tool: "delete_status_page", events: 1,
 			argsFn: func() map[string]any { return map[string]any{"id": pageID} },
-		},
-		{
-			name: "delete_cleanup_schedule of another organization's schedule", tool: "delete_cleanup_schedule",
-			args:    map[string]any{"host": host.Name, "id": otherSched.ID},
-			wantErr: "not found",
-		},
-		{
-			name: "delete_cleanup_schedule", tool: "delete_cleanup_schedule", events: 1,
-			argsFn: func() map[string]any { return map[string]any{"host": host.Name, "id": sched.ID} },
-			check: func(t *testing.T, res *mcp.CallToolResult) {
-				left, err := f.svc.ListCleanupSchedules(ctx, f.principal("actor", model.ScopeRead), host.ID)
-				if err != nil || len(left) != 0 {
-					t.Errorf("schedules = %+v, %v, want none", left, err)
-				}
-			},
 		},
 	})
 }

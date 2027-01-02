@@ -11,7 +11,7 @@ import (
 // door names the credential an endpoint's own middleware requires: which
 // bearer it accepts, and which scope beyond that. agent is a host token;
 // read and act are an API token, act additionally checked with
-// requireScope; none is /version and the deploy webhook, the only two
+// requireScope; none is /version and the payment webhook, the only two
 // endpoints with no bearer at all.
 type door string
 
@@ -75,22 +75,15 @@ type endpoint struct {
 	Request            reflect.Type
 	RequestContentType string
 	// BodyOptional marks a Request whose handler accepts no body at all --
-	// the rollback endpoint's own default to the previous succeeded
-	// deployment being the one case so far -- so the document's
+	// the two tails, whose every field has a default -- so the document's
 	// requestBody.required says so instead of claiming every field-having
 	// Request is one the caller must send.
 	BodyOptional bool
 	// Response is the Go type encoded into the body, and nil when the
-	// response carries none (a 204) or the body is not reflected at all --
-	// ResponseBinary's own case. ResponseContentType defaults to
+	// response carries none (a 204). ResponseContentType defaults to
 	// "application/json" the same way.
 	Response            reflect.Type
 	ResponseContentType string
-	// ResponseBinary marks a response whose body is raw bytes rather than
-	// JSON -- the agent's own release download -- described with OpenAPI's
-	// own idiom for one, "type": "string", "format": "binary", rather than
-	// reflected from a Go type that does not exist for "some bytes".
-	ResponseBinary bool
 	// ResponseText marks a response whose body is a stream of text rather
 	// than JSON -- Server-Sent Events, so far -- and is the words describing
 	// it: OpenAPI 3.1 has a schema for a string and none for a sequence of
@@ -109,10 +102,6 @@ type endpoint struct {
 	// export's csv beside its default ndjson being the one case so far.
 	AltResponseContentType string
 	AltResponseDescription string
-	// ResponseHeaders names every header the response carries beyond
-	// Content-Type, header name to what it means -- the release download's
-	// own X-Machinator-Sha256 being the one case so far.
-	ResponseHeaders map[string]string
 	// Status is the success status the operation answers with. Zero means
 	// 200, which is every endpoint below that does not create, queue or
 	// delete something.
@@ -156,26 +145,6 @@ func (a *api) table() []endpoint {
 			RequestContentType: "text/plain", Request: reflect.TypeOf(""),
 			StreamDescription: "The stream's lines, written as they are produced, for as long as the stream lasts.",
 			Status:            http.StatusNoContent,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/agent/terminals/{id}/input", Handler: a.agentTerminalInput,
-			Summary:             "A host's own end of a web terminal: a response body the hub writes keystrokes into.",
-			Door:                doorAgent,
-			Params:              []param{pathParam("id", "the terminal's id, from the command that opened it")},
-			ResponseContentType: "application/octet-stream",
-			ResponseText: "The keystrokes somebody types into the terminal, written as they arrive, " +
-				"for as long as the session lasts. The response ends when the hub ends the session, " +
-				"which closes the shell's own standard input.",
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/agent/release/{version}/{arch}", Handler: a.agentRelease,
-			Summary: "The agent binary for a release and architecture, streamed.", Door: doorAgent,
-			Params: []param{
-				pathParam("version", "the release's tag, e.g. v0.4.0"),
-				pathParam("arch", "amd64 or arm64"),
-			},
-			ResponseContentType: "application/octet-stream", ResponseBinary: true,
-			ResponseHeaders: map[string]string{model.ReleaseSHA256Header: "the binary's SHA-256, hex-encoded"},
 		},
 
 		{
@@ -246,51 +215,6 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf(streamResponse{}), Status: http.StatusAccepted,
 		},
 		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/units/{unit}/restart", Handler: a.restartUnit,
-			Summary: "Restart a systemd unit.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("unit", "the systemd unit's name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/units/{unit}/start", Handler: a.startUnit,
-			Summary: "Start a systemd unit.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("unit", "the systemd unit's name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/units/{unit}/stop", Handler: a.stopUnit,
-			Summary: "Stop a systemd unit; an enabled one comes back at the next boot.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("unit", "the systemd unit's name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/units/{unit}/enable", Handler: a.enableUnit,
-			Summary: "Enable a systemd unit at boot; it is not started now.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("unit", "the systemd unit's name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/units/{unit}/disable", Handler: a.disableUnit,
-			Summary: "Disable a systemd unit at boot; a running one keeps running.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("unit", "the systemd unit's name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/hosts/{host}/containers", Handler: a.hostContainers,
 			Summary: "A host's Docker containers, each with its latest resource sample.", Door: doorRead,
 			Params: []param{
@@ -322,33 +246,6 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf(streamResponse{}), Status: http.StatusAccepted,
 		},
 		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/containers/{container}/restart", Handler: a.restartContainer,
-			Summary: "Restart a Docker container.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("container", "the container's name or id"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/containers/{container}/start", Handler: a.startContainer,
-			Summary: "Start a Docker container.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("container", "the container's name or id"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/containers/{container}/stop", Handler: a.stopContainer,
-			Summary: "Stop a Docker container.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("container", "the container's name or id"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/hosts/{host}/containers/{container}/metrics", Handler: a.containerMetrics,
 			Summary: "A container's resource sample series over a window.", Door: doorRead,
 			Params: []param{
@@ -358,45 +255,6 @@ func (a *api) table() []endpoint {
 				queryParam("step", "integer", "how many seconds each point averages; default 60", false),
 			},
 			Response: reflect.TypeOf([]model.ContainerSample{}),
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/hosts/{host}/engines", Handler: a.listEngines,
-			Summary:  "A host's engine targets, each with its newest sample and never a connection URL.",
-			Door:     doorRead,
-			Params:   []param{pathParam("host", "the host's id or name")},
-			Response: reflect.TypeOf([]model.EngineTarget{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/engines", Handler: a.setEngine,
-			Summary: "Set an engine target by name: 201 when it is new, 200 when it replaces how a target of the " +
-				"same kind is reached. A postgresql target names exactly one of a managed database and a " +
-				"connection URL that needs only pg_monitor; an nginx target names no database, and with no URL " +
-				"http://127.0.0.1/nginx_status is probed and may simply be refused. A URL is never shown again.",
-			Door:    doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(engineRequest{}), Response: reflect.TypeOf(model.EngineTarget{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/hosts/{host}/engines/{engine}", Handler: a.removeEngine,
-			Summary: "Remove an engine target and its series.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("engine", "the target's name"),
-			},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/hosts/{host}/engines/{engine}/metrics", Handler: a.engineMetrics,
-			Summary: "An engine target's sample series over a window.", Door: doorRead,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("engine", "the target's name"),
-				queryParam("since", "string", "a duration (30m), a day count (7d) or an RFC 3339 time; default 1h", false),
-				queryParam("step", "integer", "how many seconds each point averages; default 60", false),
-			},
-			Response:        reflect.TypeOf([]model.EngineSample{}),
-			ResponseHeaders: map[string]string{tierHeader: "the tier the samples were read from: raw, 5m or 1h"},
 		},
 		{
 			Method: http.MethodGet, Pattern: "/api/hosts/{host}/discovered", Handler: a.hostDiscovered,
@@ -423,36 +281,6 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf(model.Stack{}),
 		},
 		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/stacks/{stack}/start", Handler: a.startStack,
-			Summary: "Start every container of a compose project, in no dependency order.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("stack", "the compose project name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/stacks/{stack}/stop", Handler: a.stopStack,
-			Summary: "Stop every container of a compose project and remove none; a cleanup schedule's prune removes " +
-				"a stopped stack's containers and, in an all run, their volumes, and a stopped application comes back " +
-				"at its next deploy.",
-			Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("stack", "the compose project name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/stacks/{stack}/restart", Handler: a.restartStack,
-			Summary: "Restart every container of a compose project, in no dependency order.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParam("stack", "the compose project name"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/hosts/{host}/mounts", Handler: a.hostMounts,
 			Summary: "A host's mounted filesystems and their latest usage.", Door: doorRead,
 			Params:   []param{pathParam("host", "the host's id or name")},
@@ -470,12 +298,6 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf([]model.MountSample{}),
 		},
 		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/update", Handler: a.updateAgent,
-			Summary: "Ask a host's agent to self-update to a version.", Door: doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(updateRequest{}), Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/hosts/{host}/processes", Handler: a.hostProcesses,
 			Summary: "A host's top processes by CPU and by memory, from its last report.", Door: doorRead,
 			Params:   []param{pathParam("host", "the host's id or name")},
@@ -487,34 +309,6 @@ func (a *api) table() []endpoint {
 			Params:   []param{pathParam("host", "the host's id or name")},
 			Response: reflect.TypeOf([]model.Listener{}),
 		},
-		{
-			Method: http.MethodGet, Pattern: "/api/hosts/{host}/cleanup", Handler: a.listCleanupSchedules,
-			Summary: "A host's Docker cleanup schedules.", Door: doorRead,
-			Params:   []param{pathParam("host", "the host's id or name")},
-			Response: reflect.TypeOf([]model.CleanupSchedule{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/cleanup", Handler: a.createCleanupSchedule,
-			Summary: "Add a Docker cleanup schedule to a host.", Door: doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(cleanupRequest{}), Response: reflect.TypeOf(model.CleanupSchedule{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/hosts/{host}/cleanup/{id}", Handler: a.deleteCleanupSchedule,
-			Summary: "Remove a cleanup schedule.", Door: doorAct,
-			Params: []param{
-				pathParam("host", "the host's id or name"),
-				pathParamInt("id", "the cleanup schedule's id"),
-			},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/cleanup/run", Handler: a.runCleanup,
-			Summary: "Run a Docker cleanup on a host now.", Door: doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(cleanupRunRequest{}), Response: reflect.TypeOf(model.CommandResult{}),
-		},
 
 		{
 			Method: http.MethodGet, Pattern: "/api/streams/{id}", Handler: a.streamEvents,
@@ -523,9 +317,7 @@ func (a *api) table() []endpoint {
 			ResponseContentType: "text/event-stream",
 			ResponseText: "Server-Sent Events. Each frame's data is a JSON string of the text the host produced; " +
 				"an event: end frame, whose data says what ended it, is the last one. " +
-				"Closing the connection ends the stream when nothing else is watching it. " +
-				"A web terminal's stream is not among them: that one is a person's, and a token asking for it " +
-				"is answered 404.",
+				"Closing the connection ends the stream when nothing else is watching it.",
 		},
 
 		{
@@ -723,86 +515,9 @@ func (a *api) table() []endpoint {
 		},
 
 		{
-			Method: http.MethodGet, Pattern: "/api/runbooks", Handler: a.listRunbooks,
-			Summary: "Every runbook, with its steps.", Door: doorRead,
-			Response: reflect.TypeOf([]model.Runbook{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/runbooks", Handler: a.createRunbook,
-			Summary: "Write down a runbook: an ordered plan of act operations.", Door: doorAct,
-			Request: reflect.TypeOf(runbookRequest{}), Response: reflect.TypeOf(model.Runbook{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/runbooks/{id}", Handler: a.getRunbook,
-			Summary: "One runbook, by id or name.", Door: doorRead,
-			Params:   []param{pathParam("id", "the runbook's id or name")},
-			Response: reflect.TypeOf(model.Runbook{}),
-		},
-		{
-			Method: http.MethodPut, Pattern: "/api/runbooks/{id}", Handler: a.updateRunbook,
-			Summary: "Replace a runbook's name, description and steps, whole.", Door: doorAct,
-			Params:  []param{pathParam("id", "the runbook's id or name")},
-			Request: reflect.TypeOf(runbookRequest{}), Response: reflect.TypeOf(model.Runbook{}),
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/runbooks/{id}", Handler: a.deleteRunbook,
-			Summary: "Remove a runbook, and the record of its runs with it.", Door: doorAct,
-			Params: []param{pathParam("id", "the runbook's id or name")},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/runbooks/{id}/run", Handler: a.runRunbook,
-			Summary:  "Ask for one run of a runbook; it waits for a person unless no step needs approval.",
-			Door:     doorAct,
-			Params:   []param{pathParam("id", "the runbook's id or name")},
-			Response: reflect.TypeOf(model.RunbookRun{}), Status: http.StatusAccepted,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/runbook-runs", Handler: a.listRunbookRuns,
-			Summary: "Runs of the organization's runbooks, newest first.", Door: doorRead,
-			Params: []param{
-				queryParam("runbook", "string", "narrow to one runbook, by id or name", false),
-				queryParam("limit", "integer", "how many to return; 100 by default", false),
-			},
-			Response: reflect.TypeOf([]model.RunbookRun{}),
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/runbook-runs/{id}", Handler: a.getRunbookRun,
-			Summary: "One run, with every executed step's own result.", Door: doorRead,
-			Params:   []param{pathParam("id", "the run's id")},
-			Response: reflect.TypeOf(model.RunbookRun{}),
-		},
-		{
-			// doorRead, and it still answers 403 to every token that reaches
-			// it: approving is a person's act, and Service refuses a token
-			// whatever scope it carries. The endpoint exists so that a client
-			// asking is told so rather than left to guess -- the dashboard
-			// and the management CLI are the doors that work.
-			Method: http.MethodPost, Pattern: "/api/runbook-runs/{id}/approve", Handler: a.approveRunbookRun,
-			Summary:  "Allow a waiting run. Always 403 for an API token: approving is a person's act.",
-			Door:     doorRead,
-			Params:   []param{pathParam("id", "the run's id")},
-			Response: reflect.TypeOf(model.RunbookRun{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/runbook-runs/{id}/reject", Handler: a.rejectRunbookRun,
-			Summary:  "Refuse a waiting run. Always 403 for an API token, under the same rule.",
-			Door:     doorRead,
-			Params:   []param{pathParam("id", "the run's id")},
-			Response: reflect.TypeOf(model.RunbookRun{}),
-		},
-
-		{
 			Method: http.MethodGet, Pattern: "/api/projects", Handler: a.listProjects,
 			Summary: "Every project.", Door: doorRead,
 			Response: reflect.TypeOf([]model.Project{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/projects", Handler: a.createProject,
-			Summary: "Add a project, with its production and staging environments.", Door: doorAct,
-			Request: reflect.TypeOf(projectRequest{}), Response: reflect.TypeOf(model.Project{}),
-			Status: http.StatusCreated,
 		},
 		{
 			Method: http.MethodGet, Pattern: "/api/projects/{project}", Handler: a.getProject,
@@ -811,14 +526,8 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf(model.Project{}),
 		},
 		{
-			Method: http.MethodPut, Pattern: "/api/projects/{project}", Handler: a.updateProject,
-			Summary: "Rename a project or change its description.", Door: doorAct,
-			Params:  []param{pathParam("project", "the project's id or name")},
-			Request: reflect.TypeOf(projectRequest{}), Response: reflect.TypeOf(model.Project{}),
-		},
-		{
 			Method: http.MethodDelete, Pattern: "/api/projects/{project}", Handler: a.deleteProject,
-			Summary: "Remove a project, its environments, applications, tags and variables.", Door: doorAct,
+			Summary: "Remove a project and every record of the hub under it.", Door: doorAct,
 			Params: []param{pathParam("project", "the project's id or name")},
 			Status: http.StatusNoContent,
 		},
@@ -829,13 +538,6 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf([]model.Environment{}),
 		},
 		{
-			Method: http.MethodPost, Pattern: "/api/projects/{project}/environments", Handler: a.createEnvironment,
-			Summary: "Add an environment to a project.", Door: doorAct,
-			Params:  []param{pathParam("project", "the project's id or name")},
-			Request: reflect.TypeOf(environmentRequest{}), Response: reflect.TypeOf(model.Environment{}),
-			Status: http.StatusCreated,
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/projects/{project}/environments/{env}", Handler: a.getEnvironment,
 			Summary: "One environment, by id or name.", Door: doorRead,
 			Params: []param{
@@ -843,15 +545,6 @@ func (a *api) table() []endpoint {
 				pathParam("env", "the environment's id or name"),
 			},
 			Response: reflect.TypeOf(model.Environment{}),
-		},
-		{
-			Method: http.MethodPut, Pattern: "/api/projects/{project}/environments/{env}", Handler: a.updateEnvironment,
-			Summary: "Rename an environment.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-			},
-			Request: reflect.TypeOf(environmentRequest{}), Response: reflect.TypeOf(model.Environment{}),
 		},
 		{
 			Method: http.MethodDelete, Pattern: "/api/projects/{project}/environments/{env}", Handler: a.deleteEnvironment,
@@ -873,17 +566,6 @@ func (a *api) table() []endpoint {
 			Response: reflect.TypeOf([]model.Application{}),
 		},
 		{
-			Method: http.MethodPost, Pattern: "/api/projects/{project}/environments/{env}/applications",
-			Handler: a.createApplication,
-			Summary: "Add an application to an environment.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-			},
-			Request: reflect.TypeOf(applicationRequest{}), Response: reflect.TypeOf(model.Application{}),
-			Status: http.StatusCreated,
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/projects/{project}/environments/{env}/applications/{app}",
 			Handler: a.getApplication,
 			Summary: "One application, by id or name.", Door: doorRead,
@@ -893,17 +575,6 @@ func (a *api) table() []endpoint {
 				pathParam("app", "the application's id or name"),
 			},
 			Response: reflect.TypeOf(model.Application{}),
-		},
-		{
-			Method: http.MethodPut, Pattern: "/api/projects/{project}/environments/{env}/applications/{app}",
-			Handler: a.updateApplication,
-			Summary: "Replace an application's fields wholesale.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(applicationRequest{}), Response: reflect.TypeOf(model.Application{}),
 		},
 		{
 			Method: http.MethodDelete, Pattern: "/api/projects/{project}/environments/{env}/applications/{app}",
@@ -917,93 +588,6 @@ func (a *api) table() []endpoint {
 			Status: http.StatusNoContent,
 		},
 		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/settings",
-			Handler: a.getApplicationSettings,
-			Summary: "An application's runtime settings, per compose service.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf(model.RuntimeSettings{}),
-		},
-		{
-			Method:  http.MethodPut,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/settings",
-			Handler: a.setApplicationSettings,
-			Summary: "Replace an application's runtime settings wholesale.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(model.RuntimeSettings{}), Response: reflect.TypeOf(model.RuntimeSettings{}),
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/tasks",
-			Handler: a.listApplicationTasks,
-			Summary: "An application's scheduled tasks.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf([]model.ApplicationTask{}),
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/tasks",
-			Handler: a.createApplicationTask,
-			Summary: "Add a scheduled task to an application.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(taskRequest{}), Response: reflect.TypeOf(model.ApplicationTask{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method:  http.MethodDelete,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/tasks/{id}",
-			Handler: a.deleteApplicationTask,
-			Summary: "Remove a scheduled task.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-				pathParam("id", "the task's id"),
-			},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/tasks/{id}/run",
-			Handler: a.runApplicationTask,
-			Summary: "Run a scheduled task now, the way its own schedule would.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-				pathParam("id", "the task's id"),
-			},
-			Response: reflect.TypeOf(model.CommandResult{}),
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/variables/resolved",
-			Handler: a.resolvedVariables,
-			Summary: "An application's variables, the four scopes merged, secrets redacted.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf([]model.ResolvedVariable{}),
-		},
-		{
 			Method: http.MethodGet, Pattern: "/api/applications", Handler: a.listAllApplications,
 			Summary: "Every application, optionally filtered by project, environment or host.", Door: doorRead,
 			Params: []param{
@@ -1012,170 +596,6 @@ func (a *api) table() []endpoint {
 				queryParam("host", "string", "limit to applications that run on one host, by id or name", false),
 			},
 			Response: reflect.TypeOf([]model.Application{}),
-		},
-
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/deploy",
-			Handler: a.deployApplication,
-			Summary: "Queue a deploy of an application to every host it runs on.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf([]model.Deployment{}), Status: http.StatusAccepted,
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/rollback",
-			Handler: a.rollbackApplication,
-			Summary: "Queue a rollback to an earlier deployment's image set.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(rollbackRequest{}), BodyOptional: true,
-			Response: reflect.TypeOf([]model.Deployment{}), Status: http.StatusAccepted,
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/deployments",
-			Handler: a.listDeployments,
-			Summary: "An application's deployments, newest first, no build log.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-				queryParam("limit", "integer", "how many to return, newest first; default 100", false),
-			},
-			Response: reflect.TypeOf([]model.Deployment{}),
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/hook",
-			Handler: a.createHook,
-			Summary: "Create or rotate an application's deploy webhook secret.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf(hookResponse{}), Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/deployments/{id}", Handler: a.getDeployment,
-			Summary: "One deployment, by id, the build log included.", Door: doorRead,
-			Params:   []param{pathParam("id", "the deployment's id")},
-			Response: reflect.TypeOf(model.Deployment{}),
-		},
-
-		// Previews: a short-lived copy of an application per pull request or branch. Read through the project like any
-		// application; the settings are an owner's or an admin's to write.
-		{
-			Method: http.MethodGet, Pattern: "/api/previews", Handler: a.listPreviews,
-			Summary: "The previews the caller reaches, narrowed by project, environment and application.", Door: doorRead,
-			Params: []param{
-				queryParam("project", "string", "a project's id or name", false),
-				queryParam("environment", "string", "an environment's id or name; needs project", false),
-				queryParam("application", "string", "an application's id or name; needs project and environment", false),
-			},
-			Response: reflect.TypeOf([]model.Preview{}),
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/previews/settings",
-			Handler: a.getPreviewSettings,
-			Summary: "An application's preview settings; the defaults, disabled, for one that has none.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf(model.PreviewSettings{}),
-		},
-		{
-			Method:  http.MethodPut,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/previews/settings",
-			Handler: a.setPreviewSettings,
-			Summary: "Change an application's preview settings; an owner or an admin that reaches every project.",
-			Door:    doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(previewSettingsRequest{}), Response: reflect.TypeOf(model.PreviewSettings{}),
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/previews",
-			Handler: a.createPreview,
-			Summary: "Create a preview of a pull request, or of a branch with a label, and queue its deploy.",
-			Door:    doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(previewRequest{}), Response: reflect.TypeOf(model.Preview{}),
-			Status: http.StatusAccepted,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/previews/{id}", Handler: a.deletePreview,
-			Summary:  "Ask for a preview to be removed from its host; it is removing until the host has answered.",
-			Door:     doorAct,
-			Params:   []param{pathParam("id", "the preview's id")},
-			Response: reflect.TypeOf(model.Preview{}), Status: http.StatusAccepted,
-		},
-
-		// Git sources: the credentials the hub holds for a repository. The
-		// listing and the read return the public key and never the private
-		// material, which is not on the record they encode at all.
-		{
-			Method: http.MethodGet, Pattern: "/api/git-sources", Handler: a.listGitSources,
-			Summary: "Every git source, the private half never included.", Door: doorRead,
-			Response: reflect.TypeOf([]model.GitSource{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/git-sources", Handler: a.createGitSource,
-			Summary: "Add a git source: a generated deploy key, or a GitHub App installation.", Door: doorAct,
-			Request: reflect.TypeOf(gitSourceRequest{}), Response: reflect.TypeOf(model.GitSource{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/git-sources/{id}", Handler: a.getGitSource,
-			Summary: "One git source, by id.", Door: doorRead,
-			Params:   []param{pathParam("id", "the git source's id")},
-			Response: reflect.TypeOf(model.GitSource{}),
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/git-sources/{id}", Handler: a.deleteGitSource,
-			Summary: "Remove a git source, refusing while an application still clones with it.", Door: doorAct,
-			Params: []param{pathParam("id", "the git source's id")},
-			Status: http.StatusNoContent,
-		},
-
-		// Registries: the credentials the hub holds for an image registry.
-		// There is no read that returns a password, here or anywhere else --
-		// the record these encode has no field for one.
-		{
-			Method: http.MethodGet, Pattern: "/api/registries", Handler: a.listRegistries,
-			Summary: "Every image registry, the password never included.", Door: doorRead,
-			Response: reflect.TypeOf([]model.Registry{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/registries", Handler: a.createRegistry,
-			Summary: "Add an image registry credential, sealed at rest and shown again nowhere.", Door: doorAct,
-			Request: reflect.TypeOf(registryRequest{}), Response: reflect.TypeOf(model.Registry{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/registries/{id}", Handler: a.deleteRegistry,
-			Summary: "Remove a registry, refusing while an application still reaches an image with it.", Door: doorAct,
-			Params: []param{pathParam("id", "the registry's id")},
-			Status: http.StatusNoContent,
 		},
 
 		// Project access: who may reach which project. Granting is for a principal that reaches every project.
@@ -1196,295 +616,6 @@ func (a *api) table() []endpoint {
 			Method: http.MethodDelete, Pattern: "/api/projects/{project}/members/{user}", Handler: a.revokeProjectAccess,
 			Summary: "Take a member's grant on a project away.", Door: doorAct,
 			Params: []param{pathParam("project", "the project's name or id"), pathParam("user", "the member's email or id")},
-			Status: http.StatusNoContent,
-		},
-
-		// The two endpoints under /api/ with no bearer token: both deploy webhooks
-		// answer every request with the refusal. The more specific pattern
-		// takes the pushes, so "github" is never read as an application id.
-		{
-			Method: http.MethodPost, Pattern: HookPath + "{application_id}", Handler: a.deployHook,
-			Summary: "A deploy webhook, refused to everyone: machinator only monitors.", Door: doorNone,
-			Params:  []param{pathParam("application_id", "the application's id")},
-			Request: reflect.TypeOf(map[string]any{}), RequestContentType: "application/json",
-			Response: reflect.TypeOf([]model.Deployment{}), Status: http.StatusAccepted,
-		},
-		{
-			Method: http.MethodPost, Pattern: GitHubHookPath + "{source}", Handler: a.githubHook,
-			Summary: "A GitHub App's webhook, refused to everyone: machinator only monitors.", Door: doorNone,
-			Params:  []param{pathParam("source", "the git source's id")},
-			Request: reflect.TypeOf(map[string]any{}), RequestContentType: "application/json",
-			Response: reflect.TypeOf([]model.Deployment{}), Status: http.StatusAccepted,
-		},
-
-		// The proxy. A domain hangs off the application it serves; the proxy
-		// itself hangs off the host that runs it, because one host serves
-		// every application that named a domain on it.
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/domains",
-			Handler: a.listDomains,
-			Summary: "An application's domains.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Response: reflect.TypeOf([]model.Domain{}),
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/domains",
-			Handler: a.createDomain,
-			Summary: "Add or replace a domain on one of the application's hosts.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-			},
-			Request: reflect.TypeOf(domainRequest{}), Response: reflect.TypeOf(model.Domain{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method:  http.MethodDelete,
-			Pattern: "/api/projects/{project}/environments/{env}/applications/{app}/domains/{id}",
-			Handler: a.deleteDomain,
-			Summary: "Remove a domain.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("app", "the application's id or name"),
-				pathParam("id", "the domain's id or the domain itself"),
-			},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/hosts/{host}/proxy", Handler: a.getProxy,
-			Summary:  "Whether the hub drives a proxy on a host, its ACME email, and the routes it is serving.",
-			Door:     doorRead,
-			Params:   []param{pathParam("host", "the host's id or name")},
-			Response: reflect.TypeOf(model.ProxyState{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/proxy", Handler: a.setProxy,
-			Summary: "Turn a host's proxy on or off.", Door: doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(proxyRequest{}), Response: reflect.TypeOf(model.ProxyState{}),
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/hosts/{host}/wildcard", Handler: a.getWildcard,
-			Summary:  "The domain whose DNS wildcard a host answers instant addresses under.",
-			Door:     doorRead,
-			Params:   []param{pathParam("host", "the host's id or name")},
-			Response: reflect.TypeOf(wildcardBody{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/wildcard", Handler: a.setWildcard,
-			Summary: "Set or clear the wildcard domain a host answers instant addresses under.", Door: doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(wildcardBody{}), Response: reflect.TypeOf(wildcardBody{}),
-		},
-
-		// Tunnels. A credential hangs off the organization; the tunnel itself
-		// hangs off the host it puts in front of the internet, because one
-		// host is behind NAT while the next has an address of its own.
-		{
-			Method: http.MethodGet, Pattern: "/api/tunnel-credentials", Handler: a.listTunnelCredentials,
-			Summary:  "Every tunnel credential, never its token or its private key.",
-			Door:     doorRead,
-			Response: reflect.TypeOf([]model.TunnelCredential{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/tunnel-credentials", Handler: a.createTunnelCredential,
-			Summary: "Add a tunnel provider credential. A relay's key is generated by attaching it instead.",
-			Door:    doorAct,
-			Request: reflect.TypeOf(tunnelCredentialRequest{}), Response: reflect.TypeOf(model.TunnelCredential{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/tunnel-credentials/{id}", Handler: a.deleteTunnelCredential,
-			Summary: "Remove a tunnel credential from the hub; the tunnel stays at its provider and on its host.", Door: doorAct,
-			Params: []param{pathParam("id", "the credential's id or name")},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/hosts/{host}/tunnel", Handler: a.getTunnel,
-			Summary:  "Whether a host is reached through a tunnel, which way, and the names it carries.",
-			Door:     doorRead,
-			Params:   []param{pathParam("host", "the host's id or name")},
-			Response: reflect.TypeOf(model.TunnelState{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/hosts/{host}/tunnel", Handler: a.setTunnel,
-			Summary: "Put a host with no public address behind a tunnel or a relay.", Door: doorAct,
-			Params:  []param{pathParam("host", "the host's id or name")},
-			Request: reflect.TypeOf(tunnelRequest{}), Response: reflect.TypeOf(model.TunnelState{}),
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/hosts/{host}/tunnel", Handler: a.deleteTunnel,
-			Summary: "Stop reaching a host through a tunnel, at the provider and on the host.", Door: doorAct,
-			Params: []param{pathParam("host", "the host's id or name")},
-			Status: http.StatusNoContent,
-		},
-
-		// Managed databases. A database lives inside an environment, exactly
-		// as an application does, and {db} takes an id or a name like every
-		// other resource in a path. A backup is read and acted on by its own
-		// id: it is what a backup answered with, and following it should not
-		// mean remembering which environment it came from.
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/databases",
-			Handler: a.listDatabases,
-			Summary: "An environment's managed databases.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-			},
-			Response: reflect.TypeOf([]model.Database{}),
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/databases",
-			Handler: a.createDatabase,
-			Summary: "Add a managed database (postgresql, mysql, mariadb or redis) and queue the deploy that brings it up.",
-			Door:    doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-			},
-			Request: reflect.TypeOf(databaseRequest{}), Response: reflect.TypeOf(databaseResponse{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}",
-			Handler: a.getDatabase,
-			Summary: "One database, by id or name.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-				queryParam("reveal", "boolean", "also fetch the connection url; requires the act scope", false),
-			},
-			Response: reflect.TypeOf(databaseResponse{}),
-		},
-		{
-			Method:  http.MethodDelete,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}",
-			Handler: a.deleteDatabase,
-			Summary: "Remove a database's record, its schedule and its backup history.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-			},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}/destroy",
-			Handler: a.destroyDatabase,
-			Summary: "Remove a database's container and volume from its host, then its record. This cannot be " +
-				"undone; the backup objects in the bucket stay.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-			},
-			Response: reflect.TypeOf(databaseResponse{}), Status: http.StatusAccepted,
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}/backup",
-			Handler: a.backupDatabase,
-			Summary: "Back up a database now.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-			},
-			Request: reflect.TypeOf(backupRequest{}), BodyOptional: true,
-			Response: reflect.TypeOf(model.Backup{}), Status: http.StatusAccepted,
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}/backups",
-			Handler: a.listBackups,
-			Summary: "A database's backups, newest first.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-				queryParam("limit", "integer", "how many to return, newest first; default 100", false),
-			},
-			Response: reflect.TypeOf([]model.Backup{}),
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}/schedule",
-			Handler: a.getSchedule,
-			Summary: "A database's backup schedule.", Door: doorRead,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-			},
-			Response: reflect.TypeOf(model.BackupSchedule{}),
-		},
-		{
-			Method:  http.MethodPost,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}/schedule",
-			Handler: a.setSchedule,
-			Summary: "Replace a database's backup schedule; it has one.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-			},
-			Request: reflect.TypeOf(scheduleRequest{}), Response: reflect.TypeOf(model.BackupSchedule{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method:  http.MethodDelete,
-			Pattern: "/api/projects/{project}/environments/{env}/databases/{db}/schedule",
-			Handler: a.deleteSchedule,
-			Summary: "Stop backing up a database on a schedule.", Door: doorAct,
-			Params: []param{
-				pathParam("project", "the project's id or name"),
-				pathParam("env", "the environment's id or name"),
-				pathParam("db", "the database's id or name"),
-			},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/backups/{id}/verify", Handler: a.verifyBackup,
-			Summary:  "Restore a backup into a scratch container and check it answers; the real database is untouched.",
-			Door:     doorAct,
-			Params:   []param{pathParam("id", "the backup's id")},
-			Response: reflect.TypeOf(model.Backup{}), Status: http.StatusAccepted,
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/backups/{id}/restore", Handler: a.restoreBackup,
-			Summary: "Verify a backup into a scratch container, then put it back for real.", Door: doorAct,
-			Params:   []param{pathParam("id", "the backup's id")},
-			Response: reflect.TypeOf(model.Backup{}), Status: http.StatusAccepted,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/storage-targets", Handler: a.listStorageTargets,
-			Summary: "Every storage target backups are written to, never its secret access key.", Door: doorRead,
-			Response: reflect.TypeOf([]model.StorageTarget{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/storage-targets", Handler: a.createStorageTarget,
-			Summary: "Add an S3-compatible storage target.", Door: doorAct,
-			Request: reflect.TypeOf(storageTargetRequest{}), Response: reflect.TypeOf(model.StorageTarget{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/storage-targets/{id}", Handler: a.deleteStorageTarget,
-			Summary: "Remove a storage target no backup and no schedule still names.", Door: doorAct,
-			Params: []param{pathParam("id", "the storage target's id")},
 			Status: http.StatusNoContent,
 		},
 
@@ -1517,93 +648,6 @@ func (a *api) table() []endpoint {
 				pathParam("tag", "the tag value"),
 			},
 			Status: http.StatusNoContent,
-		},
-
-		{
-			Method: http.MethodGet, Pattern: "/api/variables", Handler: a.listVariables,
-			Summary: "Variables, every secret's value redacted.", Door: doorRead,
-			Params: []param{
-				queryParam("scope", "string", "organization, project, environment or application", false),
-				queryParam("id", "string", "the scope's target id; \"\" for the organization scope", false),
-			},
-			Response: reflect.TypeOf([]model.Variable{}),
-		},
-		{
-			Method: http.MethodPut, Pattern: "/api/variables", Handler: a.setVariable,
-			Summary: "Set a variable at a scope; idempotent.", Door: doorAct,
-			Request: reflect.TypeOf(variableRequest{}), Response: reflect.TypeOf(model.Variable{}),
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/variables/{id}", Handler: a.deleteVariable,
-			Summary: "Remove a variable.", Door: doorAct,
-			Params: []param{pathParam("id", "the variable's id")},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/variables/import", Handler: a.importVariables,
-			Summary: "Bulk import variables from a .env file body.", Door: doorAct,
-			Params: []param{
-				queryParam("scope", "string", "organization, project, environment or application; required", true),
-				queryParam("id", "string", "the scope's target id; \"\" for the organization scope", false),
-				queryParam("secret", "boolean", "mark every imported variable secret; default false", false),
-				queryParam("build_time", "boolean", "mark every imported variable build-time; default false", false),
-			},
-			Request: reflect.TypeOf(""), RequestContentType: "text/plain",
-			Response: reflect.TypeOf([]model.Variable{}),
-		},
-
-		{
-			Method: http.MethodGet, Pattern: "/api/cloud/credentials", Handler: a.listCloudCredentials,
-			Summary: "Every cloud provider credential, never its token.", Door: doorRead,
-			Response: reflect.TypeOf([]model.CloudCredential{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/cloud/credentials", Handler: a.createCloudCredential,
-			Summary: "Add a cloud provider credential.", Door: doorAct,
-			Request: reflect.TypeOf(cloudCredentialRequest{}), Response: reflect.TypeOf(model.CloudCredential{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/cloud/credentials/{id}", Handler: a.deleteCloudCredential,
-			Summary: "Remove a cloud credential.", Door: doorAct,
-			Params: []param{pathParam("id", "the credential's id or name")},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method:  http.MethodGet,
-			Pattern: "/api/cloud/credentials/{id}/options", Handler: a.cloudCredentialOptions,
-			Summary: "The regions, sizes and images a credential's own provider will accept.", Door: doorRead,
-			Params:   []param{pathParam("id", "the credential's id or name")},
-			Response: reflect.TypeOf(cloudOptionsResponse{}),
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/cloud/servers", Handler: a.listCloudServers,
-			Summary: "Every server the hub has provisioned at a cloud provider.", Door: doorRead,
-			Response: reflect.TypeOf([]model.CloudServer{}),
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/cloud/servers", Handler: a.createCloudServer,
-			Summary: "Provision a server at a cloud provider, with the agent installed by cloud-init.", Door: doorAct,
-			Request: reflect.TypeOf(cloudServerRequest{}), Response: reflect.TypeOf(model.CloudServer{}),
-			Status: http.StatusCreated,
-		},
-		{
-			Method: http.MethodGet, Pattern: "/api/cloud/servers/{id}", Handler: a.getCloudServer,
-			Summary: "One cloud server, by id or name.", Door: doorRead,
-			Params:   []param{pathParam("id", "the server's id or name")},
-			Response: reflect.TypeOf(model.CloudServer{}),
-		},
-		{
-			Method: http.MethodDelete, Pattern: "/api/cloud/servers/{id}", Handler: a.deleteCloudServer,
-			Summary: "Delete a cloud server, at the provider and in the hub.", Door: doorAct,
-			Params: []param{pathParam("id", "the server's id or name")},
-			Status: http.StatusNoContent,
-		},
-		{
-			Method: http.MethodPost, Pattern: "/api/cloud/servers/{id}/reboot", Handler: a.rebootCloudServer,
-			Summary: "Ask a running server's provider for a soft reboot.", Door: doorAct,
-			Params:   []param{pathParam("id", "the server's id or name")},
-			Response: reflect.TypeOf(model.CloudServer{}), Status: http.StatusAccepted,
 		},
 
 		{

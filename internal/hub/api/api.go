@@ -14,6 +14,12 @@ import (
 	"github.com/blagojsk/machinator/internal/hub"
 )
 
+// HookPath and GitHubHookPath are where the deploy webhooks of 1.0.0 were. Nothing answers there any more.
+const (
+	HookPath       = "/api/hooks/"
+	GitHubHookPath = HookPath + "github/"
+)
+
 // api is the receiver every handler and middleware hangs off. mux does the
 // routing; everything else is what a handler needs to answer a request.
 type api struct {
