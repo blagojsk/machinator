@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 // unitLogs handles

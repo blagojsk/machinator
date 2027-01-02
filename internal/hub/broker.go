@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // maxCommandWait caps what a long-poll may ask for. The agent asks for 25

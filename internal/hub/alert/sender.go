@@ -15,7 +15,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Sender delivers one Payload to a channel of a fixed kind. There is exactly

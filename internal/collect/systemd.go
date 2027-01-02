@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Runner runs a program and returns its combined stdout and stderr. Systemd

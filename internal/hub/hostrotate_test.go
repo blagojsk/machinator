@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/api"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/api"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 func TestRotatedHostToken(t *testing.T) {

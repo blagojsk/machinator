@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // sample builds a measurement whose every field is derived from cpu, so one

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // fakeAgent stands in for the agent: it polls in a loop, answers every command

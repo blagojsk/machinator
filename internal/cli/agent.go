@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/agent"
-	"github.com/blagojsk/machinator/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/agent"
+	"github.com/blagojsk/machinator/v2/internal/collect"
 )
 
 // runAgent reports this host to a hub. It is where internal/collect and

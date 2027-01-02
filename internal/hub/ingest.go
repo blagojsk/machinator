@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // The two states the diff is about. Everything else a unit or a container can

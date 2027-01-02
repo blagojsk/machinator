@@ -11,15 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/netaccess"
-	"github.com/blagojsk/machinator/internal/hub/oauth"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/hub/web"
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/oidc/oidctest"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/hub/netaccess"
+	"github.com/blagojsk/machinator/v2/internal/hub/oauth"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/web"
+	"github.com/blagojsk/machinator/v2/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/oidc/oidctest"
 )
 
 // TestSingleSignOnEndToEnd follows a browser from a consent request with no session, through the issuer and back to

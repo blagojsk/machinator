@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Every read below takes a [model.Principal] and reaches the store through the

@@ -6,10 +6,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/oauth"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/oauth"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // MaxNextBytes is the longest return address /login keeps, in bytes. An OAuth authorize request carries a long

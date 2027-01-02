@@ -3,7 +3,7 @@ package agentaos
 import (
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // SubscriptionStatusToSPI is AgentaOS's subscription status, in this SPI's vocabulary.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hubbackup"
+	"github.com/blagojsk/machinator/v2/internal/hubbackup"
 )
 
 // sentinels maps a made-up secret to the name of the field it stands for. A

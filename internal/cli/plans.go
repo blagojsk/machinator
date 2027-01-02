@@ -10,10 +10,10 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/billing"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/billing"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // The hosted mode's management commands. They are the operator's, like every

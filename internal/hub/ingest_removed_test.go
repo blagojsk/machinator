@@ -5,8 +5,8 @@ import (
 	"maps"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // removedFixture is a fixture with one online host and the helpers the cases of a container that leaves share.

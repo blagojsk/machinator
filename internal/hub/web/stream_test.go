@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // openStream opens GET /ui/stream against srv with the given cookies. The

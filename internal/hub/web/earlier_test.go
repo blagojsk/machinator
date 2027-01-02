@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // earlier stores the rows of an earlier release, with the two projects on the fixture's host and the rest on a new

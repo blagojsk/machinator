@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // keyFile writes content to a key file of the given mode in a temporary directory and returns its path.

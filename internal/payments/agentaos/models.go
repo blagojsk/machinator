@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // Page is one page of a list endpoint: the rows, the total behind them, and whether more remain.

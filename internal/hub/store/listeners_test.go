@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 func listener(proto, address string, port, pid int) model.Listener {

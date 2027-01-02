@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // commandsResponse is what POST /api/agent/report and

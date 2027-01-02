@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 const alertOpenQuery = "SELECT EXISTS (SELECT 1 FROM alerts"

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 const (

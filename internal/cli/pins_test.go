@@ -15,7 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // Every command there is, and the ones that went with the features that acted. A command of stays.txt is never dropped,

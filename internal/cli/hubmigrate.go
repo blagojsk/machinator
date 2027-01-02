@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
 )
 
 // hubMigrateLockTimeout is how long a migration may wait for a table: the hub that still runs waits behind it.

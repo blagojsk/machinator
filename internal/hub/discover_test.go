@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 func labeledContainer(name string, labels map[string]string) model.Container {

@@ -27,7 +27,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/update"
+	"github.com/blagojsk/machinator/v2/internal/update"
 )
 
 // DefaultRepo is the repository releases are read from when the hub is not

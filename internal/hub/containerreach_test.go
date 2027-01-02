@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // containerHost is a host an earlier release deployed two projects to. Its snapshot holds the containers of the

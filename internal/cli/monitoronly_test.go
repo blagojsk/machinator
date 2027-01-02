@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // TestARemovalSaysWhatItLeaves removes what an earlier release deployed, live previews included.

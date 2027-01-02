@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/sshmode/sshtest"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/sshmode/sshtest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // TestPollerStreamsUnitLogs covers the streaming primitive over SSH: the same

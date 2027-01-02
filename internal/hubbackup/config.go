@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // The sixteen settings, by the environment variable that carries each.

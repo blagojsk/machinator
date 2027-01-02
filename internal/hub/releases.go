@@ -3,7 +3,7 @@ package hub
 import (
 	"context"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Releases lists the versions this hub knows about, newest first, with the

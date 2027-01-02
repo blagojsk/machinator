@@ -371,13 +371,13 @@ again if it fails that way. It goes on from the migration that failed. When the 
 "applied" line is printed and the error names the migration: the table `schema_migrations` says whether it was applied,
 and another run applies it only if it was not.
 
-### Upgrading to 2.0.0
+### Upgrading to 2.0
 
-1.0.0 refused every act. 2.0.0 removes the features behind the refusals. Coming from a release before 1.0.0, do what
-the next section asks for first; 2.0.0 may then be installed directly.
+1.0.0 refused every act. 2.0 removes the features behind the refusals. Coming from a release before 1.0.0, do what
+the next section asks for first; 2.0.1 may then be installed directly. 2.0.0 was never published.
 
 **Before upgrading**, while the older release still has the commands, remove the cloud and tunnel credentials, git
-sources, registries, storage targets and variables you have, or revoke them at the provider. 2.0.0 has no command for
+sources, registries, storage targets and variables you have, or revoke them at the provider. 2.0 has no command for
 it, and a later release will. What you leave stays in the database, encrypted, and the hub still needs its secrets key.
 
 **What is gone**, from the dashboard, the API, MCP and the command line:
@@ -409,7 +409,7 @@ root (`/var/lib/machinator/apps`) and backup root (`/var/lib/machinator/backups`
 `/usr/local/bin/pack`, which an earlier `--with-pack` installed and is yours to remove. Look in the backup root on each
 host that backed up a database: a backup that was killed may have left an `env-*` directory, which holds a database
 password, or a `run-*` directory, which holds a dump. 1.0.0's agent deleted an `env-*` directory when it started and
-2.0.0's does not, so delete them by hand. `/var/lib/machinator/apps/tunnel` may hold an `env-*` directory too, with a
+2.0's does not, so delete them by hand. `/var/lib/machinator/apps/tunnel` may hold an `env-*` directory too, with a
 tunnel's connector token.
 
 ### Upgrading from a release that could act
@@ -426,7 +426,7 @@ backups, tasks, runbooks and terminals, and created servers. From 1.0.0 on, none
    page, and leaves the container as it is.
 4. Delete the cloud servers and detach the tunnels you no longer want, and wait until no server is `creating` or
    `deleting`: one that still is will be marked failed, and may go on existing, and costing, at its provider. Then
-   remove the cloud and tunnel credentials. 1.0.0 can still take them off the hub afterwards; 2.0.0 cannot.
+   remove the cloud and tunnel credentials. 1.0.0 can still take them off the hub afterwards; 2.0 cannot.
 5. Update the agents first, while the older hub can still do it, with `machinator fleet update --version <v> --hub
    <url> --token <token>`. Then update the hub. An agent left behind is asked for nothing but logs by the new hub, and
    would still obey another.

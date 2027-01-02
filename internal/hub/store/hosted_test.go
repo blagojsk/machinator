@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Hosted mode's own rows: the plans a hosted hub sells, the sign-up that

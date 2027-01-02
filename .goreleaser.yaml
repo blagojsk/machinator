@@ -52,6 +52,11 @@ archives:
 checksum:
   name_template: "machinator_{{ .Version }}_checksums.txt"
 
+# v2.0.0 was tagged and never released, so the notes of v2.0.1 start at v1.0.0.
+git:
+  ignore_tags:
+    - v2.0.0
+
 changelog:
   sort: asc
   groups:

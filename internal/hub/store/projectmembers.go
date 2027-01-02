@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 const projectMemberColumns = `pm.project_id, p.name, pm.user_id, u.email, pm.role, pm.created_at`

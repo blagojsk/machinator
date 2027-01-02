@@ -4,7 +4,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // restartTracker holds, in memory, the last restart count of each unit and container that a report the hub

@@ -10,9 +10,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/alert"
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/alert"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // sqlCounter counts the statements a client executed against PostgreSQL, by a fragment of their text. It sits

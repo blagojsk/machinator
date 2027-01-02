@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
 )
 
 // TestPasswordCost pins the split the test suite rests on: production hashes at

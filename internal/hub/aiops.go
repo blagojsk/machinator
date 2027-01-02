@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Bounds on the reads below. anomalyBaselineWindow and minBaselinePoints are

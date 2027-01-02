@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Docker talks to the Docker Engine API with net/http over whatever

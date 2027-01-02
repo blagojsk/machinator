@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 const (

@@ -1,6 +1,6 @@
 package mcpserver
 
-import "github.com/blagojsk/machinator/internal/model"
+import "github.com/blagojsk/machinator/v2/internal/model"
 
 // toolScopes is the scope each tool declares, by tool name: the one place the
 // package says which of its tools are reads and which are acts. The inventory

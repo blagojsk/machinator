@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 func TestRoutes(t *testing.T) {

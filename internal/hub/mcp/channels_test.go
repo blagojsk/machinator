@@ -5,11 +5,11 @@ import (
 	"errors"
 	"testing"
 
-	mcpserver "github.com/blagojsk/machinator/internal/hub/mcp"
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
-	"github.com/blagojsk/machinator/internal/model"
+	mcpserver "github.com/blagojsk/machinator/v2/internal/hub/mcp"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/model"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 // fakeTester is the hub.ChannelTester a test drives directly, without a

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // reachRules classify every route of the table by what project access means for it. A route that matches no rule

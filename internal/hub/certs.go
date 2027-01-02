@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // certKey names one watched certificate: a name on a host of one organization.

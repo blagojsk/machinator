@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // grantRequest is the body POST /api/projects/{project}/members decodes into.

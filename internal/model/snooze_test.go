@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 var snoozeBase = time.Date(2026, 1, 2, 15, 4, 0, 0, time.UTC)

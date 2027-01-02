@@ -15,7 +15,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/blagojsk/machinator/internal/cli"
+	"github.com/blagojsk/machinator/v2/internal/cli"
 )
 
 func main() {

@@ -10,8 +10,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/blagojsk/machinator/internal/agent"
-	"github.com/blagojsk/machinator/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/agent"
+	"github.com/blagojsk/machinator/v2/internal/collect"
 )
 
 // remote is one SSH connection seen as the three collectors internal/agent

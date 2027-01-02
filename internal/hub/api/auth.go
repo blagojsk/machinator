@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // contextKey keeps this package's context values out of collision with

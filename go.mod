@@ -1,4 +1,4 @@
-module github.com/blagojsk/machinator
+module github.com/blagojsk/machinator/v2
 
 go 1.27
 

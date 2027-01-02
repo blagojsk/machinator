@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/oauth"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/oauth"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 func (f *fixture) consent(t *testing.T, client model.OAuthClient, session *http.Cookie) hub.OAuthTokens {

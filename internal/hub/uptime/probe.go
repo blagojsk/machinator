@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // maxProbeBody is how much of a response body Probe reads before discarding

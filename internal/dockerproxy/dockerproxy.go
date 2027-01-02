@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/collect"
 )
 
 // ErrNoSocket is what Listener answers when systemd passed anything but one Unix stream socket to this process.

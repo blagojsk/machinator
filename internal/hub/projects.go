@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // Projects, environments, applications and tags. Every read takes a

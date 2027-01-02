@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
 )
 
 // secretsKeyLen is the length of every key the hub is given, once decoded.

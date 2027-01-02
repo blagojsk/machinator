@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/update"
+	"github.com/blagojsk/machinator/v2/internal/update"
 )
 
 func discardLogger() *slog.Logger {

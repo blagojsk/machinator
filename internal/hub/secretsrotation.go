@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/blagojsk/machinator/internal/hub/store"
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // startSecretsRotation runs one pass of the secrets rotation on a goroutine of its own, unless one is in flight:

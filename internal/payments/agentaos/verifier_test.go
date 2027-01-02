@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // The signature scheme, pinned by vectors this test computes for itself.

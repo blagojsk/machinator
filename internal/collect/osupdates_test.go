@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // aptRunner answers apt-check with whatever out and err hold now, and counts the calls.

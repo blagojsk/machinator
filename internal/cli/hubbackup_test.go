@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hubbackup"
+	"github.com/blagojsk/machinator/v2/internal/hubbackup"
 )
 
 // hubBackupStore is an object store that answers every listing with the objects it holds and records each request.

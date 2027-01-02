@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/blagojsk/machinator/internal/hub"
-	"github.com/blagojsk/machinator/internal/hub/store"
+	"github.com/blagojsk/machinator/v2/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub/store"
 )
 
 // The dashboard's hosted-mode pages: the sign-up a visitor arrives at with no

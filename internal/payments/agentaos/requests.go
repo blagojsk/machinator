@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/payments"
+	"github.com/blagojsk/machinator/v2/internal/payments"
 )
 
 // ErrInvalidRequest is the class of every refusal a request's Validate states before a byte is sent.

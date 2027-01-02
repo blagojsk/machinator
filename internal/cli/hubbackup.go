@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/backup"
-	"github.com/blagojsk/machinator/internal/collect"
-	"github.com/blagojsk/machinator/internal/hubbackup"
+	"github.com/blagojsk/machinator/v2/internal/backup"
+	"github.com/blagojsk/machinator/v2/internal/collect"
+	"github.com/blagojsk/machinator/v2/internal/hubbackup"
 )
 
 // hubBackupRunner starts PostgreSQL's own tools for the three hub backup commands; a test replaces it.

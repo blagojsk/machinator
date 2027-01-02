@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/model"
+	"github.com/blagojsk/machinator/v2/internal/model"
 )
 
 // A recipient the server refuses is told with its code and nothing the server wrote beside it.

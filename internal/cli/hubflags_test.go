@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/blagojsk/machinator/internal/hub/store/storetest"
+	"github.com/blagojsk/machinator/v2/internal/hub/store/storetest"
 )
 
 // hubFlags is every flag of the hub command with the variables its help names. A unit or an environment file written

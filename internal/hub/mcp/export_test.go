@@ -3,7 +3,7 @@ package mcpserver
 import (
 	"context"
 
-	"github.com/blagojsk/machinator/internal/hub"
+	"github.com/blagojsk/machinator/v2/internal/hub"
 )
 
 // ToolScopes is toolScopes, for the tests in package mcpserver_test.
