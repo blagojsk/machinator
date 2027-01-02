@@ -17,9 +17,7 @@
 <a href="/alerts" class="{{if eq .Nav "alerts"}}active{{end}}">Alerts</a>
 <a href="/events" class="{{if eq .Nav "events"}}active{{end}}">Events</a>
 <a href="/checks" class="{{if eq .Nav "checks"}}active{{end}}">Checks</a>
-<a href="/runbooks" class="{{if eq .Nav "runbooks"}}active{{end}}">Runbooks{{if gt .PendingRuns 0}} <span class="badge warn">{{.PendingRuns}}</span>{{end}}</a>
 <a href="/status-pages" class="{{if eq .Nav "status-pages"}}active{{end}}">Status pages</a>
-<a href="/cloud" class="{{if eq .Nav "cloud"}}active{{end}}">Cloud</a>
 {{if .Viewer.User.IsAdmin}}<a href="/admin" class="{{if eq .Nav "admin"}}active{{end}}">Admin</a>{{end}}
 {{if and hosted .Viewer.CanBill}}<a href="/settings/billing" class="{{if eq .Nav "billing"}}active{{end}}">Billing</a>{{end}}
 <span class="nav-right">
