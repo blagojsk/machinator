@@ -16,10 +16,8 @@ fail() {
 # tools links the programs the script under test needs, and nothing else, into a directory used as the whole PATH.
 tools="$work/tools"
 mkdir -p "$tools"
-for t in sh mktemp rm grep sed head awk cat cp cut ls dirname basename tr uname mkdir chmod date; do
-	p=$(command -v "$t") || fail "the host has no $t"
-	ln -s "$p" "$tools/$t"
-done
+. "$here/link_tools.sh"
+link_tools "$tools" sh mktemp rm grep sed head awk cat cp cut ls dirname basename tr uname mkdir chmod date
 
 with_curl="$work/with-curl"
 mkdir -p "$with_curl" "$work/tmp"

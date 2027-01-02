@@ -16,10 +16,8 @@ fail() {
 tools="$work/tools"
 stubs="$work/stubs"
 mkdir -p "$tools" "$stubs"
-for t in sh sed grep awk cat tr rm chmod ls; do
-	p=$(command -v "$t") || fail "the host has no $t"
-	ln -s "$p" "$tools/$t"
-done
+. "$here/link_tools.sh"
+link_tools "$tools" sh sed grep awk cat tr rm chmod ls
 
 calls="$work/calls"
 : >"$calls"
