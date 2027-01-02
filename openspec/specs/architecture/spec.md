@@ -134,7 +134,7 @@ The system's libraries SHALL be exactly those recorded in this table, at these v
 | PostgreSQL (server) | 19 | every environment | consumed — the store |
 | `github.com/jackc/pgx/v5` | 5.10.0 | proxy.golang.org | consumed — `internal/hub/store` |
 | `github.com/modelcontextprotocol/go-sdk` | 1.7.0 | proxy.golang.org | consumed — `internal/hub/mcp` |
-| `golang.org/x/crypto` | 0.56.0 | proxy.golang.org | consumed — `internal/hub/sshmode`, client and test server |
+| `golang.org/x/crypto` | 0.59.0 | proxy.golang.org | consumed — `internal/hub/sshmode`, client and test server |
 | HTMX | 2.0.10, vendored | jsDelivr, hash in `VENDOR.md` | consumed — the dashboard |
 | uPlot | 1.6.32, vendored | jsDelivr, hash in `VENDOR.md` | consumed — the dashboard |
 
