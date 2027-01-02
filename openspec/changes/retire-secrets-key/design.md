@@ -16,9 +16,9 @@ setting that starts a hub despite sealed values, which would leave them in every
 
 The command takes the rotation's lock without waiting, and refuses when it is held. In one transaction that reaches
 every organization, it locks the users, refuses if one has a second factor on, empties the nine columns, clears second
-factors that were never confirmed, and deletes the recovery codes and every row of `secrets_keys`. It writes one
-`action` event for each organization. Before the commit it compares the rows changed with the rows counted, and counts
-again: anything but zero rolls it all back.
+factors that were never confirmed, and deletes the recovery codes and every row of `secrets_keys`. It writes an
+`action` event in every organization whenever it changed anything, also where only data keys went. Before the commit
+it compares the rows changed with the rows counted, and counts again: anything but zero rolls it all back.
 
 Row-level security could make both counts zero by hiding the rows. So every table of the inventory is tested to have a
 policy that lets the hub's own pass through, and the command is tested under a role that the policies bind.
@@ -27,15 +27,25 @@ An unconfirmed second factor is cleared and not refused: it protects nobody, and
 
 ## A hub that still runs
 
-The command cannot see one. In wrapped mode the hub rereads `secrets_keys` every minute; when it finds no row it drops
-its keys, and an enrolment answers that the hub has no key. In direct mode a second factor enrolled in between is sealed
-under a key that is going away: the next start without a key refuses and says so, and `user reset-two-factor` repairs
-it. The README has the hub stopped first. A lock that every hub holds for its lifetime would show it, at the price of a
-connection for each, and not for an older release.
+The command cannot see one, and the hub holds its keys in memory. In wrapped mode, confirming a second factor
+therefore also asks, in the statement that turns it on, for an active data key in the database. What was begun before
+is cleared, so nothing can be confirmed under a key that is gone. In direct mode a second factor confirmed in between
+is sealed under a key that is going away: the next start without a key refuses and says so, and `user
+reset-two-factor` repairs it. The README has the hub stopped first. A lock that every hub holds for its lifetime would
+show it, at the price of a connection for each, and not for an older release.
 
 ## The order on a host
 
-Back up; stop the hub; `secrets retire`, then with `--discard`; take the key's settings out of the hub's configuration,
-and the key file out of `MACHINATOR_HUB_BACKUP_FILES`, or every backup fails once it is gone; start the hub; remove the
-key file last. A key file that stays configured is adopted again at the next start. A copy of the key is kept for as
-long as a backup made under it.
+Back up; stop the hub; `secrets retire`, then with `--discard`; change the configuration; start the hub. The settings to
+take out are the five that the command names: three hold or name a key, and the hub refuses to start without one while
+`MACHINATOR_HUB_SECRETS_ROTATE_EVERY` or `MACHINATOR_HUB_REQUIRE_TWO_FACTOR` is on. A key file that stays configured is
+adopted again at the next start.
+
+The rest depends on where the key is:
+
+- In a file of its own: take it out of `MACHINATOR_HUB_BACKUP_FILES`, or every backup fails once it is gone, and remove
+  the file last.
+- In the `.env` of a Compose install: empty the line or delete it, and change nothing else. The file holds the database
+  passwords, so it stays, and stays in the backup.
+
+A copy of the key is kept for as long as a backup made under it.
