@@ -292,7 +292,8 @@ run_script --with-pack --user root
 $work/pack is an earlier install's; remove it by hand" ] || fail "an earlier install's pack: $(cat "$work/err")"
 [ -e "$work/pack" ] || fail "an earlier install's pack was removed"
 run_script --user root
-! grep -q -e "$work/pack" -e "--with-pack is" "$work/err" || fail "pack was named without --with-pack: $(cat "$work/err")"
+! grep -q -e "$work/pack" -e "--with-pack is" "$work/err" ||
+	fail "pack was named without --with-pack: $(cat "$work/err")"
 rm "$work/pack"
 script="$here/install.sh"
 
