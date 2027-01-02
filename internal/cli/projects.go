@@ -143,7 +143,7 @@ func printAppUsage(w io.Writer) {
 	fmt.Fprintf(w, "  %s app deploy APP --project P --env E [--ref REF]\n", Program)
 	fmt.Fprintf(w, "  %s app rollback APP --project P --env E [--to DEPLOYMENT]\n", Program)
 	fmt.Fprintf(w, "  %s app deployments APP --project P --env E [--limit N]\n", Program)
-	fmt.Fprintf(w, "  %s app hook APP --project P --env E    prints the webhook secret once\n", Program)
+	fmt.Fprintf(w, "  %s app hook APP --project P --env E\n", Program)
 	fmt.Fprintf(w, "  %s app domain add|list|remove ...   domains, over a running hub\n", Program)
 	fmt.Fprintf(w, "  %s app settings <show|set> APP --project P --env E ...\n", Program)
 	fmt.Fprintf(w, "  %s app task <add|list|remove|run> ...\n", Program)

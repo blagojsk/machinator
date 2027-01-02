@@ -59,18 +59,6 @@ func oneApplication(t *testing.T, org *store.OrgStore) model.Application {
 	return apps[0]
 }
 
-// hookSecretOf pulls the one-time secret out of what `app hook` printed.
-func hookSecretOf(t *testing.T, stdout string) string {
-	t.Helper()
-	for _, line := range strings.Split(stdout, "\n") {
-		if rest, ok := strings.CutPrefix(line, "secret: "); ok {
-			return rest
-		}
-	}
-	t.Fatalf("no secret line in output:\n%s", stdout)
-	return ""
-}
-
 // TestAppDeploymentsCommand covers `app deployments`: two deploys of the
 // same application list newest number first.
 func TestAppDeploymentsCommand(t *testing.T) {
@@ -102,57 +90,6 @@ func TestAppDeploymentsCommand(t *testing.T) {
 	}
 }
 
-// TestAppHookCommand covers `app hook`: the path and secret it prints, that
-// it says the secret is shown only once, and that calling it again rotates
-// to a different secret.
-func TestAppHookCommand(t *testing.T) {
-	dsn := storetest.DSN(t)
-	key := randomKey(t)
-	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-	_, org := openOrgStore(t, dsn, "default")
-	app := oneApplication(t, org)
-
-	code, stdout, stderr := runCLI(t, "app", "hook", "storefront",
-		"--project", "shop", "--env", "production", "--secrets-key", key, "--database-url", dsn)
-	if code != exitOK {
-		t.Fatalf("app hook: exit %d, stderr: %s", code, stderr)
-	}
-	if !strings.Contains(stdout, "/api/hooks/"+app.ID) {
-		t.Errorf("app hook did not print the path:\n%s", stdout)
-	}
-	if !strings.Contains(stdout, "this is the only time it is shown") {
-		t.Errorf("app hook did not say the secret is shown once:\n%s", stdout)
-	}
-	first := hookSecretOf(t, stdout)
-
-	code, stdout, stderr = runCLI(t, "app", "hook", "storefront",
-		"--project", "shop", "--env", "production", "--secrets-key", key, "--database-url", dsn)
-	if code != exitOK {
-		t.Fatalf("app hook (again): exit %d, stderr: %s", code, stderr)
-	}
-	second := hookSecretOf(t, stdout)
-	if first == second {
-		t.Error("app hook printed the same secret twice")
-	}
-}
-
-// TestAppHookWithoutSecretsKey covers the usage error every variable
-// command shares: no --secrets-key and no MACHINATOR_SECRETS_KEY either.
-func TestAppHookWithoutSecretsKey(t *testing.T) {
-	dsn := storetest.DSN(t)
-	setupAppWithHost(t, dsn, "shop", "storefront", "web-1")
-	t.Setenv("MACHINATOR_SECRETS_KEY", "")
-
-	code, _, stderr := runCLI(t, "app", "hook", "storefront",
-		"--project", "shop", "--env", "production", "--database-url", dsn)
-	if code != exitUsage {
-		t.Fatalf("app hook without a secrets key: exit %d, want %d; stderr: %s", code, exitUsage, stderr)
-	}
-	if !strings.Contains(stderr, "--secrets-key") {
-		t.Errorf("stderr does not name --secrets-key:\n%s", stderr)
-	}
-}
-
 // TestDeployCommandsRequireProjectAndEnv covers all four deploy subcommands
 // missing --project or --env, one flag at a time.
 func TestDeployCommandsRequireProjectAndEnv(t *testing.T) {
@@ -162,8 +99,6 @@ func TestDeployCommandsRequireProjectAndEnv(t *testing.T) {
 	}{
 		{"deployments without project", []string{"app", "deployments", "x", "--env", "production"}},
 		{"deployments without env", []string{"app", "deployments", "x", "--project", "shop"}},
-		{"hook without project", []string{"app", "hook", "x", "--env", "production"}},
-		{"hook without env", []string{"app", "hook", "x", "--project", "shop"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

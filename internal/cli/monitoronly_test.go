@@ -44,6 +44,7 @@ func TestTheCommandsThatActByThemselvesRefuse(t *testing.T) {
 		{"app rollback", [][]string{{"app", "rollback", a.App.ID}, place, db}},
 		{"app task add", [][]string{{"app", "task", "add"}, place, db, {"--app", a.App.ID, "--schedule", "every 1h", "nightly",
 			"--", "true"}}},
+		{"app hook", [][]string{{"app", "hook", a.App.ID, "--secrets-key", key}, place, db}},
 		{"runbook add", [][]string{{"runbook", "add", "--file", "/nowhere/runbook.json"}, db}},
 		{"runbook run", [][]string{{"runbook", "run", a.Runbook.ID}, db}},
 		{"runbook approve", [][]string{{"runbook", "approve", a.Run.ID}, db}},
