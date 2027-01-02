@@ -35,8 +35,7 @@ func (d *Docker) RequireReadOnlyProxy(socket string, logger *slog.Logger) *Docke
 	return d
 }
 
-// send is the one way a request reaches client, so that no method can pass the gate by. A terminal's exec, which
-// dials instead, asks confirmProxy itself.
+// send is the one way a request reaches client, so that no method can pass the gate by.
 func (d *Docker) send(req *http.Request) (*http.Response, error) {
 	if d.gate != nil {
 		if req.URL.Path == "/_ping" {

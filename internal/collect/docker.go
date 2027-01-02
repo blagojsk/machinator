@@ -11,9 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/url"
-	"os"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,18 +25,8 @@ import (
 type Docker struct {
 	client *http.Client
 	base   string // e.g. "http://docker"; empty means no socket is configured
-	// dial is the same seam client reaches the daemon through, kept for the
-	// one call that cannot go through net/http's client at all: an exec with
-	// a TTY, whose connection stops being a request and becomes the terminal
-	// itself. nil means no socket, exactly as an empty base does.
-	dial Dial
-	// mountinfoPath is the file naming the container this process runs in, /proc/self/mountinfo; Stop refuses that
-	// container. Empty means no check.
-	mountinfoPath string
 	// gate is set when the socket must be the read-only proxy; nil lets every request through.
 	gate *proxyGate
-	// stackDeadline overrides the stack verbs' 20 seconds; tests shorten it.
-	stackDeadline time.Duration
 
 	// mu guards cpuReadings, Stats' own previous-reading bookkeeping. Nothing
 	// else about Docker is mutable after NewDocker builds it.
@@ -73,7 +60,6 @@ func NewDocker(dial Dial) *Docker {
 		return &Docker{}
 	}
 	return &Docker{
-		dial: dial,
 		client: &http.Client{
 			Transport: &http.Transport{
 				// net/http hands its dialer the network and address it
@@ -98,18 +84,7 @@ func NewDocker(dial Dial) *Docker {
 // t.TempDir() routinely runs longer than that, so a real socket is not an
 // option here.
 func newDockerWith(client *http.Client, base string) *Docker {
-	d := &Docker{client: client, base: base}
-	// The same address client sends to, dialled directly, so a test exercises
-	// the hijacked exec stream against the same httptest server rather than
-	// skipping the one call that cannot use client at all.
-	if u, err := url.Parse(base); err == nil && u.Host != "" {
-		address := u.Host
-		d.dial = func(ctx context.Context) (net.Conn, error) {
-			var dialer net.Dialer
-			return dialer.DialContext(ctx, "tcp", address)
-		}
-	}
-	return d
+	return &Docker{client: client, base: base}
 }
 
 // Available reports whether GET /_ping answers 200.
@@ -136,7 +111,8 @@ type dockerContainer struct {
 	Status  string            `json:"Status"`
 	Created int64             `json:"Created"` // unix seconds
 	Labels  map[string]string `json:"Labels"`
-	// HostConfig is read for NetworkMode alone, which says whose network namespace the container joined.
+	// HostConfig is not read here: docker-proxy answers with this type, and an agent of an earlier release reads
+	// NetworkMode through it.
 	HostConfig struct {
 		NetworkMode string `json:"NetworkMode"`
 	} `json:"HostConfig"`
@@ -368,417 +344,6 @@ func (d *Docker) cpuPercent(id string, totalUsage, systemUsage, onlineCPUs uint6
 	return float64(deltaTotal) / float64(deltaSystem) * float64(onlineCPUs) * 100
 }
 
-// Restart calls POST /containers/{nameOrID}/restart?t=10; output is
-// "restarted <nameOrID>" on 204.
-func (d *Docker) Restart(ctx context.Context, nameOrID string) (string, error) {
-	if !model.ValidName(nameOrID) {
-		return "", fmt.Errorf("restart %q: %w", nameOrID, model.ErrInvalidName)
-	}
-	resp, err := d.do(ctx, http.MethodPost, "/containers/"+nameOrID+"/restart?t=10", nil)
-	if err != nil {
-		return "", fmt.Errorf("restart %s: %w", nameOrID, err)
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if err := statusError(nameOrID, resp.StatusCode, body); err != nil {
-		return "", fmt.Errorf("restart %s: %w", nameOrID, err)
-	}
-	return "restarted " + nameOrID, nil
-}
-
-// ErrOwnContainer is what Stop answers for the container the agent runs in: it would end the agent before it
-// answered.
-var ErrOwnContainer = errors.New("refused: the agent's own container")
-
-// ownContainerMount matches the mount line of /etc/hostname or /etc/hosts that Docker bind-mounts from the
-// container's own directory; the root field is relative to the mounted filesystem, which may be the data-root's own
-// volume.
-var ownContainerMount = regexp.MustCompile(`/containers/([0-9a-f]{64})/(?:hostname|hosts)$`)
-
-// RefuseOwnContainer makes Stop refuse the container the mountinfo file at path says this process runs in, and
-// every container that shares that container's network, and returns d. Under network_mode container:X the mounts of
-// /etc/hostname and /etc/hosts are X's, not the agent's own, so the agent could be X or any container joined to X:
-// the stack verbs refuse the compose projects of all of them too. An empty path, the default, checks nothing.
-func (d *Docker) RefuseOwnContainer(path string) *Docker {
-	d.mountinfoPath = path
-	return d
-}
-
-// Start calls POST /containers/{nameOrID}/start; output is "started <nameOrID>" on 204 and
-// "<nameOrID> is already running" on 304.
-func (d *Docker) Start(ctx context.Context, nameOrID string) (string, error) {
-	return d.lifecycle(ctx, "start", "/start", "started ", " is already running", nameOrID)
-}
-
-// Stop calls POST /containers/{nameOrID}/stop?t=10; output is "stopped <nameOrID>" on 204 and
-// "<nameOrID> is already stopped" on 304. It refuses the container the agent may run in, as ownIDs defines it, with
-// ErrOwnContainer.
-func (d *Docker) Stop(ctx context.Context, nameOrID string) (string, error) {
-	if !model.ValidName(nameOrID) {
-		return "", fmt.Errorf("stop %q: %w", nameOrID, model.ErrInvalidName)
-	}
-	own, err := d.isOwnContainer(ctx, nameOrID)
-	if err != nil {
-		return "", fmt.Errorf("stop %s: %w", nameOrID, err)
-	}
-	if own {
-		return "", ErrOwnContainer
-	}
-	return d.lifecycle(ctx, "stop", "/stop?t=10", "stopped ", " is already stopped", nameOrID)
-}
-
-func (d *Docker) lifecycle(ctx context.Context, verb, suffix, did, settled, nameOrID string) (string, error) {
-	if !model.ValidName(nameOrID) {
-		return "", fmt.Errorf("%s %q: %w", verb, nameOrID, model.ErrInvalidName)
-	}
-	notModified, err := d.post(ctx, suffix, nameOrID, nameOrID)
-	if err != nil {
-		return "", fmt.Errorf("%s %s: %w", verb, nameOrID, err)
-	}
-	if notModified {
-		return nameOrID + settled, nil
-	}
-	return did + nameOrID, nil
-}
-
-// post sends one container request, POST /containers/{ref}{suffix}, and reports whether Docker answered 304. label
-// is what a failure names.
-func (d *Docker) post(ctx context.Context, suffix, ref, label string) (notModified bool, err error) {
-	resp, err := d.do(ctx, http.MethodPost, "/containers/"+ref+suffix, nil)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusNotModified {
-		return true, nil
-	}
-	return false, statusError(label, resp.StatusCode, body)
-}
-
-// ownID is the full id of the container the mountinfo file names, or empty when no path is set, the file cannot be
-// read or it names none.
-func (d *Docker) ownID() string {
-	if d.mountinfoPath == "" {
-		return ""
-	}
-	data, err := os.ReadFile(d.mountinfoPath)
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 5 || (fields[4] != "/etc/hostname" && fields[4] != "/etc/hosts") {
-			continue
-		}
-		if m := ownContainerMount.FindStringSubmatch(fields[3]); m != nil {
-			return m[1]
-		}
-	}
-	return ""
-}
-
-// isOwnContainer resolves nameOrID to a full id with Docker's inspect call, and only when the mountinfo file names
-// a container of its own, then asks whether that id is one of ownIDs. A name Docker does not know is not the
-// agent's.
-func (d *Docker) isOwnContainer(ctx context.Context, nameOrID string) (bool, error) {
-	if d.ownID() == "" {
-		return false, nil
-	}
-	resp, err := d.do(ctx, http.MethodGet, "/containers/"+nameOrID+"/json", nil)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode == http.StatusNotFound {
-		return false, nil
-	}
-	if err := statusError(nameOrID, resp.StatusCode, body); err != nil {
-		return false, err
-	}
-	var inspected struct {
-		ID string `json:"Id"`
-	}
-	if err := json.Unmarshal(body, &inspected); err != nil {
-		return false, fmt.Errorf("parse inspect: %w", err)
-	}
-	all, err := d.listAll(ctx)
-	if err != nil {
-		return false, err
-	}
-	_, own := d.ownIDs(all)[inspected.ID]
-	return own, nil
-}
-
-// listAll is GET /containers/json?all=1, parsed.
-func (d *Docker) listAll(ctx context.Context) ([]dockerContainer, error) {
-	body, err := d.getBody(ctx, "/containers/json?all=1", "")
-	if err != nil {
-		return nil, err
-	}
-	var raw []dockerContainer
-	if err := json.Unmarshal(body, &raw); err != nil {
-		return nil, fmt.Errorf("parse response: %w", err)
-	}
-	return raw, nil
-}
-
-// ownIDs is the one place that says which containers the agent may be: the container the mountinfo file names and
-// every container whose HostConfig.NetworkMode is container:<that container's id, an id prefix, or its name>. Under
-// network_mode container:X the agent's /etc/hostname and /etc/hosts are X's, so the agent is X or one of the
-// containers joined to it, and nothing here can tell which. The set is empty when no container is named. Stop and
-// the stack verbs both refuse on it.
-func (d *Docker) ownIDs(all []dockerContainer) map[string]struct{} {
-	own := d.ownID()
-	if own == "" {
-		return nil
-	}
-	ids := map[string]struct{}{own: {}}
-	names := map[string]bool{}
-	for _, c := range all {
-		if c.ID != own {
-			continue
-		}
-		for _, n := range c.Names {
-			names[strings.TrimPrefix(n, "/")] = true
-		}
-	}
-	for _, c := range all {
-		ref, ok := strings.CutPrefix(c.HostConfig.NetworkMode, "container:")
-		if !ok || ref == "" {
-			continue
-		}
-		if ref == own || names[ref] || (len(ref) >= 12 && strings.HasPrefix(own, ref)) {
-			ids[c.ID] = struct{}{}
-		}
-	}
-	return ids
-}
-
-// ErrOwnStack is what StopStack and RestartStack answer for a compose project one of whose containers may be the
-// agent's own, as ownIDs defines it: stopping part of it would end the agent before it answered.
-var ErrOwnStack = errors.New("refused: the agent's own stack")
-
-const (
-	composeProjectLabel = "com.docker.compose.project"
-	// stackConcurrency is how many containers of a stack are acted on at once, and stackDeadline how long the
-	// whole stack has: under the agent's 25-second command bound, so the result is posted before it cuts in.
-	stackConcurrency = 4
-	stackDeadline    = 20 * time.Second
-)
-
-// stackVerb is one of the three actions a stack takes: the request every container of it is sent, and the words
-// its output lines use.
-type stackVerb struct {
-	name    string // "start", "stop" or "restart"
-	suffix  string
-	did     string
-	settled string // what Docker's 304 means; empty when it cannot answer one
-	own     bool   // refuse a project the agent's own container belongs to
-}
-
-var (
-	startStack   = stackVerb{"start", "/start", "started ", " is already running", false}
-	stopStack    = stackVerb{"stop", "/stop?t=10", "stopped ", " is already stopped", true}
-	restartStack = stackVerb{"restart", "/restart?t=10", "restarted ", "", true}
-)
-
-// StartStack starts every container of the compose project; see stackAct for the output.
-func (d *Docker) StartStack(ctx context.Context, project string) (string, error) {
-	return d.stackAct(ctx, startStack, project)
-}
-
-// StopStack stops every container of the compose project and removes none. It refuses the project the agent's own
-// container belongs to with ErrOwnStack, before anything is stopped.
-func (d *Docker) StopStack(ctx context.Context, project string) (string, error) {
-	return d.stackAct(ctx, stopStack, project)
-}
-
-// RestartStack restarts every container of the compose project, and refuses the agent's own project as StopStack
-// does.
-func (d *Docker) RestartStack(ctx context.Context, project string) (string, error) {
-	return d.stackAct(ctx, restartStack, project)
-}
-
-// stackAct selects the project's containers in Go, from GET /containers/json?all=1 and the labels as Docker
-// answered them, never through a filters value, and sends each the verb's request, stackConcurrency at a time under
-// stackDeadline. The output is one line per container, sorted by name; the error is non-nil when any line is not a
-// success.
-func (d *Docker) stackAct(ctx context.Context, verb stackVerb, project string) (string, error) {
-	if !model.ValidName(project) {
-		return "", fmt.Errorf("%s stack %q: %w", verb.name, project, model.ErrInvalidName)
-	}
-	raw, err := d.listAll(ctx)
-	if err != nil {
-		return "", fmt.Errorf("%s stack %s: %w", verb.name, project, err)
-	}
-	type member struct{ id, name string }
-	var members []member
-	for _, c := range raw {
-		if c.Labels[composeProjectLabel] != project {
-			continue
-		}
-		name := ""
-		if len(c.Names) > 0 {
-			name = strings.TrimPrefix(c.Names[0], "/")
-		}
-		if name == "" {
-			name = c.ID[:min(len(c.ID), 12)]
-		}
-		members = append(members, member{id: c.ID, name: name})
-	}
-	if len(members) == 0 {
-		return "", fmt.Errorf("no containers in stack %s", project)
-	}
-	if verb.own {
-		own := d.ownIDs(raw)
-		for _, m := range members {
-			if _, ok := own[m.id]; ok {
-				return "", ErrOwnStack
-			}
-		}
-	}
-	sort.Slice(members, func(i, j int) bool { return members[i].name < members[j].name })
-
-	deadline := d.stackDeadline
-	if deadline == 0 {
-		deadline = stackDeadline
-	}
-	dctx, cancel := context.WithTimeout(ctx, deadline)
-	defer cancel()
-
-	lines := make([]string, len(members))
-	failed := make([]bool, len(members))
-	sem := make(chan struct{}, stackConcurrency)
-	var wg sync.WaitGroup
-	for i, m := range members {
-		select {
-		case <-dctx.Done():
-		case sem <- struct{}{}:
-		}
-		if dctx.Err() != nil {
-			lines[i], failed[i] = "not reached: "+m.name, true
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			if !model.ValidName(m.id) {
-				lines[i], failed[i] = m.name+": invalid container id", true
-				return
-			}
-			notModified, err := d.post(dctx, verb.suffix, m.id, m.name)
-			switch {
-			case err != nil && dctx.Err() != nil:
-				lines[i], failed[i] = "no answer: "+m.name, true
-			case err != nil:
-				lines[i], failed[i] = m.name+": "+err.Error(), true
-			case notModified && verb.settled != "":
-				lines[i] = m.name + verb.settled
-			default:
-				lines[i] = verb.did + m.name
-			}
-		}()
-	}
-	wg.Wait()
-
-	bad := 0
-	for _, f := range failed {
-		if f {
-			bad++
-		}
-	}
-	output := strings.Join(lines, "\n")
-	if bad > 0 {
-		return output, fmt.Errorf("%s stack %s: %d of %d containers failed", verb.name, project, bad, len(members))
-	}
-	return output, nil
-}
-
-// pruneResponse is the one field every Engine API prune endpoint's response
-// shares, named as Docker's API names it: ImagesDeleted, ContainersDeleted,
-// VolumesDeleted and CachesDeleted differ by endpoint and this package reads
-// none of them, so they are left for json.Unmarshal to ignore.
-type pruneResponse struct {
-	SpaceReclaimed uint64 `json:"SpaceReclaimed"`
-}
-
-// imagesPruneFilters is the filters query value POST /images/prune is
-// called with, escaped for the URL: raw, it reads as
-// `{"dangling":{"false":true}}`. dangling defaults to true, which prunes
-// only untagged images; false widens that to every image no container
-// uses, tagged or not, which is the space an operator running this by hand
-// actually means.
-var imagesPruneFilters = url.QueryEscape(`{"dangling":{"false":true}}`)
-
-// Prune runs kinds' docker_prune endpoints in PruneKinds' canonical order --
-// the order Target "all" always expands to -- continuing past a kind that
-// errors so one unsupported endpoint never blocks the rest: build cache
-// pruning needs BuildKit, which not every daemon has, and a volumes prune on
-// a socket that briefly hiccups should not cost the images prune next to it.
-func (d *Docker) Prune(ctx context.Context, kinds []model.PruneKind) []model.PruneResult {
-	out := make([]model.PruneResult, 0, len(kinds))
-	for _, k := range kinds {
-		reclaimed, err := d.pruneOne(ctx, k)
-		res := model.PruneResult{Kind: k, Reclaimed: reclaimed}
-		if err != nil {
-			res.Error = err.Error()
-		}
-		out = append(out, res)
-	}
-	return out
-}
-
-// pruneOne runs one kind's prune endpoint and returns the bytes it reclaimed.
-func (d *Docker) pruneOne(ctx context.Context, kind model.PruneKind) (uint64, error) {
-	switch kind {
-	case model.PruneImages:
-		return d.prune(ctx, "/images/prune?filters="+imagesPruneFilters)
-	case model.PruneContainers:
-		// No filters: the default already prunes every stopped container,
-		// which is "the four in order" this kind is one of.
-		return d.prune(ctx, "/containers/prune")
-	case model.PruneVolumes:
-		// Deliberately no "all" filter. The Engine API added it to also
-		// remove named volumes nothing currently attaches to; without it,
-		// the form used here, only anonymous volumes with no container are
-		// removed -- the older, safer behavior, and the one every API
-		// version /_ping's own version negotiation has ever answered
-		// supports, so there is no version to branch on to get it.
-		return d.prune(ctx, "/volumes/prune")
-	case model.PruneBuildCache:
-		// No filters: the default prunes only dangling cache, the safer
-		// counterpart of "all" on this endpoint too.
-		return d.prune(ctx, "/build/prune")
-	default:
-		return 0, fmt.Errorf("docker: %q is not a prune kind", kind)
-	}
-}
-
-// prune POSTs path, which names one Engine API prune endpoint and its
-// filters, and returns the bytes it reports reclaimed.
-func (d *Docker) prune(ctx context.Context, path string) (uint64, error) {
-	resp, err := d.do(ctx, http.MethodPost, path, nil)
-	if err != nil {
-		return 0, fmt.Errorf("prune: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, fmt.Errorf("prune: read response: %w", err)
-	}
-	if err := statusError("", resp.StatusCode, body); err != nil {
-		return 0, fmt.Errorf("prune: %w", err)
-	}
-	var decoded pruneResponse
-	if err := json.Unmarshal(body, &decoded); err != nil {
-		return 0, fmt.Errorf("prune: parse response: %w", err)
-	}
-	return decoded.SpaceReclaimed, nil
-}
-
 // Logs calls GET /containers/{nameOrID}/logs?stdout=1&stderr=1&tail=<lines>
 // [&since=<unix-seconds>] and returns the text with the multiplexed stream
 // headers removed. lines <= 0 means 100; lines above 5000 are capped at
@@ -971,8 +536,7 @@ func (d *Docker) do(ctx context.Context, method, path string, body io.Reader) (*
 	return resp, nil
 }
 
-// errDockerNotFound is what a 404 from the daemon comes back as, so a caller can tell a container that is not there
-// from a failure.
+// errDockerNotFound is what a 404 from the daemon comes back as.
 var errDockerNotFound = errors.New("not found")
 
 // statusError turns a non-2xx Docker response into an error, or nil for a

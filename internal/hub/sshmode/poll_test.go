@@ -237,10 +237,11 @@ func TestRemoteWithoutDocker(t *testing.T) {
 func TestRemoteRefusesEveryKindButTheLogs(t *testing.T) {
 	f := sshtest.New(t, sshtest.Options{ComposeProject: "shop"})
 	r := newRemote(connect(t, f, ""))
-	for _, kind := range []model.CommandKind{model.RestartUnit, model.StopUnit, model.RestartContainer, model.StopStack,
-		model.DeployApplication, model.ConfigureProxy, model.BackupDatabase, model.ConfigureEngines, model.SelfUpdate} {
+	for _, kind := range []model.CommandKind{"restart_unit", "stop_unit", "restart_container", "stop_stack",
+		"deploy_application", "configure_proxy", "backup_database", "configure_engines", "self_update", "open_terminal",
+		"made_up"} {
 		t.Run(string(kind), func(t *testing.T) {
-			result := agent.Execute(t.Context(), r.collectors(nil), model.Command{ID: "c1", Kind: kind, Target: "nginx.service"}, nil)
+			result := agent.Execute(t.Context(), r.collectors(nil), model.Command{ID: "c1", Kind: kind, Target: "nginx.service"})
 			if result.OK || result.Error != "refused: this agent is monitor-only" {
 				t.Errorf("result = %+v, want the refusal", result)
 			}

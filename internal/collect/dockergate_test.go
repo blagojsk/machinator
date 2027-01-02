@@ -14,8 +14,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"github.com/blagojsk/machinator/internal/model"
 )
 
 // gateDaemon answers like Docker, and like the proxy while header is set, and records every request.
@@ -73,17 +71,6 @@ func TestDockerReadOnlyProxyGate(t *testing.T) {
 		{"Exit", func(d *Docker) error { _, err := d.Exit(ctx, "web"); return err }},
 		{"Logs", func(d *Docker) error { _, err := d.Logs(ctx, "web", 10, LogOptions{}); return err }},
 		{"Tail", func(d *Docker) error { return d.Tail(ctx, "web", 10, LogOptions{}, io.Discard) }},
-		{"Restart", func(d *Docker) error { _, err := d.Restart(ctx, "web"); return err }},
-		{"Start", func(d *Docker) error { _, err := d.Start(ctx, "web"); return err }},
-		{"Stop", func(d *Docker) error { _, err := d.Stop(ctx, "web"); return err }},
-		{"StopStack", func(d *Docker) error { _, err := d.StopStack(ctx, "shop"); return err }},
-		{"Prune", func(d *Docker) error {
-			return errors.New(d.Prune(ctx, []model.PruneKind{model.PruneImages})[0].Error)
-		}},
-		{"ExecCommand", func(d *Docker) error { _, err := d.ExecCommand(ctx, "web", []string{"true"}); return err }},
-		{"startExec", func(d *Docker) error { _, _, err := d.startExec(ctx, "abc"); return err }},
-		{"attachExec", func(d *Docker) error { return d.attachExec(ctx, "web", "abc", strings.NewReader(""), io.Discard) }},
-		{"Exec terminal", func(d *Docker) error { return d.Exec(ctx, "web", 80, 24, strings.NewReader(""), io.Discard) }},
 	}
 	for _, m := range methods {
 		t.Run("without the header/"+m.name, func(t *testing.T) {

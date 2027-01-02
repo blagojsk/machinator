@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -232,7 +234,7 @@ func TestExecute_UnitAllowlist(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			systemd := &fakeSystemd{available: true, logsOut: "line"}
 			c := Collectors{Host: fakeHost{}, Systemd: allowlistSystemd{systemd}}
-			res := Execute(context.Background(), c, model.Command{ID: "1", Kind: tt.kind, Target: tt.target}, nil)
+			res := Execute(context.Background(), c, model.Command{ID: "1", Kind: tt.kind, Target: tt.target})
 			if res.Error != tt.wantError {
 				t.Errorf("error = %q, want %q", res.Error, tt.wantError)
 			}
@@ -243,125 +245,186 @@ func TestExecute_UnitAllowlist(t *testing.T) {
 	}
 }
 
-// monitorOnlyKinds is every command kind this test knows about, and whether a monitor-only agent runs it. It is
-// written out beside model.AllCommandKinds so a new kind fails here until somebody decides which side it is on.
-var monitorOnlyKinds = map[model.CommandKind]bool{
-	model.RestartUnit:         false,
-	model.UnitLogs:            true,
-	model.RestartContainer:    false,
-	model.ContainerLogs:       true,
-	model.DockerPrune:         false,
-	model.DeployApplication:   false,
-	model.RollbackApplication: false,
-	model.BuildApplication:    false,
-	model.ConfigureProxy:      false,
-	model.ConfigureTunnel:     false,
-	model.ConfigureEngines:    false,
-	model.ConfigureRelay:      false,
-	model.BackupDatabase:      false,
-	model.RestoreDatabase:     false,
-	model.SaveDatabase:        false,
-	model.RemoveDatabase:      false,
-	model.RemoveApplication:   false,
-	model.SelfUpdate:          false,
-	model.RunApplicationTask:  false,
-	model.StreamUnitLogs:      true,
-	model.StreamContainerLogs: true,
-	model.OpenTerminal:        false,
-	model.StartUnit:           false,
-	model.StopUnit:            false,
-	model.EnableUnit:          false,
-	model.DisableUnit:         false,
-	model.StartContainer:      false,
-	model.StopContainer:       false,
-	model.StartStack:          false,
-	model.StopStack:           false,
-	model.RestartStack:        false,
+// kindsOf100 is every command kind of 1.0.0 and whether an agent runs it, written out as the strings a hub sends, so
+// that the list holds when a kind's constant goes. The last two are no kind of any release.
+var kindsOf100 = map[string]bool{
+	"unit_logs":             true,
+	"container_logs":        true,
+	"stream_unit_logs":      true,
+	"stream_container_logs": true,
+
+	"restart_unit":         false,
+	"start_unit":           false,
+	"stop_unit":            false,
+	"enable_unit":          false,
+	"disable_unit":         false,
+	"restart_container":    false,
+	"start_container":      false,
+	"stop_container":       false,
+	"start_stack":          false,
+	"stop_stack":           false,
+	"restart_stack":        false,
+	"docker_prune":         false,
+	"deploy_application":   false,
+	"rollback_application": false,
+	"build_application":    false,
+	"remove_application":   false,
+	"run_application_task": false,
+	"configure_proxy":      false,
+	"configure_engines":    false,
+	"configure_tunnel":     false,
+	"configure_relay":      false,
+	"backup_database":      false,
+	"restore_database":     false,
+	"save_database":        false,
+	"remove_database":      false,
+	"self_update":          false,
+	"open_terminal":        false,
+
+	"made_up": false,
+	"":        false,
 }
 
-func monitorOnlyCollectors() (Collectors, *fakeSystemd, *fakeDocker, *catTerminal) {
-	systemd := &fakeSystemd{available: true}
-	docker := &fakeDocker{available: true}
-	term := &catTerminal{prompt: "$ "}
-	return Collectors{
-		Host: fakeHost{}, Systemd: systemd, Docker: docker, Deploy: &fakeDeploy{},
-		Terminal: term,
-	}, systemd, docker, term
-}
+// TestEveryKindButTheLogsIsRefused walks every kind through the three ways a command starts -- the queue, the streams
+// that run beside it, and Execute, which SSH mode calls itself -- and counts one result each. The target is one that
+// ValidName rejects for a refused kind: the refusal comes before anything in the command is looked at.
+func TestEveryKindButTheLogsIsRefused(t *testing.T) {
+	const refusal = "refused: this agent is monitor-only"
+	quiet := slog.New(slog.DiscardHandler)
 
-func monitorOnlyCommand(kind model.CommandKind) model.Command {
-	cmd := model.Command{
-		ID: "cmd-" + string(kind), Kind: kind, Target: "svc.service", StreamID: "s1",
-		Deploy: &model.DeploySpec{}, Task: &model.TaskSpec{}, Proxy: &model.ProxySpec{},
-	}
-	if kind == model.DockerPrune {
-		cmd.Target = "images"
-	}
-	return cmd
-}
-
-// TestMonitorOnlyRefusesEveryKindButLogs walks every command kind through both ways an agent starts one -- Execute
-// for the queue, startStream for the streams that run beside it -- and counts one result each.
-func TestMonitorOnlyRefusesEveryKindButLogs(t *testing.T) {
-	if len(monitorOnlyKinds) != len(model.AllCommandKinds) {
-		t.Fatalf("this test lists %d kinds, model.AllCommandKinds has %d", len(monitorOnlyKinds), len(model.AllCommandKinds))
-	}
-	for _, kind := range model.AllCommandKinds {
-		if _, ok := monitorOnlyKinds[kind]; !ok {
-			t.Fatalf("kind %q is not in the monitor-only table", kind)
-		}
-	}
-
-	check := func(t *testing.T, kind model.CommandKind, res model.CommandResult, systemd *fakeSystemd,
-		docker *fakeDocker, term *catTerminal) {
+	// posted runs start against a hub that records every result.
+	posted := func(t *testing.T, start func(hub *hubClient, got func() int)) []model.CommandResult {
 		t.Helper()
-		refused := res.Error == errMonitorOnly
-		if refused == monitorOnlyKinds[kind] {
-			t.Errorf("kind %q: error = %q, refused = %v, want refused = %v", kind, res.Error, refused, !monitorOnlyKinds[kind])
-		}
-		if refused {
-			if res.OK || res.Output != "" || res.ID != "cmd-"+string(kind) {
-				t.Errorf("kind %q: refusal = %+v, want only the ID and the error", kind, res)
+		var mu sync.Mutex
+		var results []model.CommandResult
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var res model.CommandResult
+			if err := json.NewDecoder(r.Body).Decode(&res); err != nil {
+				t.Error(err)
 			}
-			if systemd.restartCount() != 0 || len(docker.restarts) != 0 || len(docker.pruneCalls) != 0 || term.opened ||
-				len(systemd.verbCalls) != 0 || len(docker.verbCalls) != 0 || len(docker.stackCalls) != 0 {
-				t.Errorf("kind %q was refused but something ran", kind)
-			}
-		}
-	}
-
-	for _, kind := range model.AllCommandKinds {
-		t.Run("execute/"+string(kind), func(t *testing.T) {
-			c, systemd, docker, term := monitorOnlyCollectors()
-			res := Execute(context.Background(), c, monitorOnlyCommand(kind), nil)
-			check(t, kind, res, systemd, docker, term)
-		})
-		t.Run("stream/"+string(kind), func(t *testing.T) {
-			var mu sync.Mutex
-			var results []model.CommandResult
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var res model.CommandResult
-				_ = json.NewDecoder(r.Body).Decode(&res)
-				mu.Lock()
-				results = append(results, res)
-				mu.Unlock()
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			defer srv.Close()
-			quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-			hub := &hubClient{http: srv.Client(), base: srv.URL, token: "t", logger: quiet}
-
-			c, systemd, docker, term := monitorOnlyCollectors()
-			var streaming sync.WaitGroup
-			startStream(context.Background(), hub, c, monitorOnlyCommand(kind), &streaming, make(chan struct{}, 1))
-			streaming.Wait()
-
+			mu.Lock()
+			results = append(results, res)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		defer srv.Close()
+		start(&hubClient{http: srv.Client(), base: srv.URL, token: "t", logger: quiet}, func() int {
 			mu.Lock()
 			defer mu.Unlock()
-			if len(results) != 1 {
-				t.Fatalf("kind %q: %d results posted, want exactly 1", kind, len(results))
+			return len(results)
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		return results
+	}
+
+	ways := []struct {
+		name string
+		run  func(t *testing.T, c Collectors, cmd model.Command, refused bool) []model.CommandResult
+	}{
+		{"execute", func(_ *testing.T, c Collectors, cmd model.Command, _ bool) []model.CommandResult {
+			return []model.CommandResult{Execute(context.Background(), c, cmd)}
+		}},
+		{"queue", func(t *testing.T, c Collectors, cmd model.Command, _ bool) []model.CommandResult {
+			return posted(t, func(hub *hubClient, got func() int) {
+				ctx, cancel := context.WithCancel(context.Background())
+				in := make(chan model.Command, 2)
+				done := make(chan struct{})
+				go func() { defer close(done); runExecutor(ctx, hub, c, in) }()
+				in <- cmd
+				for deadline := time.Now().Add(5 * time.Second); got() == 0 && time.Now().Before(deadline); {
+					time.Sleep(time.Millisecond)
+				}
+				// The same id again is a command the hub handed over twice, which owes no second result.
+				in <- cmd
+				for deadline := time.Now().Add(5 * time.Second); len(in) != 0 && time.Now().Before(deadline); {
+					time.Sleep(time.Millisecond)
+				}
+				cancel()
+				<-done
+			})
+		}},
+		{"stream", func(t *testing.T, c Collectors, cmd model.Command, refused bool) []model.CommandResult {
+			return posted(t, func(hub *hubClient, _ func() int) {
+				// A refused kind is told so even where no stream is free.
+				slots := make(chan struct{}, 1)
+				if refused {
+					slots <- struct{}{}
+				}
+				var streaming sync.WaitGroup
+				startStream(context.Background(), hub, c, cmd, &streaming, slots)
+				streaming.Wait()
+			})
+		}},
+	}
+	for kind, runs := range kindsOf100 {
+		for _, way := range ways {
+			t.Run(way.name+"/"+kind, func(t *testing.T) {
+				systemd, docker := &fakeSystemd{available: true}, &fakeDocker{available: true}
+				c := Collectors{Host: fakeHost{}, Systemd: systemd, Docker: docker, Streams: discardStreams{}}
+				cmd := model.Command{ID: "c1", Kind: model.CommandKind(kind), Target: "web; true", StreamID: "s1"}
+				if runs {
+					cmd.Target = "web"
+				}
+				results := way.run(t, c, cmd, !runs)
+				if len(results) != 1 {
+					t.Fatalf("%d results, want exactly 1: %+v", len(results), results)
+				}
+				res := results[0]
+				if res.ID != "c1" || res.FinishedAt.IsZero() {
+					t.Errorf("result = %+v, want the command's id and a time", res)
+				}
+				reads := len(systemd.logCalls) + len(systemd.tailCalls) + len(docker.logCalls) + len(docker.tailCalls)
+				if runs {
+					if !res.OK || res.Error != "" || reads != 1 {
+						t.Errorf("result = %+v after %d reads, want it run once", res, reads)
+					}
+					return
+				}
+				if res.OK || res.Error != refusal || res.Output != "" || reads != 0 {
+					t.Errorf("result = %+v after %d reads, want %q alone", res, reads, refusal)
+				}
+			})
+		}
+	}
+}
+
+// TestReportKeys pins the keys of an encoded report: those an agent of 1.0.0 that holds no engine target sends.
+func TestReportKeys(t *testing.T) {
+	systemd := &failingRestartsSystemd{unknown: []string{"b.timer"},
+		fakeSystemd: &fakeSystemd{available: true, units: []model.Unit{{Name: "api.service"}}}}
+	docker := &fakeDocker{available: true, containers: []model.Container{{ID: "c1", Name: "web", State: "running"}}}
+	full := Collectors{Host: fakeHost{}, Systemd: systemd, Docker: docker, Certs: &hangingCerts{},
+		OSUpdates: fakeOSUpdates{&model.OSUpdates{}}}
+	tests := []struct {
+		name string
+		c    Collectors
+		want []string
+	}{
+		{"everything there", full, []string{"certificates", "container_samples", "containers", "docker", "host",
+			"listeners", "os_updates", "processes", "restarts_unknown", "sample", "systemd", "units", "units_unknown"}},
+		{"nothing there", Collectors{Host: fakeHost{}}, []string{"certificates", "container_samples", "containers",
+			"docker", "host", "listeners", "processes", "sample", "systemd", "units"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rep, _ := buildReport(context.Background(), "vtest", tt.c, slog.New(slog.DiscardHandler), newRestartTracker())
+			body, err := json.Marshal(rep)
+			if err != nil {
+				t.Fatal(err)
 			}
-			check(t, kind, results[0], systemd, docker, term)
+			var got map[string]json.RawMessage
+			if err := json.Unmarshal(body, &got); err != nil {
+				t.Fatal(err)
+			}
+			if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, tt.want) {
+				t.Errorf("keys = %q, want %q", keys, tt.want)
+			}
+			for _, key := range []string{"units", "containers", "container_samples", "processes", "listeners"} {
+				if string(got[key]) == "null" {
+					t.Errorf("%s is null, want a list", key)
+				}
+			}
 		})
 	}
 }

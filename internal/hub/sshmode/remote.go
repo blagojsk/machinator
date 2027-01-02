@@ -2,7 +2,6 @@ package sshmode
 
 import (
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"net"
@@ -13,91 +12,7 @@ import (
 
 	"github.com/blagojsk/machinator/internal/agent"
 	"github.com/blagojsk/machinator/internal/collect"
-	"github.com/blagojsk/machinator/internal/model"
 )
-
-// errDeployNeedsAgent is what an SSH host answers a deploy or rollback with.
-// internal/deploy clones a repository and drives docker compose on the
-// host's own filesystem, which is work an agent does locally; SSH mode has
-// no process running there to do it, only a connection the hub holds open
-// for monitoring and the handful of commands that fit through a session.
-// Wiring deploy.Runner over that connection is the follow-up to "Discovered
-// applications", not this one.
-var errDeployNeedsAgent = errors.New("deploys need the agent; SSH mode carries monitoring and restarts")
-
-// unavailableDeploy is the agent.DeployExecutor an SSH connection's
-// collectors carry, so a deploy, build, rollback or task command routed to an
-// SSH host fails with errDeployNeedsAgent instead of the generic "deploys not
-// available" a real agent gives a host that simply has none configured.
-type unavailableDeploy struct{}
-
-func (unavailableDeploy) Deploy(context.Context, model.DeploySpec, io.Writer) (string, string, map[string]string, error) {
-	return "", "", nil, errDeployNeedsAgent
-}
-
-func (unavailableDeploy) Rollback(context.Context, model.DeploySpec, io.Writer) (string, string, map[string]string, error) {
-	return "", "", nil, errDeployNeedsAgent
-}
-
-func (unavailableDeploy) Build(context.Context, model.DeploySpec, io.Writer) (string, string, map[string]string, error) {
-	return "", "", nil, errDeployNeedsAgent
-}
-
-func (unavailableDeploy) RunTask(context.Context, model.TaskSpec) (string, error) {
-	return "", errDeployNeedsAgent
-}
-
-func (unavailableDeploy) RemoveDatabase(context.Context, string) (string, error) {
-	return "", errDeployNeedsAgent
-}
-
-func (unavailableDeploy) RemoveApplication(context.Context, model.DeploySpec) (string, error) {
-	return "", errDeployNeedsAgent
-}
-
-// errProxyNeedsAgent is what an SSH host answers a configure_proxy command
-// with. internal/proxy runs `docker` on the host's own filesystem to bring
-// up and reload the Caddy container, which is work an agent does locally;
-// SSH mode has no process running there to do it, only a connection the hub
-// holds open for monitoring and the handful of commands that fit through a
-// session.
-var errProxyNeedsAgent = errors.New("the proxy needs the agent; SSH mode carries monitoring and restarts")
-
-// unavailableProxy is the agent.ProxyConfigurer an SSH connection's
-// collectors carry, so a configure_proxy command routed to an SSH host
-// fails with errProxyNeedsAgent instead of the generic "proxy not
-// available" a real agent gives a host that simply has none configured.
-type unavailableProxy struct{}
-
-func (unavailableProxy) Configure(context.Context, model.ProxySpec) (string, string, error) {
-	return "", "", errProxyNeedsAgent
-}
-
-// errBackupNeedsAgent is what an SSH host answers a backup or restore with.
-// internal/backup runs an engine's own dump and restore tools against the
-// database's container and, for a restore, a scratch container beside it --
-// work an agent does locally; SSH mode has no process running there to do
-// it, only a connection the hub holds open for monitoring and the handful
-// of commands that fit through a session.
-var errBackupNeedsAgent = errors.New("backups need the agent; SSH mode carries monitoring and restarts")
-
-// unavailableBackup is the agent.BackupExecutor an SSH connection's
-// collectors carry, so a backup or restore command routed to an SSH host
-// fails with errBackupNeedsAgent instead of the generic "backups not
-// available" a real agent gives a host that simply has none configured.
-type unavailableBackup struct{}
-
-func (unavailableBackup) Backup(context.Context, model.BackupSpec) (string, int64, error) {
-	return "", 0, errBackupNeedsAgent
-}
-
-func (unavailableBackup) Save(context.Context, model.BackupSpec) (string, error) {
-	return "", errBackupNeedsAgent
-}
-
-func (unavailableBackup) Restore(context.Context, model.BackupSpec) (string, error) {
-	return "", errBackupNeedsAgent
-}
 
 // remote is one SSH connection seen as the three collectors internal/agent
 // reads a report from. It exists because collect.Host keeps its CPU-jiffie
@@ -109,10 +24,6 @@ type remote struct {
 	proc   *swapFS
 	etc    *swapFS
 
-	// engines is built once with the connection, like the host collector, because it keeps the targets the hub
-	// configured and the counters it read last cycle.
-	engines *collect.Engines
-
 	mu    sync.RWMutex // guards facts, replaced whole by refresh
 	facts facts
 }
@@ -120,9 +31,7 @@ type remote struct {
 // newRemote builds the collectors for one connection. Nothing has been
 // gathered yet, so every read reports absence until the first refresh.
 func newRemote(cl *ssh.Client) *remote {
-	r := &remote{client: cl, proc: &swapFS{}, etc: &swapFS{}}
-	r.engines = collect.NewEngines(r.dialDocker, r.dialTCP)
-	return r
+	return &remote{client: cl, proc: &swapFS{}, etc: &swapFS{}}
 }
 
 // dialDocker opens the daemon's socket through direct-streamlocal, so it is reached without a port being opened
@@ -132,14 +41,6 @@ func newRemote(cl *ssh.Client) *remote {
 func (r *remote) dialDocker(ctx context.Context) (net.Conn, error) {
 	return boundedOpen(ctx, func() (net.Conn, error) {
 		return r.client.Dial("unix", dockerSocket)
-	})
-}
-
-// dialTCP opens an address as the host sees it, through a direct-tcpip channel on the same connection, bounded the
-// same way. Nothing listens on the hub for it.
-func (r *remote) dialTCP(ctx context.Context, network, address string) (net.Conn, error) {
-	return boundedOpen(ctx, func() (net.Conn, error) {
-		return r.client.Dial(network, address)
 	})
 }
 
@@ -206,10 +107,6 @@ func (r *remote) collectors(streams agent.StreamOpener) agent.Collectors {
 		Host:    collect.NewHost(r.proc, r.etc, "/", r),
 		Systemd: systemdCollector{collect.NewSystemd(runner{client: r.client})},
 		Docker:  dockerCollector{collect.NewDocker(r.dialDocker)},
-		Engines: r.engines,
-		Deploy:  unavailableDeploy{},
-		Proxy:   unavailableProxy{},
-		Backup:  unavailableBackup{},
 	}
 }
 

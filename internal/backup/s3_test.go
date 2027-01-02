@@ -2,6 +2,8 @@ package backup
 
 import (
 	"context"
+	"crypto/md5"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -260,6 +262,12 @@ func sumsOf(body string) Sums {
 	h := NewHasher()
 	_, _ = h.Write([]byte(body))
 	return h.Sums()
+}
+
+// contentMD5 is the Content-MD5 of body, computed here and not by the code under test.
+func contentMD5(body []byte) string {
+	sum := md5.Sum(body)
+	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
 // TestPutSendsTheContentMD5 reads the request a store receives: a bucket with object lock refuses a PUT without
