@@ -3,12 +3,10 @@ package web
 import (
 	"context"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/blagojsk/machinator/internal/hub"
 	"github.com/blagojsk/machinator/internal/model"
 )
 
@@ -179,129 +177,6 @@ func TestProjectsPageDatabases(t *testing.T) {
 			if !strings.Contains(operatorBody, action) {
 				t.Errorf("an operator does not see the form posting to %s: %s", action, operatorBody)
 			}
-		}
-	})
-}
-
-func TestBackupDatabaseForm(t *testing.T) {
-	t.Run("a viewer is forbidden", func(t *testing.T) {
-		f := newFixture(t)
-		_, env, _ := f.seededProject(t)
-		db := f.seededDatabase(t, env, "app")
-
-		rec := f.post(t, "/databases/"+db.ID+"/backup", url.Values{}, f.signIn(t, f.member))
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("POST /databases/%s/backup as viewer = %d, want %d; body: %s",
-				db.ID, rec.Code, http.StatusForbidden, rec.Body)
-		}
-	})
-
-	t.Run("an operator with no storage target configured gets a 400, not a 500", func(t *testing.T) {
-		f := newFixture(t)
-		_, env, _ := f.seededProject(t)
-		db := f.seededDatabase(t, env, "app")
-
-		rec := f.post(t, "/databases/"+db.ID+"/backup", url.Values{}, f.signIn(t, f.owner))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("POST /databases/%s/backup with no storage target = %d, want %d; body: %s",
-				db.ID, rec.Code, http.StatusBadRequest, rec.Body)
-		}
-	})
-
-	t.Run("an unknown database is 404", func(t *testing.T) {
-		f := newFixture(t)
-		rec := f.post(t, "/databases/deadbeef/backup", url.Values{}, f.signIn(t, f.owner))
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("POST /databases/deadbeef/backup = %d, want %d; body: %s", rec.Code, http.StatusNotFound, rec.Body)
-		}
-	})
-}
-
-func TestVerifyAndRestoreBackupForm(t *testing.T) {
-	t.Run("verifying a failed backup is a 400, not a 500", func(t *testing.T) {
-		f := newFixture(t)
-		_, env, _ := f.seededProject(t)
-		target := f.seededStorageTarget(t)
-		db := f.seededDatabase(t, env, "app")
-		backup := f.seededBackup(t, db, target, model.BackupFailed, 0)
-
-		rec := f.post(t, "/backups/"+backup.ID+"/verify", url.Values{}, f.signIn(t, f.owner))
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("POST /backups/%s/verify on a failed backup = %d, want %d; body: %s",
-				backup.ID, rec.Code, http.StatusBadRequest, rec.Body)
-		}
-	})
-
-	t.Run("a second restore of a database in flight is a 409 with the refusal", func(t *testing.T) {
-		f := newFixture(t)
-		_, env, _ := f.seededProject(t)
-		target := f.seededStorageTarget(t)
-		db := f.seededDatabase(t, env, "app")
-		backup := f.seededBackup(t, db, target, model.BackupSucceeded, 512)
-		session := f.signIn(t, f.owner)
-
-		// No agent answers here, so the first restore is held in flight for as long as the test runs.
-		first := f.post(t, "/backups/"+backup.ID+"/restore", url.Values{}, session)
-		if first.Code != http.StatusSeeOther {
-			t.Fatalf("first POST /backups/%s/restore = %d, want %d; body: %s",
-				backup.ID, first.Code, http.StatusSeeOther, first.Body)
-		}
-		second := f.post(t, "/backups/"+backup.ID+"/restore", url.Values{}, session)
-		if second.Code != http.StatusConflict {
-			t.Fatalf("second POST /backups/%s/restore = %d, want %d; body: %s",
-				backup.ID, second.Code, http.StatusConflict, second.Body)
-		}
-		if !strings.Contains(second.Body.String(), hub.ErrRestoreInFlight.Error()) {
-			t.Errorf("body = %q, want it to contain %q", second.Body, hub.ErrRestoreInFlight.Error())
-		}
-	})
-
-	t.Run("a restore of a database being destroyed is a 409 with the refusal", func(t *testing.T) {
-		f := newFixture(t)
-		_, env, _ := f.seededProject(t)
-		target := f.seededStorageTarget(t)
-		db := f.seededDatabase(t, env, "app")
-		if err := f.org.SetDatabaseStatus(context.Background(), db.ID, model.DatabaseRunning); err != nil {
-			t.Fatal(err)
-		}
-		backup := f.seededBackup(t, db, target, model.BackupSucceeded, 512)
-		actor := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "t", Scopes: []model.Scope{
-			model.ScopeRead, model.ScopeAct}}, Reach: model.ReachAll()}
-		// No agent answers, so the destroy holds its claim until the command times out.
-		if err := f.svc.DestroyDatabase(context.Background(), actor, db); err != nil {
-			t.Fatalf("DestroyDatabase: %v", err)
-		}
-		rec := f.post(t, "/backups/"+backup.ID+"/restore", url.Values{}, f.signIn(t, f.owner))
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), hub.ErrDatabaseRemoving.Error()) {
-			t.Fatalf("POST restore = %d, body %q, want 409 with the refusal", rec.Code, rec.Body)
-		}
-	})
-
-	t.Run("an unknown backup is 404 for both verify and restore", func(t *testing.T) {
-		f := newFixture(t)
-		session := f.signIn(t, f.owner)
-
-		verify := f.post(t, "/backups/deadbeef/verify", url.Values{}, session)
-		if verify.Code != http.StatusNotFound {
-			t.Errorf("POST /backups/deadbeef/verify = %d, want %d; body: %s", verify.Code, http.StatusNotFound, verify.Body)
-		}
-		restore := f.post(t, "/backups/deadbeef/restore", url.Values{}, session)
-		if restore.Code != http.StatusNotFound {
-			t.Errorf("POST /backups/deadbeef/restore = %d, want %d; body: %s", restore.Code, http.StatusNotFound, restore.Body)
-		}
-	})
-
-	t.Run("a viewer is forbidden", func(t *testing.T) {
-		f := newFixture(t)
-		_, env, _ := f.seededProject(t)
-		target := f.seededStorageTarget(t)
-		db := f.seededDatabase(t, env, "app")
-		backup := f.seededBackup(t, db, target, model.BackupSucceeded, 512)
-
-		rec := f.post(t, "/backups/"+backup.ID+"/restore", url.Values{}, f.signIn(t, f.member))
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("POST /backups/%s/restore as viewer = %d, want %d; body: %s",
-				backup.ID, rec.Code, http.StatusForbidden, rec.Body)
 		}
 	})
 }

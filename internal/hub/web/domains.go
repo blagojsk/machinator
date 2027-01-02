@@ -210,14 +210,14 @@ func (s *server) handleSetDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+		s.serverError(w, hub.ErrMonitorOnly)
 		return
 	}
 	port := 0
 	if raw := r.PostFormValue("port"); raw != "" {
 		port, err = strconv.Atoi(raw)
 		if err != nil {
-			http.Error(w, "port must be a number", http.StatusBadRequest)
+			s.serverError(w, hub.ErrMonitorOnly)
 			return
 		}
 	}

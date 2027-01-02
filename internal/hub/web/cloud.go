@@ -162,7 +162,7 @@ func (s *server) handleCreateCloudServer(w http.ResponseWriter, r *http.Request)
 	ctx := r.Context()
 	viewer := viewerFrom(ctx)
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+		s.serverError(w, hub.ErrMonitorOnly)
 		return
 	}
 	req := hub.ProvisionRequest{
@@ -197,6 +197,8 @@ func provisionRefusal(err error) (int, string, bool) {
 		return http.StatusBadRequest, "the credential, project or environment was not found", true
 	case errors.Is(err, hub.ErrForbidden):
 		return http.StatusBadRequest, "you may not place a server there", true
+	case errors.Is(err, hub.ErrMonitorOnly):
+		return http.StatusForbidden, err.Error(), true
 	case hub.IsProviderOutage(err):
 		return http.StatusBadGateway, err.Error(), true
 	case hub.IsRefusal(err):

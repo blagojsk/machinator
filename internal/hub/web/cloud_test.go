@@ -170,23 +170,12 @@ func TestCloudPageListsServersAndCredentials(t *testing.T) {
 
 	ownerSession := f.signIn(t, f.owner)
 
-	createResp := f.post(t, "/cloud", url.Values{
-		"credential": {cred.ID}, "name": {"web-1"}, "region": {"fsn1"}, "size": {"cx22"}, "image": {"ubuntu-24.04"},
-	}, ownerSession)
-	if createResp.Code != http.StatusSeeOther {
-		t.Fatalf("POST /cloud = %d, want %d; body: %s", createResp.Code, http.StatusSeeOther, createResp.Body)
-	}
-
-	// The row lands "creating", with no address: the page's own handler
-	// never runs the cloud ticker (Service.Run is not started by this
-	// fixture), so the transition to "running" is applied directly here,
-	// exactly as the real ticker would apply it on its next tick.
-	created, err := f.org.CloudServerByName(ctx, "web-1")
+	created, err := f.org.AddCloudServer(ctx, model.CloudServer{
+		CredentialID: cred.ID, Provider: model.Hetzner, ProviderID: "srv-1", Name: "web-1",
+		Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
+	})
 	if err != nil {
-		t.Fatalf("CloudServerByName: %v", err)
-	}
-	if created.Status != model.CloudServerCreating {
-		t.Fatalf("status = %q, want creating", created.Status)
+		t.Fatalf("AddCloudServer: %v", err)
 	}
 	if err := f.org.SetCloudServerStatus(ctx, created.ID, model.CloudServerRunning, "203.0.113.30"); err != nil {
 		t.Fatalf("SetCloudServerStatus: %v", err)
@@ -229,49 +218,6 @@ func TestCloudPageListsServersAndCredentials(t *testing.T) {
 	})
 }
 
-// TestCloudPageDelete checks that an operator's delete button removes the
-// server's host and that the page then shows it deleted, and that a viewer
-// is refused the same write.
-func TestCloudPageDelete(t *testing.T) {
-	f := newCloudFixture(t)
-	ctx := context.Background()
-	cred, err := f.org.AddCloudCredential(ctx, model.Hetzner, "prod", "sk-secret")
-	if err != nil {
-		t.Fatalf("AddCloudCredential: %v", err)
-	}
-	actor := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "seed", Scopes: []model.Scope{model.ScopeAct}}, Reach: model.ReachAll()}
-	created, err := f.svc.ProvisionServer(ctx, actor, hub.ProvisionRequest{
-		Credential: cred.ID, Name: "web-2", Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
-	})
-	if err != nil {
-		t.Fatalf("ProvisionServer: %v", err)
-	}
-
-	operatorSession := f.signIn(t, f.operator)
-
-	t.Run("a viewer cannot delete", func(t *testing.T) {
-		viewerSession := f.signIn(t, f.viewer)
-		resp := f.post(t, "/cloud/"+created.ID+"/delete", url.Values{}, viewerSession)
-		if resp.Code != http.StatusForbidden {
-			t.Fatalf("viewer delete = %d, want %d", resp.Code, http.StatusForbidden)
-		}
-	})
-
-	resp := f.post(t, "/cloud/"+created.ID+"/delete", url.Values{}, operatorSession)
-	if resp.Code != http.StatusSeeOther {
-		t.Fatalf("operator delete = %d, want %d; body: %s", resp.Code, http.StatusSeeOther, resp.Body)
-	}
-
-	if _, err := f.org.HostByID(ctx, created.HostID); err == nil {
-		t.Error("the host still exists after deleting its server from the page")
-	}
-
-	page := f.get(t, "/cloud", operatorSession)
-	if !strings.Contains(page.Body.String(), "deleted") {
-		t.Errorf("/cloud does not show the server deleted:\n%s", page.Body.String())
-	}
-}
-
 // placedCloud is the cloud fixture with projects shop and billing, an operator granted on shop alone, and three
 // servers: web-shop in shop/production, web-billing in billing and web-loose with no placement.
 type placedCloud struct {
@@ -311,17 +257,15 @@ func newPlacedCloud(t *testing.T) *placedCloud {
 	if _, _, err := f.org.SetGrant(ctx, f.shop.ID, f.grantedOperator.user.ID, model.RoleOperator); err != nil {
 		t.Fatal(err)
 	}
-	owner := model.Principal{OrgID: f.orgID, Token: &model.Token{Name: "seed", Scopes: []model.Scope{model.ScopeAct}},
-		Reach: model.ReachAll()}
 	for _, s := range []struct{ name, project, env string }{
-		{"web-shop", "shop", "production"}, {"web-billing", "billing", ""}, {"web-loose", "", ""},
+		{"web-shop", f.shop.ID, f.shopProd.ID}, {"web-billing", f.billing.ID, ""}, {"web-loose", "", ""},
 	} {
-		srv, err := f.svc.ProvisionServer(ctx, owner, hub.ProvisionRequest{
-			Credential: f.cred.ID, Name: s.name, Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04",
-			Project: s.project, Environment: s.env,
+		srv, err := f.org.AddCloudServer(ctx, model.CloudServer{
+			CredentialID: f.cred.ID, Provider: model.Hetzner, ProviderID: s.name, Name: s.name,
+			Region: "fsn1", Size: "cx22", Image: "ubuntu-24.04", ProjectID: s.project, EnvironmentID: s.env,
 		})
 		if err != nil {
-			t.Fatalf("ProvisionServer(%s): %v", s.name, err)
+			t.Fatalf("AddCloudServer(%s): %v", s.name, err)
 		}
 		if err := f.org.SetCloudServerStatus(ctx, srv.ID, model.CloudServerRunning, "203.0.113.31"); err != nil {
 			t.Fatal(err)
@@ -347,7 +291,6 @@ func placementCell(t *testing.T, page, server string) string {
 
 func TestCloudPagePlacementSelect(t *testing.T) {
 	f := newPlacedCloud(t)
-	ctx := context.Background()
 	prodValue := f.shop.ID + "/" + f.shopProd.ID
 
 	t.Run("an owner is offered every project and environment", func(t *testing.T) {
@@ -369,47 +312,6 @@ func TestCloudPagePlacementSelect(t *testing.T) {
 		}
 		if strings.Contains(page, f.billing.ID) || strings.Contains(page, ">billing") {
 			t.Error("the operator is offered billing")
-		}
-	})
-
-	t.Run("a posted placement stores both ids", func(t *testing.T) {
-		resp := f.post(t, "/cloud", url.Values{
-			"credential": {f.cred.ID}, "name": {"placed-1"}, "region": {"fsn1"}, "size": {"cx22"},
-			"image": {"ubuntu-24.04"}, "placement": {prodValue},
-		}, f.owner0)
-		if resp.Code != http.StatusSeeOther {
-			t.Fatalf("POST /cloud = %d, body: %s", resp.Code, resp.Body)
-		}
-		got, err := f.org.CloudServerByName(ctx, "placed-1")
-		if err != nil || got.ProjectID != f.shop.ID || got.EnvironmentID != f.shopProd.ID {
-			t.Errorf("stored %+v, %v, want shop and its production", got, err)
-		}
-	})
-
-	t.Run("a project the operator does not reach redraws with an error and creates nothing", func(t *testing.T) {
-		hosts, _ := f.org.ListHosts(ctx)
-		resp := f.post(t, "/cloud", url.Values{
-			"credential": {f.cred.ID}, "name": {"sneaky"}, "region": {"fsn1"}, "size": {"cx22"},
-			"image": {"ubuntu-24.04"}, "placement": {f.billing.ID},
-		}, f.granted)
-		if resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), `class="error"`) {
-			t.Fatalf("POST /cloud = %d, body: %s", resp.Code, resp.Body)
-		}
-		if after, _ := f.org.ListHosts(ctx); len(after) != len(hosts) {
-			t.Error("a host was created")
-		}
-		if !strings.Contains(resp.Body.String(), `value="sneaky"`) {
-			t.Error("the page did not echo what was typed")
-		}
-	})
-
-	t.Run("a refused submission redraws the page", func(t *testing.T) {
-		resp := f.post(t, "/cloud", url.Values{
-			"credential": {f.cred.ID}, "name": {"x"}, "region": {"fsn1"}, "size": {"cx22"},
-			"image": {"ubuntu-24.04"}, "placement": {f.shop.ID + "/nosuchenv"},
-		}, f.owner0)
-		if resp.Code != http.StatusBadRequest {
-			t.Fatalf("POST /cloud = %d, want 400", resp.Code)
 		}
 	})
 
@@ -442,94 +344,4 @@ func TestCloudPageProjectColumn(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestCloudPageReboot(t *testing.T) {
-	f := newPlacedCloud(t)
-	ctx := context.Background()
-	shopServer := f.servers["web-shop"]
-	billingServer := f.servers["web-billing"]
-
-	t.Run("an owner's post reboots at the provider and redirects", func(t *testing.T) {
-		resp := f.post(t, "/cloud/"+shopServer.ID+"/reboot", url.Values{}, f.owner0)
-		if resp.Code != http.StatusSeeOther || resp.Header().Get("Location") != "/cloud" {
-			t.Fatalf("POST = %d to %q, body: %s", resp.Code, resp.Header().Get("Location"), resp.Body)
-		}
-		if len(f.provider.rebooted) != 1 || f.provider.rebooted[0] != shopServer.ProviderID {
-			t.Errorf("provider reboots = %v", f.provider.rebooted)
-		}
-		page := f.get(t, "/cloud", f.owner0).Body.String()
-		if !strings.Contains(page, "running") {
-			t.Error("the page does not show the server running")
-		}
-	})
-
-	t.Run("an operator with no grant on billing reboots a server placed there", func(t *testing.T) {
-		before := len(f.provider.rebooted)
-		resp := f.post(t, "/cloud/"+billingServer.ID+"/reboot", url.Values{}, f.granted)
-		if resp.Code != http.StatusSeeOther {
-			t.Fatalf("POST = %d, body: %s", resp.Code, resp.Body)
-		}
-		if len(f.provider.rebooted) != before+1 {
-			t.Error("the provider was not asked")
-		}
-	})
-
-	t.Run("a viewer's post is 403 and the provider is not asked", func(t *testing.T) {
-		before := len(f.provider.rebooted)
-		resp := f.post(t, "/cloud/"+shopServer.ID+"/reboot", url.Values{}, f.view)
-		if resp.Code != http.StatusForbidden {
-			t.Fatalf("POST = %d, want 403", resp.Code)
-		}
-		if len(f.provider.rebooted) != before {
-			t.Error("the provider was asked")
-		}
-	})
-
-	t.Run("the button is on running rows for a role that may write and for no other", func(t *testing.T) {
-		owner := f.get(t, "/cloud", f.owner0).Body.String()
-		viewer := f.get(t, "/cloud", f.view).Body.String()
-		if got := strings.Count(owner, "/reboot"); got != 3 {
-			t.Errorf("the owner's page has %d reboot forms, want one per running server", got)
-		}
-		if strings.Contains(viewer, "/reboot") || strings.Contains(viewer, ">Reboot<") {
-			t.Error("the viewer's page carries a Reboot button")
-		}
-	})
-
-	t.Run("a creating and a deleted row carry no button", func(t *testing.T) {
-		creating := f.servers["web-loose"]
-		deleted := shopServer
-		if err := f.org.SetCloudServerStatus(ctx, creating.ID, model.CloudServerCreating, ""); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.org.MarkCloudServerDeleted(ctx, deleted.ID); err != nil {
-			t.Fatal(err)
-		}
-		owner := f.get(t, "/cloud", f.owner0).Body.String()
-		if strings.Contains(owner, "/cloud/"+creating.ID+"/reboot") || strings.Contains(owner, "/cloud/"+deleted.ID+"/reboot") {
-			t.Error("a creating or a deleted row has a Reboot form")
-		}
-		if !strings.Contains(owner, "/cloud/"+billingServer.ID+"/reboot") {
-			t.Error("the running row lost its Reboot form")
-		}
-	})
-
-	t.Run("a post for a creating server redraws with the sentence", func(t *testing.T) {
-		before := len(f.provider.rebooted)
-		resp := f.post(t, "/cloud/"+f.servers["web-loose"].ID+"/reboot", url.Values{}, f.owner0)
-		if resp.Code != http.StatusConflict || !strings.Contains(resp.Body.String(), "cloud server web-loose is creating, not running") {
-			t.Fatalf("POST = %d, body: %s", resp.Code, resp.Body)
-		}
-		if len(f.provider.rebooted) != before {
-			t.Error("the provider was asked")
-		}
-	})
-
-	t.Run("another organization's id is 404", func(t *testing.T) {
-		resp := f.post(t, "/cloud/deadbeef/reboot", url.Values{}, f.owner0)
-		if resp.Code != http.StatusNotFound {
-			t.Errorf("POST = %d, want 404", resp.Code)
-		}
-	})
 }

@@ -139,7 +139,7 @@ func (s *server) handleSetEngine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", http.StatusBadRequest)
+		s.serverError(w, hub.ErrMonitorOnly)
 		return
 	}
 	_, _, err = s.svc.SetEngine(ctx, principal, host, hub.EngineInput{

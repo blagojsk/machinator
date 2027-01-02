@@ -148,17 +148,17 @@ func (s *server) handlePreviewSettings(w http.ResponseWriter, r *http.Request) {
 	in := hub.PreviewSettingsUpdate{Enabled: &enabled, Host: &host}
 	var err error
 	if in.MaxCount, err = formInt(r, "max_count"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		s.serverError(w, hub.ErrMonitorOnly)
 		return
 	}
 	if in.MaxAgeDays, err = formInt(r, "max_age_days"); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		s.serverError(w, hub.ErrMonitorOnly)
 		return
 	}
 	if raw := strings.TrimSpace(r.FormValue("cpus")); raw != "" {
 		cpus, perr := strconv.ParseFloat(raw, 64)
 		if perr != nil {
-			http.Error(w, "cpus must be a number, e.g. 0.5", http.StatusBadRequest)
+			s.serverError(w, hub.ErrMonitorOnly)
 			return
 		}
 		in.CPUs = &cpus
@@ -166,7 +166,7 @@ func (s *server) handlePreviewSettings(w http.ResponseWriter, r *http.Request) {
 	if raw := strings.TrimSpace(r.FormValue("memory")); raw != "" {
 		memory, perr := strconv.ParseUint(raw, 10, 64)
 		if perr != nil {
-			http.Error(w, "memory must be a whole number of bytes", http.StatusBadRequest)
+			s.serverError(w, hub.ErrMonitorOnly)
 			return
 		}
 		in.Memory = &memory
@@ -186,7 +186,7 @@ func (s *server) handleCreatePreview(w http.ResponseWriter, r *http.Request) {
 	principal := viewerFrom(ctx).Principal()
 	number, err := formInt(r, "pull_request")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		s.serverError(w, hub.ErrMonitorOnly)
 		return
 	}
 	req := hub.PreviewRequest{
