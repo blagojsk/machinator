@@ -3,18 +3,12 @@ package cli
 import (
 	"context"
 	"io"
-	"net"
 	"os"
 	"strconv"
 	"time"
 
 	"github.com/blagojsk/machinator/internal/agent"
-	"github.com/blagojsk/machinator/internal/backup"
 	"github.com/blagojsk/machinator/internal/collect"
-	"github.com/blagojsk/machinator/internal/deploy"
-	"github.com/blagojsk/machinator/internal/model"
-	"github.com/blagojsk/machinator/internal/proxy"
-	"github.com/blagojsk/machinator/internal/tunnel"
 )
 
 // runAgent reports this host to a hub. It is where internal/collect and
@@ -38,10 +32,6 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	procRoot := fs.String("proc-root", envOr("MACHINATOR_AGENT_PROC_ROOT", "/proc"), "procfs root (MACHINATOR_AGENT_PROC_ROOT)")
 	etcRoot := fs.String("etc-root", envOr("MACHINATOR_AGENT_ETC_ROOT", "/etc"), "/etc root, for os-release (MACHINATOR_AGENT_ETC_ROOT)")
 	root := fs.String("root", envOr("MACHINATOR_AGENT_ROOT", "/"), "filesystem root, for statfs (MACHINATOR_AGENT_ROOT)")
-	deployRoot := fs.String("deploy-root", envOr("MACHINATOR_AGENT_DEPLOY_ROOT", deploy.DefaultRoot),
-		"where deploys keep each application's checkout (MACHINATOR_AGENT_DEPLOY_ROOT)")
-	backupRoot := fs.String("backup-root", envOr("MACHINATOR_AGENT_BACKUP_ROOT", backup.DefaultRoot),
-		"where a database dump is spooled on its way to and from the object store (MACHINATOR_AGENT_BACKUP_ROOT)")
 	stateDir := fs.String("state-dir", envOr("MACHINATOR_AGENT_STATE_DIR", collect.DefaultStateDir),
 		"where the agent keeps os-updates.json (MACHINATOR_AGENT_STATE_DIR)")
 	runRoot := fs.String("run-root", envOr("MACHINATOR_AGENT_RUN_ROOT", collect.DefaultRunRoot),
@@ -56,12 +46,16 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	certs := fs.String("certs", envOr("MACHINATOR_AGENT_CERTS", ""),
 		"comma-separated name[@host:port] entries; the certificate each serves is looked up hourly, "+
 			"address default 127.0.0.1:443 (MACHINATOR_AGENT_CERTS)")
-	// The two switches of earlier releases are still read, so an agent configured for one of those starts.
+	// What earlier releases read for acting is still read, so an agent configured for one of those starts.
 	monitorOnly := envOr("MACHINATOR_AGENT_MONITOR_ONLY", "true")
 	fs.BoolFunc("monitor-only", "ignored: an agent only monitors (MACHINATOR_AGENT_MONITOR_ONLY)",
 		func(v string) error { monitorOnly = v; return nil })
 	actUnits := fs.String("act-units", envOr("MACHINATOR_AGENT_ACT_UNITS", ""),
 		"ignored: an agent acts on no unit (MACHINATOR_AGENT_ACT_UNITS)")
+	deployRoot := fs.String("deploy-root", envOr("MACHINATOR_AGENT_DEPLOY_ROOT", ""),
+		"ignored: an agent deploys nothing (MACHINATOR_AGENT_DEPLOY_ROOT)")
+	backupRoot := fs.String("backup-root", envOr("MACHINATOR_AGENT_BACKUP_ROOT", ""),
+		"ignored: an agent backs nothing up (MACHINATOR_AGENT_BACKUP_ROOT)")
 	readOnlyDefault, err := envBool("MACHINATOR_AGENT_DOCKER_READ_ONLY")
 	if err != nil {
 		return err
@@ -103,6 +97,14 @@ func runAgent(ctx context.Context, e env, args []string) error {
 		logger.Warn("agent: --act-units (MACHINATOR_AGENT_ACT_UNITS) is ignored: an agent only monitors",
 			"value", *actUnits)
 	}
+	if *deployRoot != "" {
+		logger.Warn("agent: --deploy-root (MACHINATOR_AGENT_DEPLOY_ROOT) is ignored: an agent only monitors",
+			"value", *deployRoot)
+	}
+	if *backupRoot != "" {
+		logger.Warn("agent: --backup-root (MACHINATOR_AGENT_BACKUP_ROOT) is ignored: an agent only monitors",
+			"value", *backupRoot)
+	}
 
 	certSpecs, err := collect.ParseCerts(*certs)
 	if err != nil {
@@ -117,62 +119,31 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	// symlinks on a real host — /proc/mounts and /proc/net through /proc/self,
 	// and /etc/os-release out to /usr/lib — and a root-confined filesystem
 	// refuses the last of those for leaving the tree it was opened at.
-	// One Configurer for the whole run: the relay tunnel is a connection this
-	// process holds, so the commands that replace or end it have to reach the
-	// object holding it.
-	tunnels := tunnel.New(collect.ExecRunner{}, *deployRoot, logger)
 	collectors := agent.Collectors{
 		Host: collect.NewHost(os.DirFS(*procRoot), os.DirFS(*etcRoot), *root, collect.LocalSystem{}),
 		Systemd: systemdAdapter{collect.NewSystemdWith(collect.ExecRunner{},
-			collect.SystemdOptions{Units: globs, Timers: timerSpecs, Logger: logger, CgroupPath: ownCgroup})},
+			collect.SystemdOptions{Units: globs, Timers: timerSpecs, Logger: logger})},
 		Certs: collect.NewCertificates(certSpecs, nil, nil, nil),
-		// The same ExecRunner the systemd collector uses: git and docker
-		// compose are external commands like systemctl, and one os/exec
-		// implementation serves both seams.
-		Deploy: deployAdapter{deploy.New(collect.ExecRunner{}, *deployRoot)},
-		// The proxy runs one Caddy container beside those checkouts, and
-		// keeps its Caddyfile under the same root, so a host that deploys
-		// and a host that serves need one directory between them.
-		Proxy: proxyAdapter{proxy.New(collect.ExecRunner{}, *deployRoot)},
-		// The tunnel is the other side of the same question the proxy
-		// answers -- what this host serves and how it is reached -- and keeps
-		// its relay tunnel's state under the same root.
-		Tunnel: tunnelAdapter{c: tunnels},
-		// The same runner again: a database dump is docker on this host, like
-		// git and docker compose, and one os/exec implementation serves every
-		// seam that runs a program.
-		Backup: backupAdapter{backup.New(collect.ExecRunner{}, nil, *backupRoot)},
 	}
 	collectors.OSUpdates = startOSUpdates(ctx, collect.OSUpdatesOptions{
 		StateDir: *stateDir, RunRoot: *runRoot, ProcRoot: *procRoot, AptCheck: *aptCheck, Logger: logger,
 	})
-	// Engines reads the databases and web servers the hub names. Its Docker route is the same socket, and what it
-	// opens beyond that it opens from this host, never listening on anything.
-	collectors.Engines = collect.NewEngines(engineDial(*socket, *readOnly), (&net.Dialer{}).DialContext)
 	// Left as a nil interface when the socket is empty, never as a Docker with
 	// no path: the agent asks `Docker != nil && Available`, and a typed nil
 	// would answer the first half yes.
-	var docker *collect.Docker
 	if *socket != "" {
-		docker = collect.NewDocker(collect.UnixSocket(*socket)).RefuseOwnContainer(ownMountinfo)
+		docker := collect.NewDocker(collect.UnixSocket(*socket))
 		if *readOnly {
 			docker.RequireReadOnlyProxy(*socket, logger)
 		}
 		collectors.Docker = dockerAdapter{docker}
 	}
-	// One seam for both shapes a terminal takes: a pty on the host through the
-	// same ExecRunner above, and a Docker exec with a TTY for a container. A
-	// nil docker is a host with no Docker, which a terminal asked for a
-	// container answers with a result saying so.
-	collectors.Terminal = collect.NewTerminal(collect.ExecRunner{}, docker)
-
 	// Resolved here, not inside internal/agent, so a test can point ExePath
 	// at a scratch file instead of the test binary itself; a binary that
-	// cannot locate itself still reports and still runs restarts, it just
-	// cannot carry out a self_update.
+	// cannot locate itself still reports, it just cannot confirm an update.
 	exePath, err := os.Executable()
 	if err != nil {
-		logger.Warn("agent: locate the running binary; self-update is disabled", "error", err)
+		logger.Warn("agent: locate the running binary; an update in progress is not confirmed", "error", err)
 		exePath = ""
 	}
 
@@ -192,15 +163,6 @@ func runAgent(ctx context.Context, e env, args []string) error {
 	return nil
 }
 
-// engineDial is how the engine collector reaches Docker: not at all behind the read-only proxy, which passes no exec,
-// and which its own requests would not be held to.
-func engineDial(socket string, readOnly bool) collect.Dial {
-	if readOnly {
-		return nil
-	}
-	return collect.UnixSocket(socket)
-}
-
 // startOSUpdates builds the update collector and starts its background runs; a variable so a test can see the
 // options the flags became without an Ubuntu host.
 var startOSUpdates = func(ctx context.Context, o collect.OSUpdatesOptions) agent.OSUpdatesCollector {
@@ -208,13 +170,6 @@ var startOSUpdates = func(ctx context.Context, o collect.OSUpdatesOptions) agent
 	c.Start(ctx)
 	return c
 }
-
-// ownCgroup and ownMountinfo name the agent's own process, never --proc-root's: a stop of the unit or the
-// container the agent runs in would end it before it answers.
-const (
-	ownCgroup    = "/proc/self/cgroup"
-	ownMountinfo = "/proc/self/mountinfo"
-)
 
 // systemdAdapter narrows *collect.Systemd to agent.SystemdCollector. The
 // agent package never imports internal/collect, so its Logs takes since and
@@ -239,80 +194,4 @@ func (d dockerAdapter) Logs(ctx context.Context, nameOrID string, lines int, sin
 
 func (d dockerAdapter) Tail(ctx context.Context, nameOrID string, lines int, since, match string, w io.Writer) error {
 	return d.Docker.Tail(ctx, nameOrID, lines, collect.LogOptions{Since: since, Match: match}, w)
-}
-
-// deployAdapter narrows *deploy.Deployer to agent.DeployExecutor. The agent
-// package returns the three results a deploy produces as plain values rather
-// than importing deploy.Result, for the same reason its Logs takes since and
-// match as strings: it names what it needs and imports nothing to say it.
-type deployAdapter struct{ *deploy.Deployer }
-
-func (d deployAdapter) Deploy(ctx context.Context, spec model.DeploySpec, progress io.Writer) (string, string, map[string]string, error) {
-	res, err := d.Deployer.Deploy(ctx, spec, progress)
-	return res.Log, res.Commit, res.ImageSet, err
-}
-
-func (d deployAdapter) Rollback(ctx context.Context, spec model.DeploySpec, progress io.Writer) (string, string, map[string]string, error) {
-	res, err := d.Deployer.Rollback(ctx, spec, progress)
-	return res.Log, res.Commit, res.ImageSet, err
-}
-
-func (d deployAdapter) Build(ctx context.Context, spec model.DeploySpec, progress io.Writer) (string, string, map[string]string, error) {
-	res, err := d.Deployer.Build(ctx, spec, progress)
-	return res.Log, res.Commit, res.ImageSet, err
-}
-
-func (d deployAdapter) RemoveDatabase(ctx context.Context, databaseID string) (string, error) {
-	res, err := d.Deployer.RemoveDatabase(ctx, databaseID)
-	return res.Log, err
-}
-
-func (d deployAdapter) RemoveApplication(ctx context.Context, spec model.DeploySpec) (string, error) {
-	res, err := d.Deployer.Remove(ctx, spec)
-	return res.Log, err
-}
-
-// proxyAdapter narrows *proxy.Configurer to agent.ProxyConfigurer, for the
-// same reason deployAdapter does: the agent names what it needs and imports
-// nothing to say it.
-type proxyAdapter struct{ *proxy.Configurer }
-
-func (p proxyAdapter) Configure(ctx context.Context, spec model.ProxySpec) (string, string, error) {
-	res, err := p.Configurer.Configure(ctx, spec)
-	return res.Log, res.Hash, err
-}
-
-// tunnelAdapter narrows *tunnel.Configurer to agent.TunnelConfigurer, for the
-// same reason proxyAdapter does. The embedded field is named because both
-// this and proxyAdapter would otherwise promote a method called Configure.
-type tunnelAdapter struct{ c *tunnel.Configurer }
-
-func (t tunnelAdapter) Configure(ctx context.Context, spec model.TunnelSpec) (string, int, error) {
-	res, err := t.c.Configure(ctx, spec)
-	return res.Log, res.StackRevision, err
-}
-
-func (t tunnelAdapter) ConfigureRelay(ctx context.Context, spec model.RelaySpec) (string, error) {
-	res, err := t.c.ConfigureRelay(ctx, spec)
-	return res.Log, err
-}
-
-// backupAdapter narrows *backup.Backuper to agent.BackupExecutor, for the
-// same reason deployAdapter narrows the deployer: the agent names what it
-// needs as plain values and imports nothing to say it.
-type backupAdapter struct{ *backup.Backuper }
-
-func (b backupAdapter) Backup(ctx context.Context, spec model.BackupSpec) (string, int64, error) {
-	res, err := b.Backuper.Backup(ctx, spec)
-	return res.Log, res.SizeBytes, err
-}
-
-func (b backupAdapter) Save(ctx context.Context, spec model.BackupSpec) (string, error) {
-	res, err := b.Backuper.Save(ctx, spec)
-	return res.Log, err
-}
-
-func (b backupAdapter) Restore(ctx context.Context, spec model.BackupSpec) (string, error) {
-	res, err := b.Backuper.Restore(ctx, spec)
-	return res.Log, err
 }

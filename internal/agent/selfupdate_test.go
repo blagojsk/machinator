@@ -3,12 +3,10 @@ package agent
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -116,27 +114,4 @@ func TestRun_UpdateMarkerConfirmedHealthy(t *testing.T) {
 		t.Error("marker still present after a successful report")
 	}
 	stopAgent(t, cancel, done)
-}
-
-// TestFetchReleaseRejectsMissingHeader checks that a hub answering with no
-// checksum header at all is treated as a failure, not as an unverified
-// download: fetchRelease's whole point is that the agent never writes bytes
-// it has not checked.
-func TestFetchReleaseRejectsMissingHeader(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/agent/release/", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("some bytes"))
-	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-
-	hub := &hubClient{
-		http:   http.DefaultClient,
-		base:   srv.URL,
-		token:  "t",
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-	if _, _, err := hub.fetchRelease(context.Background(), "v0.3.1", runtime.GOARCH); err == nil {
-		t.Error("fetchRelease succeeded with no checksum header, want an error")
-	}
 }
