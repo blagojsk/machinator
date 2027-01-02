@@ -80,8 +80,7 @@ func (s *Service) DeleteChannel(ctx context.Context, p model.Principal, id int64
 
 // ChannelTestResult is what TestChannel returns: whether the delivery itself
 // succeeded and, if not, why. A channel's own failure — a dead webhook, a
-// wrong bot token — is not a reason to fail the whole request, the same
-// posture a restart's own model.CommandResult takes toward the tool it ran.
+// wrong bot token — is not a reason to fail the whole request.
 type ChannelTestResult struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`

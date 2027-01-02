@@ -110,7 +110,7 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 	return s.drain(host.ID), nil
 }
 
-// diffAgentVersion reports a self_update that took: a previously reported
+// diffAgentVersion reports an agent that was updated: a previously reported
 // version that differs from this report's is exactly what a rename over the
 // running binary followed by a restart looks like from here. Either side
 // being empty is not a change worth an event -- a host reporting for the
@@ -120,8 +120,7 @@ func (s *Service) Ingest(ctx context.Context, host model.Host, r model.Report) (
 // An SSH host's AgentVersion is the hub's own version, stamped there because
 // the hub is what collected the report, not an agent. A change there is the
 // hub being upgraded, which every SSH host would otherwise report on the
-// same reload and each turn into a false "agent updated" -- self_update
-// does not exist on this path for diffAgentVersion to be confirming.
+// same reload and each turn into a false "agent updated".
 func (s *Service) diffAgentVersion(ctx context.Context, host model.Host, was, is string, now time.Time) {
 	if was == "" || is == "" || was == is || host.Mode == model.ModeSSH {
 		return

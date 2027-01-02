@@ -721,7 +721,7 @@ func TestEndToEnd(t *testing.T) {
 	if status != http.StatusNotFound {
 		t.Fatalf("restart = %d %s, want 404", status, body)
 	}
-	acts.hand(model.Command{ID: "act00001", Kind: model.RestartUnit, Target: "nginx.service"})
+	acts.hand(model.Command{ID: "act00001", Kind: "restart_unit", Target: "nginx.service"})
 	refused, answered := acts.result("act00001")
 	for deadline := time.Now().Add(10 * time.Second); !answered && time.Now().Before(deadline); {
 		time.Sleep(20 * time.Millisecond)

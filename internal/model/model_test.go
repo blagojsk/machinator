@@ -1,8 +1,8 @@
 package model
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -93,15 +93,13 @@ func TestValidDomain(t *testing.T) {
 	}
 }
 
-// TestAllCommandKindsIsComplete parses model.go and counts the CommandKind
-// constants it declares, so a kind added without joining AllCommandKinds (and
-// so without the monitor-only walk) fails here.
-func TestAllCommandKindsIsComplete(t *testing.T) {
+// TestTheCommandKindsAreTheLogKinds parses model.go, so a kind added to the vocabulary fails here.
+func TestTheCommandKindsAreTheLogKinds(t *testing.T) {
 	file, err := parser.ParseFile(token.NewFileSet(), "model.go", nil, 0)
 	if err != nil {
 		t.Fatalf("parse model.go: %v", err)
 	}
-	declared := map[string]bool{}
+	var declared []string
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.CONST {
@@ -115,19 +113,14 @@ func TestAllCommandKindsIsComplete(t *testing.T) {
 			}
 			for _, v := range vs.Values {
 				if lit, ok := v.(*ast.BasicLit); ok {
-					declared[strings.Trim(lit.Value, `"`)] = true
+					declared = append(declared, strings.Trim(lit.Value, `"`))
 				}
 			}
 		}
 	}
-	if len(declared) != len(AllCommandKinds) {
-		t.Fatalf("model.go declares %d CommandKind constants, AllCommandKinds lists %d",
-			len(declared), len(AllCommandKinds))
-	}
-	for _, k := range AllCommandKinds {
-		if !declared[string(k)] {
-			t.Errorf("AllCommandKinds lists %q, which model.go does not declare", k)
-		}
+	want := []string{"unit_logs", "container_logs", "stream_unit_logs", "stream_container_logs"}
+	if !slices.Equal(declared, want) {
+		t.Errorf("model.go declares the kinds %v, want %v", declared, want)
 	}
 }
 
@@ -229,35 +222,67 @@ func TestReportCertificatesJSON(t *testing.T) {
 	}
 }
 
+// actsOf100 is every command kind of 1.0.0 that changed a host, as its hub sent them.
+var actsOf100 = []CommandKind{
+	"restart_unit", "start_unit", "stop_unit", "enable_unit", "disable_unit", "restart_container",
+	"start_container", "stop_container", "start_stack", "stop_stack", "restart_stack", "docker_prune",
+	"deploy_application", "rollback_application", "build_application", "remove_application",
+	"run_application_task", "configure_proxy", "configure_engines", "configure_tunnel", "configure_relay",
+	"backup_database", "restore_database", "save_database", "remove_database", "self_update", "open_terminal",
+}
+
 func TestCommandKindReadOnly(t *testing.T) {
-	reads := []CommandKind{UnitLogs, ContainerLogs, StreamUnitLogs, StreamContainerLogs}
-	for _, kind := range append(slices.Clone(AllCommandKinds), "", "made_up") {
-		if got, want := kind.ReadOnly(), slices.Contains(reads, kind); got != want {
-			t.Errorf("%q.ReadOnly() = %v, want %v", kind, got, want)
+	for kind, streams := range map[CommandKind]bool{
+		UnitLogs: false, ContainerLogs: false, StreamUnitLogs: true, StreamContainerLogs: true,
+	} {
+		if !kind.ReadOnly() || kind.Streams() != streams {
+			t.Errorf("%q: ReadOnly() = %v, Streams() = %v, want true and %v", kind, kind.ReadOnly(), kind.Streams(), streams)
+		}
+	}
+	for _, kind := range append(slices.Clone(actsOf100), "", "made_up") {
+		if kind.ReadOnly() || kind.Streams() {
+			t.Errorf("%q: ReadOnly() = %v, Streams() = %v, want neither", kind, kind.ReadOnly(), kind.Streams())
 		}
 	}
 }
 
 // TestDecodesTheWireOfTheFirstRelease reads a report, a command and a result with every field set, as the types of the
-// released 1.0.0 encoded them, and writes each back unchanged: an agent of that release is still understood.
+// released 1.0.0 encoded them. What only its acts and its engine metrics used is ignored, and every other field is
+// written back unchanged.
 func TestDecodesTheWireOfTheFirstRelease(t *testing.T) {
-	for name, v := range map[string]any{"report": &Report{}, "command": &Command{}, "result": &CommandResult{}} {
-		t.Run(name, func(t *testing.T) {
-			raw, err := os.ReadFile(filepath.Join("testdata", name+"_1.0.0.json"))
+	for _, tc := range []struct {
+		name string
+		into any
+		gone []string
+	}{
+		{"report", &Report{}, []string{"engines", "engines_revision"}},
+		{"command", &Command{}, []string{"deploy", "proxy", "engines", "tunnel", "relay", "backup", "task", "terminal"}},
+		{"result", &CommandResult{}, []string{"commit", "image_set", "config_hash", "size_bytes", "stack_revision"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("testdata", tc.name+"_1.0.0.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			dec := json.NewDecoder(bytes.NewReader(raw))
-			dec.DisallowUnknownFields()
-			if err := dec.Decode(v); err != nil {
+			if err := json.Unmarshal(raw, tc.into); err != nil {
 				t.Fatal(err)
 			}
-			back, err := json.MarshalIndent(v, "", "  ")
+			back, err := json.Marshal(tc.into)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(back) != strings.TrimSuffix(string(raw), "\n") {
-				t.Errorf("came back as\n%s\nwant\n%s", back, raw)
+			var got, want map[string]any
+			if err := errors.Join(json.Unmarshal(back, &got), json.Unmarshal(raw, &want)); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range tc.gone {
+				if _, ok := want[key]; !ok {
+					t.Errorf("the fixture has no %q", key)
+				}
+				delete(want, key)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("came back as\n%v\nwant\n%v", got, want)
 			}
 		})
 	}

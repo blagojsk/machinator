@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -430,6 +431,35 @@ func TestAgentReportRoundTrip(t *testing.T) {
 	st := decode[model.Status](t, h.do("GET", "/api/status", h.readToken, nil))
 	if st.Hosts != 1 || st.HostsOnline != 1 || st.UnitsFailed != 1 {
 		t.Fatalf("status = %+v", st)
+	}
+}
+
+// TestAnAgentOfTheFirstReleaseIsUnderstood posts a report and a result as 1.0.0 encoded them, every field set.
+func TestAnAgentOfTheFirstReleaseIsUnderstood(t *testing.T) {
+	h := newTestHub(t)
+	for _, tc := range []struct {
+		name string
+		want int
+	}{{"report", http.StatusOK}, {"result", http.StatusNoContent}} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("..", "..", "model", "testdata", tc.name+"_1.0.0.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/agent/report"
+			if tc.name == "result" {
+				path = "/api/agent/results"
+			}
+			resp := h.do("POST", path, h.hostSecret, json.RawMessage(body))
+			defer resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("POST %s = %d, want %d", path, resp.StatusCode, tc.want)
+			}
+		})
+	}
+	host := decode[model.Host](t, h.do("GET", "/api/hosts/web-1", h.readToken, nil))
+	if !host.Online || host.Info.Hostname != "hostname" {
+		t.Errorf("host = %+v, want it online as the report described it", host)
 	}
 }
 

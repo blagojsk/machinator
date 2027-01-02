@@ -284,7 +284,7 @@ func Run(ctx context.Context, cfg Config, c Collectors) error {
 }
 
 // watchUpdate runs for the one start that finds a marker beside its own
-// binary: the first one since a self_update swapped it in, which has not
+// binary: the first one since an earlier release swapped it in, which has not
 // yet proven itself. If reported closes -- the reporter's first successful
 // POST -- before updateGraceTimeout, the marker is simply removed. If not,
 // the swap is blamed: Rollback puts the previous binary back and stop is

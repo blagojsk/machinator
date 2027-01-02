@@ -193,12 +193,6 @@ type Report struct {
 	// none listed. null (nil) is a report that says nothing about certificates, from an older agent, an SSH host,
 	// or an agent that has not looked up every entry once; the hub then leaves every certificate state alone.
 	Certificates []Certificate `json:"certificates"`
-
-	// Engines is one sample per engine target the agent holds; omitted while it holds none. EnginesRevision is the
-	// revision of the configuration it holds, omitted while it holds none, so the hub can tell an agent that
-	// restarted and lost it.
-	Engines         []EngineSample `json:"engines,omitempty"`
-	EnginesRevision string         `json:"engines_revision,omitempty"`
 }
 
 // OSUpdates is the update state of a host's operating system as its agent last read it. The two times are the
@@ -264,106 +258,21 @@ type ContainerSample struct {
 	RestartsSince int `json:"restarts_since,omitempty"`
 }
 
-// CommandKind names an action the hub can ask an agent to perform. These
-// constants are the entire vocabulary: there is deliberately no way to run an
-// arbitrary command on a host.
+// CommandKind names a log read the hub can ask an agent for. These constants
+// are the entire vocabulary: there is deliberately no way to run an arbitrary
+// command on a host, and an agent refuses any other kind.
 type CommandKind string
 
 const (
-	RestartUnit      CommandKind = "restart_unit"
-	UnitLogs         CommandKind = "unit_logs"
-	RestartContainer CommandKind = "restart_container"
-	ContainerLogs    CommandKind = "container_logs"
-	// StartUnit, StopUnit, EnableUnit and DisableUnit run one systemctl verb
-	// on a unit, and StartContainer and StopContainer one Docker call on a
-	// container. Target is the unit or container name, and nothing else rides
-	// along: the verb is the constant.
-	StartUnit      CommandKind = "start_unit"
-	StopUnit       CommandKind = "stop_unit"
-	EnableUnit     CommandKind = "enable_unit"
-	DisableUnit    CommandKind = "disable_unit"
-	StartContainer CommandKind = "start_container"
-	StopContainer  CommandKind = "stop_container"
-	// StartStack, StopStack and RestartStack act on every container of one compose project, one Docker call each.
-	// Target is the compose project name.
-	StartStack          CommandKind = "start_stack"
-	StopStack           CommandKind = "stop_stack"
-	RestartStack        CommandKind = "restart_stack"
-	DockerPrune         CommandKind = "docker_prune"
-	DeployApplication   CommandKind = "deploy_application"
-	RollbackApplication CommandKind = "rollback_application"
-	// BuildApplication builds an application's image on a dedicated build
-	// host and pushes it to that application's registry, so the hosts that
-	// run it only ever pull. It carries the same Deploy spec the two kinds
-	// above do, plus the repository to push to.
-	BuildApplication CommandKind = "build_application"
-	ConfigureProxy   CommandKind = "configure_proxy"
-	// ConfigureEngines hands a host the whole of its engine configuration: which PostgreSQL and nginx instances to
-	// read and how. The whole of it is in Engines.
-	ConfigureEngines CommandKind = "configure_engines"
-	// ConfigureTunnel asks a host with no public address to hold one
-	// connection open so its own proxy can be reached from outside: a
-	// cloudflared container, or an SSH reverse tunnel to a relay host.
-	// The whole of it is in Tunnel.
-	ConfigureTunnel CommandKind = "configure_tunnel"
-	// ConfigureRelay asks a host that has a public address to accept those
-	// tunnels: it writes the machinator-relay user's whole authorized_keys
-	// from the keys the hub sends.
-	ConfigureRelay CommandKind = "configure_relay"
-	// BackupDatabase and RestoreDatabase dump a managed database to an
-	// object store and read one back. Both carry a Backup spec and never a
-	// command a request supplied: what runs is the engine's own dump or
-	// restore tool inside the database's container.
-	BackupDatabase  CommandKind = "backup_database"
-	RestoreDatabase CommandKind = "restore_database"
-	// SaveDatabase has a Redis server write its snapshot to its volume and answer that it did. It carries a Backup
-	// spec, like the two above.
-	SaveDatabase CommandKind = "save_database"
-	// RemoveDatabase takes one managed database's container, volume and directory off its host. Target is the
-	// container's name and nothing else travels with it: every name the agent acts on is built from the id in it.
-	RemoveDatabase CommandKind = "remove_database"
-	// RemoveApplication brings one preview's compose project down with its volumes and deletes what a deploy left
-	// for that application. It carries a Deploy spec holding the application's id, name, project, environment and
-	// kind and nothing else; the agent works out the compose project name itself. The hub sends it for a preview
-	// alone.
-	RemoveApplication CommandKind = "remove_application"
-	// SelfUpdate asks the agent to replace its own binary with a released
-	// version. Target is the version, not a unit or container name, and is
-	// validated with ValidVersion rather than ValidName.
-	SelfUpdate CommandKind = "self_update"
-	// RunApplicationTask runs one stored task inside the container of the
-	// application it belongs to. Target is the task's id and the argv is in
-	// Task, read out of the row that id names and never out of a request.
-	// It is not, and must not become, a way to run a command on a host:
-	// what runs is what an operator wrote down beforehand.
-	RunApplicationTask CommandKind = "run_application_task"
+	UnitLogs      CommandKind = "unit_logs"
+	ContainerLogs CommandKind = "container_logs"
 	// StreamUnitLogs and StreamContainerLogs follow a unit's journal or a
 	// container's output for as long as somebody is watching it, writing
 	// each line into the stream StreamID names instead of accumulating one
-	// answer. They read and change nothing, so they ask no more of a caller
-	// than UnitLogs and ContainerLogs do.
+	// answer.
 	StreamUnitLogs      CommandKind = "stream_unit_logs"
 	StreamContainerLogs CommandKind = "stream_container_logs"
-	// OpenTerminal runs an interactive shell on the host, or inside one of
-	// its containers, writing what it prints into the stream StreamID names
-	// and reading the keystrokes the hub relays over a second request the
-	// agent opens. It is not a way to run a command: it carries no argv, and
-	// what the shell is asked to do is typed by a person watching the answer
-	// come back. Service refuses it to a token outright, so the dashboard is
-	// the only door to it.
-	OpenTerminal CommandKind = "open_terminal"
 )
-
-// AllCommandKinds lists every command kind, so a test or a gate can walk the whole vocabulary.
-var AllCommandKinds = []CommandKind{
-	RestartUnit, UnitLogs, RestartContainer, ContainerLogs, DockerPrune,
-	DeployApplication, RollbackApplication, BuildApplication, ConfigureProxy, ConfigureEngines,
-	ConfigureTunnel, ConfigureRelay, BackupDatabase, RestoreDatabase, SaveDatabase, RemoveDatabase,
-	RemoveApplication,
-	SelfUpdate, RunApplicationTask, StreamUnitLogs, StreamContainerLogs, OpenTerminal,
-	StartUnit, StopUnit, EnableUnit, DisableUnit, StartContainer, StopContainer,
-	StartStack, StopStack, RestartStack,
-}
 
 // ReadOnly reports whether k only reads a host. The agent runs, and the hub queues, no other kind.
 func (k CommandKind) ReadOnly() bool {
@@ -380,36 +289,16 @@ func (k CommandKind) ReadOnly() bool {
 // when the stream is over, which can be a long time after it started, so an
 // agent runs it beside the queue rather than in it.
 func (k CommandKind) Streams() bool {
-	return k == StreamUnitLogs || k == StreamContainerLogs || k == OpenTerminal
+	return k == StreamUnitLogs || k == StreamContainerLogs
 }
 
-// TerminalSpec is everything open_terminal needs and nothing any other kind
-// reads: where the keystrokes come from, which container to enter, and how
-// wide the screen watching it is.
-type TerminalSpec struct {
-	// InputID names this terminal on the hub. The agent opens
-	// GET /api/agent/terminals/{input_id}/input with it and reads keystrokes
-	// out of the response body for as long as the session lasts.
-	InputID string `json:"input_id"`
-	// Container is what the shell is opened inside, or "" for the host
-	// itself. It is refused by ValidName on both sides before it is used,
-	// exactly as a container name for any other kind is.
-	Container string `json:"container,omitempty"`
-	// Columns and Rows are the size of the screen on the other end: a pty
-	// that does not know it wraps every long line in the wrong place.
-	Columns int `json:"columns,omitempty"`
-	Rows    int `json:"rows,omitempty"`
-}
-
-// Command is one action for an agent. Target is a unit name for the unit
-// kinds, a container name or id for the container kinds, the kinds joined by
-// ":" for docker_prune, and a version for SelfUpdate.
-// Since and Match apply to the log kinds only.
+// Command is one log read for an agent. Target is a unit name for the unit
+// kinds and a container name or id for the container kinds.
 type Command struct {
 	ID     string      `json:"id"`
 	Kind   CommandKind `json:"kind"`
 	Target string      `json:"target"`
-	Lines  int         `json:"lines,omitempty"` // log kinds only
+	Lines  int         `json:"lines,omitempty"`
 	// Since is a duration ("30m", "2h"), a day count ("7d"), or an RFC 3339
 	// time; "" means no lower bound. A collector turns it into whatever its
 	// own tool's --since or since= expects.
@@ -418,47 +307,9 @@ type Command struct {
 	// contain; "" means every line. Never passed to a shell or to
 	// journalctl's --grep, which is a regex and this is caller-supplied.
 	Match string `json:"match,omitempty"`
-	// Deploy is everything the three deploy kinds need and nothing any other
-	// kind reads: the repository, the compose file, the variables that
-	// become the application's .env, and, for a rollback, the image set and
-	// commit to go back to. It is nil for every other kind.
-	Deploy *DeploySpec `json:"deploy,omitempty"`
-	// Proxy is configure_proxy's own and nil for every other kind: the
-	// host's whole route set and the ACME email, which is a snapshot and
-	// never a change.
-	Proxy *ProxySpec `json:"proxy,omitempty"`
-	// Engines is configure_engines' own and nil for every other kind: the host's whole engine configuration,
-	// a connection URL included, which the command is the only place to carry and the agent keeps in memory.
-	Engines *EnginesSpec `json:"engines,omitempty"`
-	// Tunnel is configure_tunnel's own and nil for every other kind: which
-	// way this host is reached from outside, and the credential it needs to
-	// hold that connection open.
-	Tunnel *TunnelSpec `json:"tunnel,omitempty"`
-	// Relay is configure_relay's own and nil for every other kind: every
-	// public key the relay's machinator-relay user should accept, which is a
-	// snapshot and never a change.
-	Relay *RelaySpec `json:"relay,omitempty"`
-	// Backup is everything the two backup kinds need and nothing any other
-	// kind reads: which container to dump or restore, the credential to do
-	// it with, and the object store to write to or read from. It is nil for
-	// every other kind.
-	Backup *BackupSpec `json:"backup,omitempty"`
-	// Task is everything RunApplicationTask needs and nothing any other kind
-	// reads: which application's compose project to reach into, which
-	// service, and the argv the stored task holds. It is nil for every other
-	// kind.
-	Task *TaskSpec `json:"task,omitempty"`
-	// Terminal is OpenTerminal's own and nil for every other kind: where the
-	// keystrokes come from, which container to enter, and how wide the screen
-	// watching it is. It carries no argv, because what the shell runs is
-	// typed by a person and never sent from here.
-	Terminal *TerminalSpec `json:"terminal,omitempty"`
 	// StreamID names the stream this command's output is written to as it
 	// runs: every kind [CommandKind.Streams] reports true for carries it
-	// always, the two deploy kinds carry it whenever the hub wants the build
-	// log live, and no other kind reads it.
-	// An agent that predates it simply runs the deploy without one, exactly
-	// as it always did.
+	// always, and no other kind reads it.
 	StreamID string    `json:"stream_id,omitempty"`
 	IssuedAt time.Time `json:"issued_at"`
 }
@@ -466,29 +317,11 @@ type Command struct {
 // CommandResult is what the agent sends back once a command has run. Every
 // command produces exactly one result, including the ones that failed.
 type CommandResult struct {
-	ID     string `json:"id"`
-	OK     bool   `json:"ok"`
-	Output string `json:"output"` // log lines, or the tool's combined stdout and stderr
-	Error  string `json:"error,omitempty"`
-	// Commit is what the deploy kinds checked out, and empty for every other
-	// kind: the two deploy kinds are the only ones whose result says
-	// something about the host beyond whether the tool succeeded.
-	Commit string `json:"commit,omitempty"`
-	// ImageSet is what the deploy kinds brought up: service name to image
-	// reference with its digest, which is what a rollback pins back to.
-	ImageSet map[string]string `json:"image_set,omitempty"`
-	// ConfigHash is the SHA-256 of the Caddyfile a configure_proxy command
-	// rendered, and empty for every other kind: it is what says whether two
-	// hosts are serving the same route set without shipping the file back.
-	ConfigHash string `json:"config_hash,omitempty"`
-	// SizeBytes is how big the object a backup_database wrote is, and 0 for
-	// every other kind. The key it was written under is the one the command
-	// named, so it is not repeated here.
-	SizeBytes int64 `json:"size_bytes,omitempty"`
-	// StackRevision is what a configure_tunnel command answers when it ran a Cloudflare connector: the revision
-	// of the way it was started. An agent that does not know it leaves it out.
-	StackRevision int       `json:"stack_revision,omitempty"`
-	FinishedAt    time.Time `json:"finished_at"`
+	ID         string    `json:"id"`
+	OK         bool      `json:"ok"`
+	Output     string    `json:"output"` // log lines
+	Error      string    `json:"error,omitempty"`
+	FinishedAt time.Time `json:"finished_at"`
 }
 
 // ErrTextMonitorOnly is the error of the result an agent answers a command it refuses with. Hubs of earlier releases
@@ -632,7 +465,12 @@ const (
 	EventListenerClosed = "listener_closed"
 	EventHostKeyChanged = "host_key_changed"
 	EventAction         = "action"
-	EventServerFailed   = "server_failed"
+	// What an earlier release left under way is failed at the hub's start with one of these four. None is in the
+	// alerting vocabulary: nothing would ever resolve it.
+	EventDeployFailed  = "deploy_failed"
+	EventBackupFailed  = "backup_failed"
+	EventRunbookFailed = "runbook_failed"
+	EventServerFailed  = "server_failed"
 	// The hosted mode's pair, raised on the organization rather than on a
 	// host: a subscription that started paying, and one that stopped. They
 	// are events because alerting only ever consumes events, and a fleet
@@ -640,8 +478,7 @@ const (
 	EventSubscriptionActivated = "subscription_activated"
 	EventSubscriptionLapsed    = "subscription_lapsed"
 	// EventAgentUpdated fires when a report's HostInfo.AgentVersion differs
-	// from the version the host last reported: a self_update command
-	// completed and the agent restarted into the new binary.
+	// from the version the host last reported.
 	EventAgentUpdated = "agent_updated"
 	// EventHubUpdated fires once a hub self-update, applied by `mach hub
 	// update`, has stayed up long enough to be called healthy. It is
@@ -650,16 +487,9 @@ const (
 	EventHubUpdated  = "hub_updated"
 	EventRuleFired   = "rule_fired"
 	EventRuleCleared = "rule_cleared"
-	// EventRunbookPending records a run of a runbook waiting for a person to
-	// allow it, with the steps it would take in the message. It is a warning
-	// and not info because it is the one event somebody has to act on for
-	// anything further to happen, and a route is how they hear about it.
+	// EventRunbookPending and EventRunbookDecided are an earlier release's pair for a run that waited for a person.
+	// Nothing raises either any more; an open alert or a stored event may still name one.
 	EventRunbookPending = "runbook_pending"
-	// EventRunbookDecided is what resolves a pending run's alert: a person
-	// approved or rejected it, and nobody has to be told about it again. It
-	// is the "up" kind runbook_pending is paired with in alerting, which is
-	// the only reason a decision is an event of its own beside the action
-	// that records who made it.
 	EventRunbookDecided = "runbook_decided"
 	// EventNotificationFailed is a notifier's own event, raised when a channel
 	// refuses a delivery. Subject is the channel's name; it is never paired
@@ -863,7 +693,7 @@ type Scope string
 
 const (
 	ScopeRead Scope = "read" // list, get, logs, metrics, events
-	ScopeAct  Scope = "act"  // restart, create and delete checks
+	ScopeAct  Scope = "act"  // change what the hub keeps: checks, alert rules, routes, snoozes
 )
 
 // Token is an API credential as presented to clients. The secret is never
@@ -1078,7 +908,7 @@ type Role string
 const (
 	RoleOwner    Role = "owner"    // everything, including the organization itself
 	RoleAdmin    Role = "admin"    // members, hosts, tokens and checks
-	RoleOperator Role = "operator" // restart a unit or a container
+	RoleOperator Role = "operator" // checks, alert rules and snoozes
 	RoleViewer   Role = "viewer"   // read
 )
 
@@ -1218,7 +1048,7 @@ func ValidVersion(s string) bool {
 }
 
 // NormalizeVersion strips a version string's optional leading "v", so a
-// release tag ("v0.3.1", what GitHub and a caller of self_update both use)
+// release tag ("v0.3.1", what GitHub uses)
 // and the same version as a running machinator reports of itself ("0.3.1",
 // Go's stamp without its "v") compare
 // equal. Callers comparing a requested version against a reported one

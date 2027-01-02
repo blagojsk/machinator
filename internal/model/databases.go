@@ -48,14 +48,7 @@ const verifyContainerPrefix = "machinator-verify-"
 // time it ran.
 func IsVerifyContainer(name string) bool { return strings.HasPrefix(name, verifyContainerPrefix) }
 
-// BackupStorage is a storage target as a command carries it to a host: the
-// target's own fields and the secret access key in clear.
-//
-// In clear because it has to be: the agent signs its own request to the
-// object store, and nothing on a host can open a ciphertext the hub sealed --
-// exactly as an application's variables travel in clear to become its .env.
-// The channel is the agent's own authenticated long-poll to the hub, over the
-// TLS the reverse proxy terminates.
+// BackupStorage is an object store and the key to it, in clear: whoever holds one signs its own requests.
 type BackupStorage struct {
 	Endpoint        string `json:"endpoint"`
 	Region          string `json:"region"`
@@ -63,21 +56,4 @@ type BackupStorage struct {
 	AccessKeyID     string `json:"access_key_id"`
 	SecretAccessKey string `json:"secret_access_key"`
 	PathStyle       bool   `json:"path_style"`
-}
-
-// BackupSpec is what the two backup kinds carry: which container to dump or
-// restore, the credential to do it with, and the object to write or read.
-type BackupSpec struct {
-	DatabaseID string         `json:"database_id"`
-	Engine     DatabaseEngine `json:"engine"`
-	Version    string         `json:"version"`
-	Container  string         `json:"container"` // the running database's container on this host
-	Name       string         `json:"name"`      // the database inside the engine
-	Password   string         `json:"password"`
-	Key        string         `json:"key"`
-	// Verify makes a restore stop after the scratch container has answered,
-	// leaving the real database untouched. A restore with it false does the
-	// same scratch run first and only then puts the dump back.
-	Verify  bool          `json:"verify,omitempty"`
-	Storage BackupStorage `json:"storage"`
 }

@@ -9,6 +9,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"sync"
@@ -451,6 +453,50 @@ func TestBuildReport_OSUpdates(t *testing.T) {
 				Collectors{Host: fakeHost{}, OSUpdates: tt.c}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 			if !reflect.DeepEqual(rep.OSUpdates, tt.want) {
 				t.Errorf("OSUpdates = %+v, want %+v", rep.OSUpdates, tt.want)
+			}
+		})
+	}
+}
+
+// TestRefusesACommandOfTheFirstRelease hands the agent an act as a hub of 1.0.0 encoded it, every field set: what the
+// agent does not know of it stops neither the decoding nor the refusal.
+func TestRefusesACommandOfTheFirstRelease(t *testing.T) {
+	cmd, err := os.ReadFile(filepath.Join("..", "model", "testdata", "command_1.0.0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/agent/report", "/api/agent/commands"} {
+		t.Run(path, func(t *testing.T) {
+			useFastTimings(t)
+			results := make(chan model.CommandResult, 1)
+			var handed atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/api/agent/results":
+					var res model.CommandResult
+					if err := json.NewDecoder(r.Body).Decode(&res); err != nil {
+						t.Error(err)
+					}
+					results <- res
+					w.WriteHeader(http.StatusNoContent)
+				case r.URL.Path == path && handed.CompareAndSwap(false, true):
+					writeJSON(w, map[string][]json.RawMessage{"commands": {cmd}})
+				case r.URL.Path == "/api/agent/commands":
+					blockUntilCancelled(w, r)
+				default:
+					writeJSON(w, commandsResponse{Commands: []model.Command{}})
+				}
+			}))
+			defer srv.Close()
+			cancel, done := startAgent(testConfig(srv.URL), Collectors{Host: fakeHost{}})
+			defer stopAgent(t, cancel, done)
+			select {
+			case res := <-results:
+				if res.ID != "id" || res.OK || res.Error != "refused: this agent is monitor-only" {
+					t.Errorf("result = %+v, want the refusal", res)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("no result was posted")
 			}
 		})
 	}
